@@ -2021,3 +2021,69 @@ it("PDFDL-01 the administrator's invoice offers Download PDF; the student's page
   expect(member).not.toContain("Download PDF");
   expect(member).not.toContain("/pdf");
 });
+
+// #880 MAILPDF: the invoice email carries the Download PDF.
+it("MAILPDF-01/03 the invoice email hands the sender the invoice PDF, and a failed send is handled as before", async () => {
+  const f = fixture();
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(303);
+  expect(f.service.invoice).toHaveBeenCalledWith(token, id, true);
+  const [address, document, link, attachment] = f.sender.send.mock.calls[0]!;
+  expect([address, document, link]).toEqual([
+    "invented@example.invalid",
+    doc,
+    `${origin}${base}/invoices/${id}`,
+  ]);
+  expect(attachment.name).toBe("DN-invented.pdf");
+  const text = pdfText(attachment.content);
+  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("Total CAD 11.00");
+  expect(f.service.finishEmail.mock.calls.at(-1)![3]).toBe(true);
+  f.sender.send.mockRejectedValueOnce(Error("Private provider error"));
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(303);
+  expect(f.service.finishEmail.mock.calls.at(-1)![3]).toBe(false);
+  // A refused or missing invoice is answered before anything is claimed.
+  f.service.invoice.mockResolvedValueOnce({ kind: "denied" });
+  const claims = f.service.claimEmail.mock.calls.length;
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(403);
+  expect(f.service.claimEmail.mock.calls.length).toBe(claims);
+});
+it("MAILPDF-04 a PDF too large to email is refused before the invoice is claimed, and nothing is sent", async () => {
+  const f = fixture();
+  const small = express();
+  small.use(express.urlencoded({ extended: false }));
+  small.use((_req, res, next) => {
+    res.locals.token = token;
+    next();
+  });
+  mountSimpleInvoiceRoutes(small, f.service as unknown as SimpleInvoiceStore, {
+    ...f.options,
+    invoiceEmailAttachmentLimit: 100,
+  });
+  const res = await withLoopback(small, (s) =>
+    request(s)
+      .post(`${admin}/${id}/email`)
+      .set("Origin", origin)
+      .type("form")
+      .send({
+        csrf: csrf(token, secret),
+        operationId: randomUUID(),
+        revision: "1",
+        confirm: "send",
+      }),
+  );
+  expect(res.status).toBe(413);
+  expect(res.text).toContain("Invoice email not sent");
+  expect(res.text).toContain(
+    "This invoice’s PDF is too large to attach to an email. Nothing was sent. Download the PDF from the invoice page and send it another way.",
+  );
+  expect(res.text).toContain(`href="${admin}/${id}"`);
+  expect(f.service.claimEmail).not.toHaveBeenCalled();
+  expect(f.service.finishEmail).not.toHaveBeenCalled();
+  expect(f.sender.send).not.toHaveBeenCalled();
+});

@@ -29,12 +29,20 @@ import {
   adminMenuFor,
   shortInvoiceNumber,
 } from "./administration-presentation.ts";
-import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
+import {
+  base64Length,
+  EMAIL_ATTACHMENT_LIMIT,
+  invoicePdf,
+  invoicePdfFilename,
+  type InvoicePdfAttachment,
+} from "./simple-invoice-pdf.ts";
 export interface InvoiceSender {
   send(
     address: string,
     document: SimpleInvoiceDocument,
     link: string,
+    /** #880: the same PDF as the administrator's Download PDF. */
+    pdf: InvoicePdfAttachment,
   ): Promise<void>;
 }
 const memberPath = "/account/purchases",
@@ -234,6 +242,8 @@ export function mountSimpleInvoiceRoutes(
     secret: string;
     invoiceSender?: InvoiceSender;
     billingProfiles?: BillingProfileStore;
+    /** #880: base64 characters an emailed PDF may use; tests lower it. */
+    invoiceEmailAttachmentLimit?: number;
   },
 ) {
   const token = (res: Response) => res.locals.token as string;
@@ -666,6 +676,27 @@ export function mountSimpleInvoiceRoutes(
       return error(res, "unavailable", undefined, true);
     if (req.body.confirm !== "send")
       return error(res, "invalid", undefined, true);
+    // #880 MAILPDF-01/04: build the Download PDF first; one too large to
+    // email is refused before the invoice is claimed, so nothing changes.
+    const read = await store.invoice(token(res), req.params.id, true);
+    if (read.kind !== "ready") return error(res, read.kind, undefined, true);
+    const content = await invoicePdf(
+      read.value.document,
+      read.value.payments,
+      read.value.service,
+    );
+    if (
+      base64Length(content.length) >
+      (options.invoiceEmailAttachmentLimit ?? EMAIL_ATTACHMENT_LIMIT)
+    )
+      return res
+        .status(413)
+        .send(
+          page(
+            "Invoice email not sent",
+            `<h1>Invoice email not sent</h1><p role="alert">This invoice’s PDF is too large to attach to an email. Nothing was sent. Download the PDF from the invoice page and send it another way.</p><p><a href="${adminPath}/${escape(req.params.id)}">Back to the invoice</a></p>`,
+          ),
+        );
     const r = await store.claimEmail(token(res), {
       invoiceId: req.params.id,
       expectedRevision: Number(req.body.revision),
@@ -684,6 +715,7 @@ export function mountSimpleInvoiceRoutes(
         document.recipientEmail,
         document,
         `${options.origin}${memberPath}/invoices/${r.value.invoice.id}`,
+        { name: invoicePdfFilename(document.number), content },
       );
       sent = true;
     } catch {
