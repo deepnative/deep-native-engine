@@ -145,7 +145,7 @@ The walk is shallow next to the automated register: it opens pages and follows o
 
 ## State of each capability
 
-"Local test" is what the gate exercises. "Hosted demo" is what engine.deepnative.io is configured to do; it shows the "Demo site · Test data only" banner on every page.
+"Local test" is what the gate exercises. "Hosted demo" is what engine.deepnative.io is configured to do; when this report was written it showed a "Demo site · Test data only" banner on every page. The owner removed that banner on 30 November 2026 and kept demo mode ([#876](https://github.com/deepnative/deep-native-engine/issues/876)).
 
 | Capability                                      | Local test                                                | Hosted demo                                    | Real or live                                          |
 | ----------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------- |
