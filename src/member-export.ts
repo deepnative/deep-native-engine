@@ -748,7 +748,8 @@ const sections = {
   ),
   // v51 appends #832: each time an administrator changed the hours the member
   // reported, with the figure it replaced and the reason, never which
-  // administrator.
+  // administrator. #868: stateWhenChanged "new" marks hours an administrator
+  // entered for a period the member had saved none for.
   coachingHoursOverrides: section(
     'month,previous_minutes AS "previousMinutes",minutes,reason,state AS "stateWhenChanged",created_at AS "changedAt"',
     "coaching_hours_overrides WHERE owner_id=$1",

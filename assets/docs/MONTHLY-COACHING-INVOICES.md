@@ -66,17 +66,26 @@ The administrator's member view shows the same table, with links to the admin in
 
 ## Administrator changes to reported hours
 
-Owner decision of 12 November 2026 ([#832](https://github.com/deepnative/deep-native-engine/issues/832)): an administrator can change hours a student has reported, and cannot enter hours for a student.
+Owner decision of 12 November 2026 ([#832](https://github.com/deepnative/deep-native-engine/issues/832)): an administrator can change hours a student has reported. Owner decision of 30 November 2026 ([#868](https://github.com/deepnative/deep-native-engine/issues/868)): an administrator can also enter hours for a period the student left empty; this reverses OVR832-03.
 
 - **Where:** Administration → Coaching administration → the student → the month or period. Under **Change this student's hours**, enter the hours and minutes and a **Reason for the change**, then choose **Change hours**.
-- **When it is offered:** only while the month is a draft or awaiting review. If the student has not saved hours for the month, the page says so and offers no form; a posted change is refused, and the database refuses a change record for a month with no saved hours. An invoiced month offers no form: void the unpaid invoice and return the month first, as before.
+- **When it is offered:** only while the month is a draft or awaiting review. An invoiced month offers no form: void the unpaid invoice and return the month first, as before.
 - **What changes:** a draft takes the new hours and stays the student's to submit. A month awaiting review stays awaiting review, at the rate version the student confirmed, with the subtotal recalculated; the student's own submission stays in the retained history. The invoice is then issued on the changed figure.
+- **A draft stays the student's (#868 NOHOURS-06):** a student's save from a page opened before the change is refused as out of date, so the administrator's figure is never lost silently. When the student reopens the page they see the changed figure and the reason, and may save a different figure; the change record stays.
 - **What is kept:** each change records the earlier figure, the new figure, the reason, the administrator and the time. It can't be edited or removed, except with the student's account.
 - **What the student sees:** **Hours changed by an administrator** on Coaching hours, with the date, both figures and the reason, never the administrator's name. Saved periods marks it "changed by an administrator". Download my records lists each change (`coachingHoursOverrides`, export v51 onwards).
 - **Who and when:** Change history (`/operator/changes`) says which administrator changed which student's hours for which month, without the reason.
 - **Stale forms:** a change advances the month's revision, so a save, change or issue form opened before it is refused and must be reopened.
 
-Scenarios OVR832-01..08: `tests/unit/coaching-store.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/unit/member-export.test.ts`, `tests/integration/coaching-hours-overrides.test.ts` and browser journey L338 (`tests/e2e/coaching-hours-override.spec.ts`, desktop and Pixel 7). Migration 140.
+### Entering hours for an empty period (#868)
+
+- **Where:** the same page, on a month or period that has started and has no saved hours: **Enter hours for this student**. Enter the hours and minutes and **Reason you are entering these hours**, then choose **Enter hours**. With no hourly rate in effect for the period the page says to set the rate first and offers no form.
+- **What happens:** the period is created **Awaiting review**, at the rate in effect on its first day (the rate the student would confirm themselves), to the student's saved billing recipient or else their name with no email. **Issue the reviewed invoice** is then offered as usual: a calendar month at once, a defined period after its last day. One invoice per period; an invoiced period is corrected only by voiding its unpaid invoice and returning it.
+- **Refused, with nothing saved:** no reason, zero hours, more minutes than the period holds, a period that has not started or a calendar month the student's defined periods reach into, no rate in effect, or a form made out of date by the student saving hours meanwhile.
+- **What the student sees:** **Hours entered by an administrator** with the date, the figure and the reason, never the administrator's name; Saved periods marks it "entered by an administrator". The period is awaiting review, so the student cannot edit it. Download my records lists it under `coachingHoursOverrides` with `stateWhenChanged` "new" and an earlier figure of 0.
+- **Who and when:** Change history says "*administrator* entered the coaching hours for *student* for *period*".
+
+Scenarios OVR832-01..08 and NOHOURS-01..06: `tests/unit/coaching-store.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/unit/member-export.test.ts`, `tests/integration/coaching-hours-overrides.test.ts` and browser journeys L338 and L340 (`tests/e2e/coaching-hours-override.spec.ts`, desktop and Pixel 7). Migrations 140 and 143.
 
 ## Billing periods
 

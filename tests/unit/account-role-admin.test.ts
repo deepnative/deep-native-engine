@@ -874,6 +874,10 @@ it("CHANGELOG-02/04 words every kind of change", () => {
   expect(said("hours_overridden", { amountCents: null })).toBe(
     "Ada changed the coaching hours Bo reported for 2026-11.",
   );
+  // #868 NOHOURS-02: hours an administrator entered for an empty period.
+  expect(said("hours_entered", { amountCents: null })).toBe(
+    "Ada entered the coaching hours for Bo for 2026-11.",
+  );
   // PERIOD832-10: a defined period is named by its first day, and setting
   // a student's billing period is recorded with the day it starts.
   expect(
