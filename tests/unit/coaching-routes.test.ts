@@ -113,7 +113,12 @@ const dashboard = {
   ],
 };
 const ready = (v: unknown) => ({ kind: "ready", value: v });
-function fixture(disabled = false, student: Record<string, unknown> = {}) {
+function fixture(
+  disabled = false,
+  student: Record<string, unknown> = {},
+  /** #881: further route options, such as studentAccounts. */
+  extra: Record<string, unknown> = {},
+) {
   const service = {
     adminOverview: vi
       .fn()
@@ -151,7 +156,7 @@ function fixture(disabled = false, student: Record<string, unknown> = {}) {
   mountCoachingRoutes(
     app,
     disabled ? undefined : (service as unknown as SimpleInvoiceStore),
-    { origin, secret, billingProfiles: profiles },
+    { origin, secret, billingProfiles: profiles, ...extra },
     student,
   );
   const get = (path: string) => withLoopback(app, (s) => request(s).get(path));
@@ -3328,4 +3333,225 @@ it("TERMS856-40/41/42 the issue-draft POST passes the form to the store and maps
   expect((await f.post(path, untaxed)).status).toBe(303);
   expect(issue.mock.calls.at(-1)![1]).not.toHaveProperty("taxCents");
   expect((await fixture(true).post(path, fields)).status).toBe(503);
+});
+
+// #881: archive, unarchive and guarded delete of a student.
+const accountStatus = {
+  archived: false,
+  invoices: 0,
+  self: false,
+  lastAdministrator: false,
+};
+function accountsFixture(status: Partial<typeof accountStatus> = {}) {
+  const studentAccounts = {
+    status: vi.fn().mockResolvedValue(ready({ ...accountStatus, ...status })),
+    archive: vi.fn().mockResolvedValue(ready({ changed: true })),
+    unarchive: vi.fn().mockResolvedValue(ready({ changed: true })),
+    remove: vi.fn().mockResolvedValue(ready({ deleted: true })),
+  };
+  return { ...fixture(false, {}, { studentAccounts }), studentAccounts };
+}
+it("ARCH881-01/DEL881-01 the student's page offers archive and, with no invoices, delete with a reason and a confirmation", async () => {
+  const f = accountsFixture();
+  const admin = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(f.studentAccounts.status).toHaveBeenCalledWith(token, id);
+  expect(admin).toContain(
+    '<details class="coaching-details" id="student-account"><summary>Archive or delete</summary>',
+  );
+  expect(admin).toContain(
+    `<form method="post" action="/operator/coaching/${id}/archive">`,
+  );
+  expect(admin).toContain(
+    '<label>Reason for archiving<input name="reason" maxlength="500" required></label><button class="secondary">Archive student</button>',
+  );
+  expect(admin).toContain(
+    `<form method="post" action="/operator/coaching/${id}/delete">`,
+  );
+  expect(admin).toContain(
+    '<input type="checkbox" name="confirm" value="delete" required><span>I understand this student’s account is deleted and can’t be restored.</span>',
+  );
+  expect(admin).toContain(
+    '<button class="secondary">Delete student account</button>',
+  );
+  // The student never sees it.
+  expect((await f.get("/account/coaching")).text).not.toContain(
+    "student-account",
+  );
+  // Without the store, or when the status can't be read, no section.
+  expect((await fixture().get(`/operator/coaching/${id}`)).text).not.toContain(
+    "student-account",
+  );
+  f.studentAccounts.status.mockResolvedValueOnce({ kind: "unavailable" });
+  expect((await f.get(`/operator/coaching/${id}`)).text).not.toContain(
+    "student-account",
+  );
+});
+it("DEL881-02/GUARD881-01 with invoices delete is replaced by the reason; yourself and the last administrator get neither form", async () => {
+  const one = (
+    await accountsFixture({ invoices: 1 }).get(`/operator/coaching/${id}`)
+  ).text;
+  expect(one).toContain(
+    "This student has 1 invoice, kept for the tax record, so the account can’t be deleted. Archive the student instead.",
+  );
+  expect(one).not.toContain("/delete");
+  expect(one).toContain("/archive");
+  const archived = (
+    await accountsFixture({ invoices: 3, archived: true }).get(
+      `/operator/coaching/${id}`,
+    )
+  ).text;
+  expect(archived).toContain(
+    '<details class="coaching-details" id="student-account" open><summary>Archived student</summary><p>This student is archived and hidden from the student lists.</p>',
+  );
+  expect(archived).toContain(
+    '<button class="secondary">Unarchive student</button>',
+  );
+  expect(archived).toContain(
+    "This student has 3 invoices, kept for the tax record, so the account can’t be deleted. The student stays archived.",
+  );
+  for (const [status, text] of [
+    [{ self: true }, "You can’t archive or delete your own account here."],
+    [
+      { lastAdministrator: true },
+      "This account is the last administrator, so it can’t be archived or deleted. Give another account the Admin role first.",
+    ],
+  ] as const) {
+    const page = (await accountsFixture(status).get(`/operator/coaching/${id}`))
+      .text;
+    expect(page).toContain(text);
+    expect(page).not.toContain("/archive");
+    expect(page).not.toContain("/delete");
+  }
+});
+it("ARCH881-02 an archived student's page keeps the records and offers nothing new, to the administrator and the student", async () => {
+  const f = accountsFixture({ archived: true });
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      archived: true,
+      entry: {
+        ...entry,
+        state: "submitted",
+        revision: 2,
+        submittedRevision: 2,
+        snapshot,
+      },
+    }),
+  );
+  const admin = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(admin).toContain(
+    '<p class="notice" role="status">This student is archived. Their hours, invoices, payments and history stay here; new hours, rates, billing periods, plans and invoices are blocked until you unarchive them.</p>',
+  );
+  for (const action of ["/issue", "/override", "/rate", "/billing-period"])
+    expect(admin).not.toContain(`action="/operator/coaching/${id}${action}"`);
+  expect(admin).toContain("CAD 120.00 per hour</strong>");
+  expect(admin).toContain('id="saved-months"');
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, archived: true }),
+  );
+  const own = (await f.get("/account/coaching")).text;
+  expect(own).toContain(
+    '<p class="notice" role="status">Your coaching is paused by your administrator. Your hours, invoices and records stay here and in Download my records.</p>',
+  );
+  expect(own).not.toContain('id="hours-form"');
+  // An empty period offers no entry while archived.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, archived: true, entry: null, months: [] }),
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).not.toContain(
+    "Enter hours for this student",
+  );
+});
+it("ARCH881-01/03/04 DEL881-01/02 GUARD881-01 posted archive, unarchive and delete forms carry the reason; refusals say why", async () => {
+  const f = accountsFixture();
+  const archive = await f.post(`/operator/coaching/${id}/archive`, {
+    reason: "Invented: left",
+  });
+  expect(archive.status).toBe(303);
+  expect(archive.headers.location).toBe(
+    `/operator/coaching/${id}#student-account`,
+  );
+  expect(f.studentAccounts.archive).toHaveBeenCalledWith(token, {
+    ownerId: id,
+    reason: "Invented: left",
+  });
+  expect(
+    (await f.post(`/operator/coaching/${id}/unarchive`)).headers.location,
+  ).toBe(`/operator/coaching/${id}#student-account`);
+  expect(f.studentAccounts.unarchive).toHaveBeenCalledWith(token, {
+    ownerId: id,
+  });
+  const deleted = await f.post(`/operator/coaching/${id}/delete`, {
+    reason: "Invented: duplicate",
+    confirm: "delete",
+  });
+  expect(deleted.status).toBe(200);
+  expect(deleted.text).toContain(
+    "The student’s account, hours and coaching records were deleted. Change history keeps your reason.",
+  );
+  expect(f.studentAccounts.remove).toHaveBeenCalledWith(token, {
+    ownerId: id,
+    reason: "Invented: duplicate",
+  });
+  // No confirmation, an unknown field, a forged origin: nothing is called.
+  f.studentAccounts.remove.mockClear();
+  const unconfirmed = await f.post(`/operator/coaching/${id}/delete`, {
+    reason: "x",
+  });
+  expect(unconfirmed.status).toBe(422);
+  expect(unconfirmed.text).toContain(
+    "The account was not deleted. Tick the confirmation and give a reason.",
+  );
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/archive`, {
+        reason: "x",
+        extra: "1",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.post(
+        `/operator/coaching/${id}/delete`,
+        { reason: "x", confirm: "delete" },
+        "https://attacker.invalid",
+      )
+    ).status,
+  ).toBe(403);
+  expect(f.studentAccounts.remove).not.toHaveBeenCalled();
+  for (const [reason, text] of [
+    ["self", "You can’t archive or delete your own account here."],
+    ["last-administrator", "This account is the last administrator"],
+    [
+      "invoices",
+      "This student has invoices, which are kept for the tax record",
+    ],
+  ] as const) {
+    f.studentAccounts.remove.mockResolvedValueOnce({ kind: "refused", reason });
+    const refused = await f.post(`/operator/coaching/${id}/delete`, {
+      reason: "x",
+      confirm: "delete",
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.text).toContain(text);
+  }
+  f.studentAccounts.archive.mockResolvedValueOnce({ kind: "not-found" });
+  const gone = await f.post(`/operator/coaching/${id}/archive`, {
+    reason: "x",
+  });
+  expect(gone.status).toBe(404);
+  expect(gone.text).toContain("Student account not found");
+  f.studentAccounts.archive.mockResolvedValueOnce({ kind: "invalid" });
+  const invalid = await f.post(`/operator/coaching/${id}/archive`, {
+    reason: " ",
+  });
+  expect(invalid.status).toBe(422);
+  expect(invalid.text).toContain(
+    "Nothing was changed. Give a reason of up to 500 characters.",
+  );
+  expect(
+    (await fixture().post(`/operator/coaching/${id}/archive`, { reason: "x" }))
+      .status,
+  ).toBe(503);
 });

@@ -1,3 +1,4 @@
+import { archivedStudent } from "./student-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { invoiceUuid } from "./simple-invoice-values.ts";
@@ -49,6 +50,8 @@ export interface AdministratorConsole {
   page: number;
   pageSize: number;
   search: string;
+  /** #881 ARCH881-01: the list shows archived students only. */
+  archived?: boolean;
   /** ADMINHOME-01: submitted hours awaiting review, oldest first. */
   awaiting: Array<{
     id: string;
@@ -84,7 +87,8 @@ export interface AdministratorEntry {
   console?(
     credential: string,
     ownerId?: string,
-    view?: { page?: number; search?: string },
+    /** #881: `archived` lists only archived students. */
+    view?: { page?: number; search?: string; archived?: boolean },
   ): Promise<AdministratorConsoleResult>;
   /** Read-only: the account's roles choose its views and grant nothing. */
   accountRoles?(memberToken: string): Promise<AccountRole[]>;
@@ -212,8 +216,9 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
           const learners = `FROM learners l JOIN principals p ON p.id=l.id
              JOIN workspaces w ON w.owner_principal_id=l.id
              WHERE p.revoked_at IS NULL AND w.deleting_at IS NULL`;
-          const matching = `${learners} AND ($1::text IS NULL
-               OR l.display_name ILIKE $1 OR l.id=$2::uuid)`;
+          // #881 ARCH881-01: archived students are listed only on request.
+          const matching = `${learners} AND ${view.archived ? "" : "NOT "}${archivedStudent("l.id")}
+             AND ($1::text IS NULL OR l.display_name ILIKE $1 OR l.id=$2::uuid)`;
           // CONSOLEMONTHS-01: months follow the coaching pages' UTC clock.
           const { total, ...months } = (
             await tx.query<{
@@ -282,7 +287,7 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
                    FROM coaching_months m JOIN learners l ON l.id=m.owner_id
                    JOIN principals p ON p.id=l.id
                    JOIN workspaces w ON w.owner_principal_id=l.id
-                   WHERE m.state='submitted' AND p.revoked_at IS NULL AND w.deleting_at IS NULL
+                   WHERE m.state='submitted' AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")}
                    ORDER BY m.period_start,l.id LIMIT 100`,
                 )
               ).rows;
@@ -301,6 +306,7 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
             page,
             pageSize: LEARNERS_PER_PAGE,
             search,
+            archived: Boolean(view.archived),
             awaiting,
             courses,
           };

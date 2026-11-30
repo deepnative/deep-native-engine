@@ -71,6 +71,8 @@ function fixture(
     kind?: "staff" | "member" | null;
     role?: string;
     student?: boolean;
+    /** #881: the student is archived. */
+    archived?: boolean;
     current?: CoachingTerms | null;
     earlier?: { digest: string; version: number };
     due?: unknown[];
@@ -79,7 +81,9 @@ function fixture(
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
     let rows: unknown[] = [];
-    if (sql.includes("FROM principals WHERE token_hash"))
+    if (sql.includes(" AS archived"))
+      rows = [{ archived: o.archived ?? false }];
+    else if (sql.includes("FROM principals WHERE token_hash"))
       rows =
         o.kind === null
           ? []
@@ -878,4 +882,10 @@ it("TERMS856-30/31 the coaching-terms invoice form offers payment terms and its 
   issue.mockClear();
   expect((await send({ terms: "net_45" })).status).toBe(422);
   expect(issue).not.toHaveBeenCalled();
+});
+
+it("ARCH881-02 nothing new is recorded for an archived student", async () => {
+  const f = fixture({ archived: true });
+  expect(await f.terms.save(token, input())).toEqual({ kind: "conflict" });
+  expect(f.query.mock.calls.some(([q]) => q.startsWith("INSERT"))).toBe(false);
 });

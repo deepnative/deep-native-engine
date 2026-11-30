@@ -193,6 +193,22 @@ it("ADMINTABLE-02/03 passes a literal search and an exact reference, and clamps 
     search: id.toUpperCase(),
   });
   expect(filterOf()).toEqual([`%${id.toUpperCase()}%`, id]);
+  // #881 ARCH881-01: archived students are listed only when asked for.
+  const countSql = () =>
+    String(
+      f.query.mock.calls.findLast(([sql]) =>
+        String(sql).startsWith("SELECT count(*)"),
+      )![0],
+    );
+  expect(countSql()).toContain(
+    "AND NOT EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=l.id)",
+  );
+  expect(
+    await f.store.console!(token, undefined, { archived: true }),
+  ).toMatchObject({ kind: "ready", value: { archived: true } });
+  expect(countSql()).toContain(
+    "AND EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=l.id)",
+  );
   f.state.listed = false;
   expect(await f.store.console!(token, undefined, { page: 3 })).toMatchObject({
     kind: "ready",
