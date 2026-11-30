@@ -1,3 +1,4 @@
+import { studentAccounts } from "./student-accounts.ts";
 import {
   invoiceRetention,
   RETENTION_FIRST_SWEEP_MS,
@@ -165,6 +166,7 @@ export async function start(env: NodeJS.ProcessEnv) {
       simpleInvoices: invoices,
       coachingTerms: coachingTermsStore(pool),
       agreedChanges: coachingAgreedChangesStore(pool),
+      studentAccounts: studentAccounts(pool, objects),
       testProviderEvents: testEventKey
         ? { key: testEventKey, store: testProviderEventStore(pool) }
         : undefined,

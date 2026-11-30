@@ -115,12 +115,16 @@ function fixture(
     displayName?: string | null;
     /** #868: another save or entry wrote the period after it was read. */
     raced?: boolean;
+    /** #881: the student is archived. */
+    archived?: boolean;
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
     let rows: unknown[] = [];
     // #856: the next number in the invoice's series.
     if (sql.includes("simple_invoice_numbers")) rows = [{ issued: 7 }];
+    else if (sql.includes(" AS archived"))
+      rows = [{ archived: o.archived ?? false }];
     else if (sql.includes("AS student_present"))
       rows = o.studentGone ? [] : [{ student_present: true }];
     else if (sql.includes("FROM principals WHERE token_hash"))
@@ -1809,4 +1813,58 @@ it("TERMS856-45 the overview carries the draft-issue reason of the current submi
       sql.includes("FROM coaching_admin_issues"),
     )![0],
   ).toContain("m.submitted_revision=a.revision");
+});
+
+it("ARCH881-02 nothing new is written for an archived student: hours, rates, billing periods, submissions or invoices", async () => {
+  const calls: [
+    boolean,
+    (s: ReturnType<typeof fixture>["service"]) => Promise<{ kind: string }>,
+  ][] = [
+    [true, (s) => s.setCoachingRate(token, rateInput)],
+    [false, (s) => s.saveCoaching(token, save)],
+    [false, (s) => s.submitCoaching(token, submit)],
+    [true, (s) => s.overrideCoachingHours(token, override)],
+    [
+      true,
+      (s) =>
+        s.issueCoachingTerms(token, {
+          ownerId: id,
+          version: 1,
+          taxCents: 0,
+          operationId: key,
+        }),
+    ],
+    [true, (s) => s.issueCoaching(token, { ...action, expectedRevision: 2 })],
+    [
+      true,
+      (s) =>
+        s.issueCoachingFromDraft(token, { ...action, expectedRevision: 1 }),
+    ],
+    [
+      true,
+      (s) =>
+        s.setBillingSchedule(token, {
+          ownerId: id,
+          unit: "days",
+          days: 14,
+          startsOn: "2026-10-05",
+          expectedVersion: 0,
+          operationId: key,
+        }),
+    ],
+  ];
+  for (const [admin, call] of calls) {
+    const f = fixture({ admin, archived: true });
+    expect((await call(f.service)).kind).toBe("conflict");
+    expect(
+      f.query.mock.calls.some(([q]) =>
+        /^(INSERT|UPDATE) (INTO )?(coaching|simple_invoice|billing_change)/.test(
+          q,
+        ),
+      ),
+    ).toBe(false);
+  }
+  // The overview says so, for both pages.
+  const r = await fixture({ archived: true }).service.coachingOverview(token);
+  expect(r.kind === "ready" && r.value.archived).toBe(true);
 });

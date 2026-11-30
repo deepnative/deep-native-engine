@@ -159,6 +159,8 @@ function fixture(
     services?: unknown[];
     settings?: InvoiceSettings;
     replaced?: string | null;
+    /** #881: the student is archived. */
+    archived?: boolean;
   } = {},
 ) {
   const result = (rows: unknown[], rowCount = rows.length) => ({
@@ -167,6 +169,8 @@ function fixture(
   });
   const query = vi.fn(async (sql: string, values?: unknown[]) => {
     if (options.fail) throw Error("Private driver detail");
+    if (sql.includes("AS archived"))
+      return result([{ archived: options.archived ?? false }]);
     if (sql.includes('AS "replacesNumber"'))
       return result(
         options.replaced ? [{ replacesNumber: options.replaced }] : [],
@@ -1103,4 +1107,31 @@ it("TERMS856-13 an invoice that replaces a void one reads that invoice's number 
       r.f.query.mock.calls.some(([sql]) => sql.includes('AS "replacesNumber"')),
     ).toBe(false);
   }
+});
+it("ARCH881-02 an archived student is offered no plan, accepts none, and gets no monthly invoice", async () => {
+  expect(
+    (await fixture({ archived: true }).service.propose(admin, proposal)).kind,
+  ).toBe("conflict");
+  expect(
+    (await fixture({ archived: true }).service.accept(member, acceptance)).kind,
+  ).toBe("conflict");
+  const active = {
+    ...plan,
+    state: "active" as const,
+    terms: { ...terms, startsOn: "2026-09-30" },
+  };
+  // The due query leaves archived students out; one archived meanwhile is
+  // skipped after its account is locked.
+  const f = fixture({ due: true, plan: active, archived: true });
+  expect(await f.service.generateScheduled()).toEqual({
+    kind: "ready",
+    value: { created: 0 },
+  });
+  expect(
+    f.query.mock.calls.find(([q]) =>
+      q.includes("FROM simple_invoice_plans b"),
+    )![0],
+  ).toContain(
+    "AND NOT EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=b.owner_id)",
+  );
 });

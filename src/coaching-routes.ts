@@ -1,3 +1,8 @@
+import type {
+  StudentAccountRefusal,
+  StudentAccounts,
+  StudentAccountStatus,
+} from "./student-accounts.ts";
 import type { BillingProfileStore } from "./billing-profile.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
@@ -402,6 +407,38 @@ function savedMonthsTable(
   return `<div class="table-scroll" role="region" aria-labelledby="saved-months" tabindex="0"><table class="coaching-months stack-table" role="table" aria-labelledby="saved-months"><caption class="visually-hidden">Saved periods</caption><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Period</th><th scope="col" role="columnheader">Hours</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Invoice</th></tr></thead><tbody role="rowgroup">${rows.join("")}</tbody></table></div>`;
 }
 
+/** #881 ARCH881/DEL881/GUARD881: archive, unarchive or delete a student. */
+const ACCOUNT_REFUSALS: Record<StudentAccountRefusal, string> = {
+  self: "You can’t archive or delete your own account here.",
+  "last-administrator":
+    "This account is the last administrator, so it can’t be archived or deleted. Give another account the Admin role first.",
+  invoices:
+    "This student has invoices, which are kept for the tax record, so the account can’t be deleted. Archive the student instead.",
+};
+function studentAccountSection(
+  s: StudentAccountStatus,
+  base: string,
+  anti: string,
+) {
+  const fields = hidden("csrf", anti);
+  const guard = s.self
+    ? ACCOUNT_REFUSALS.self
+    : s.lastAdministrator
+      ? ACCOUNT_REFUSALS["last-administrator"]
+      : null;
+  const archive = s.archived
+    ? `<p>This student is archived and hidden from the student lists.</p><form method="post" action="${base}/unarchive">${fields}<button class="secondary">Unarchive student</button></form>`
+    : guard
+      ? `<p>${guard}</p>`
+      : `<p>Archiving hides the student from the student lists and blocks new hours, rates, plans and invoices. Their invoices, payments and history stay viewable, and you can unarchive them at any time.</p><form method="post" action="${base}/archive">${fields}<label>Reason for archiving<input name="reason" maxlength="500" required></label><button class="secondary">Archive student</button></form>`;
+  const remove = guard
+    ? ""
+    : s.invoices
+      ? `<h3>Delete</h3><p>This student has ${s.invoices === 1 ? "1 invoice" : `${s.invoices} invoices`}, kept for the tax record, so the account can’t be deleted. ${s.archived ? "The student stays archived." : "Archive the student instead."}</p>`
+      : `<h3>Delete</h3><p>The student has no invoices, so their account can be deleted, as if they deleted it themselves: their hours, coaching records and files are removed and can’t be restored. Change history keeps your reason, without the student’s name.</p><form method="post" action="${base}/delete">${fields}<label>Reason for deleting<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="delete" required><span>I understand this student’s account is deleted and can’t be restored.</span></label><button class="secondary">Delete student account</button></form>`;
+  return `<details class="coaching-details" id="student-account"${s.archived ? " open" : ""}><summary>${s.archived ? "Archived student" : "Archive or delete"}</summary>${archive}${remove}</details>`;
+}
+
 export function mountCoachingRoutes(
   app: Express,
   store: SimpleInvoiceStore | undefined,
@@ -411,6 +448,8 @@ export function mountCoachingRoutes(
     billingProfiles?: BillingProfileStore;
     coachingTerms?: CoachingTermsStore;
     agreedChanges?: CoachingAgreedChangesStore;
+    /** #881: archive, unarchive and guarded delete of a student. */
+    studentAccounts?: StudentAccounts;
   },
   /** #850: the student's coaches and course records on their page. */
   student: {
@@ -599,13 +638,17 @@ export function mountCoachingRoutes(
             : `<h2>${label}</h2>${studentNextStep({ e, rate: v.rate, amount, label, unit, periodEnd: defined && period.end >= v.date ? period.end : null })}`
           : `<h2>No billing period has started</h2><p role="status">${admin ? "This student’s" : "Your"} first billing period starts on ${dayLabel(v.billing.schedules[0]!.startsOn)}. Hours can be reported from that day.</p>`
       }`;
+      // #881 ARCH881-02: an archived student's records stay; nothing new.
+      const open = !v.archived;
+      if (!open)
+        body = `<p class="notice" role="status">${admin ? "This student is archived. Their hours, invoices, payments and history stay here; new hours, rates, billing periods, plans and invoices are blocked until you unarchive them." : "Your coaching is paused by your administrator. Your hours, invoices and records stay here and in Download my records."}</p>${body}`;
       // #844 PLAIN-01: what was saved and what was submitted, one line each,
       // for the administrator only. The student reads theirs in Next step.
       if (admin && e)
         body += `${snapshot && e.state !== "draft" ? "" : `<p>Saved hours: ${hours(e.minutes)}</p>`}${snapshot ? `<p>Submitted: ${hours(snapshot.minutes)} at ${money(snapshot.rate.cents)} per hour = ${money(snapshot.subtotalCents)}</p>` : ""}<p>Invoice to: ${escape(e.name)}${e.company ? ` · ${escape(e.company)}` : ""}${e.email ? ` · ${escape(e.email)}` : ""}</p>`;
       // #854 QUEUE854-02: the issue panel comes first, after the month, its
       // status and the submitted figure.
-      if (admin && e?.state === "submitted") {
+      if (open && admin && e?.state === "submitted") {
         // PERIOD832-03: a defined period is invoiced only after its last day.
         if (defined && period!.end >= v.date)
           body += `<p role="status">This period ends on ${dayLabel(period!.end)}. Its invoice can be issued from ${dayLabel(addDays(period!.end, 1))}; until then you can change the hours or return them for correction.</p>`;
@@ -620,7 +663,7 @@ export function mountCoachingRoutes(
       }
       // #856: the administrator may issue a draft the student never
       // requested, once its period has ended, giving the student a reason.
-      if (admin && e?.state === "draft" && period && amount) {
+      if (open && admin && e?.state === "draft" && period && amount) {
         if (period.end >= v.toronto)
           body += `<p role="status">The student hasn’t requested the invoice for this ${unit}. You can issue it from their saved hours after the ${unit} ends on ${dayLabel(period.end)}.</p>`;
         else
@@ -630,7 +673,7 @@ export function mountCoachingRoutes(
       if (v.adminIssue && e?.state === "invoiced")
         body += `<p class="notice" role="status">${admin ? `Issued by an administrator from the student’s saved draft on ${dayLabel(v.adminIssue.on)}. The student sees this reason: ${escape(v.adminIssue.reason)}` : `Your administrator issued this invoice from your saved draft on ${dayLabel(v.adminIssue.on)}. Reason: ${escape(v.adminIssue.reason)}`}</p>`;
       if (admin) body += hoursChangesSection(v.overrides, admin);
-      if (!admin && period && (!e || e.state === "draft")) {
+      if (open && !admin && period && (!e || e.state === "draft")) {
         // #838 ONEPAGE-01..03: hours, recipient and the invoice request are
         // one form. Save draft comes first, so Enter never requests.
         // #842 NOEMAIL-01: the student is never asked for an invoice
@@ -665,11 +708,11 @@ export function mountCoachingRoutes(
         body += `<details class="coaching-details"><summary>Return for correction</summary><p>An issued ${unit} can only be returned after its invoice is void and unpaid, with no delivery in progress or unconfirmed. Other financial corrections require administrator review outside this action.</p><form method="post" action="${base}/return">${form("return", e.revision)}<label>Correction reason<input name="reason" maxlength="500" required></label><button class="secondary">Return ${unit} for correction</button></form></details>`;
       }
       // #832 OVR832-01..03/06: change hours the student saved or submitted.
-      if (admin && e && e.state !== "invoiced")
+      if (open && admin && e && e.state !== "invoiced")
         body += `<details class="coaching-details"><summary>Change this student’s hours</summary><p>Correct hours the student has saved or submitted. The student sees the earlier figure, the new figure and your reason on their coaching page and in Download my records. ${e.state === "submitted" ? `The ${unit} stays awaiting review at the rate the student confirmed, and its subtotal is recalculated.` : "The draft stays the student’s to submit."}</p><form method="post" action="${base}/override">${form("override", e.revision)}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${defined ? period!.days * 24 : 744}" step="1" value="${Math.floor(e.minutes / 60)}" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="${e.minutes % 60}" required></label></div><label>Reason for the change<input name="reason" maxlength="500" required></label><button>Change hours</button></form></details>`;
       // #868 NOHOURS-05: enter hours for a started period the student left
       // empty; it goes straight to awaiting review.
-      else if (admin && !e && period)
+      else if (open && admin && !e && period)
         body += v.rate
           ? `<h2 id="enter-hours">Enter hours for this student</h2><p>The student hasn’t saved hours for this ${unit}. Enter the hours delivered and a reason. The ${unit} goes straight to awaiting review at ${money(v.rate.cents)} per hour, so you can issue its invoice${defined ? ` after it ends on ${dayLabel(period.end)}` : ""}. The student sees the hours and your reason on their coaching page and in Download my records.</p><form method="post" action="${base}/override">${form("override", 0)}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${period.days * 24}" step="1" value="0" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="0" required></label></div><label>Reason you are entering these hours<input name="reason" maxlength="500" required></label><button>Enter hours</button></form>`
           : `<p>The student hasn’t saved hours for this ${unit}. Set the hourly rate first; then you can enter hours for them here.</p>`;
@@ -678,16 +721,19 @@ export function mountCoachingRoutes(
       let side = "";
       // #840 SIMPLE-01: one hourly rate, first in the side column.
       if (admin)
-        side += `<section class="portal-card" aria-labelledby="hourly-rate"><h2 id="hourly-rate">Hourly rate</h2><p class="rate-now">${v.rate ? `<strong>${money(v.rate.cents)} per hour</strong> from ${periodLabel({ key: v.rate.effectiveMonth })}` : `No hourly rate set${label ? ` for ${label}` : ""}.`}</p><form method="post" action="${base}/rate">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.rateVersion)}<label>Hourly rate (CAD)<input name="rate" inputmode="decimal" value="${v.rate ? (v.rate.cents / 100).toFixed(2) : ""}" required></label><label>Applies from<input type="month" name="effectiveMonth" value="${v.month.slice(0, 7)}" required></label><button>Save hourly rate</button></form><p class="small">The rate applies from that month on. Hours a student already requested keep the rate they confirmed.</p></section>`;
+        side += `<section class="portal-card" aria-labelledby="hourly-rate"><h2 id="hourly-rate">Hourly rate</h2><p class="rate-now">${v.rate ? `<strong>${money(v.rate.cents)} per hour</strong> from ${periodLabel({ key: v.rate.effectiveMonth })}` : `No hourly rate set${label ? ` for ${label}` : ""}.`}</p>${open ? `<form method="post" action="${base}/rate">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.rateVersion)}<label>Hourly rate (CAD)<input name="rate" inputmode="decimal" value="${v.rate ? (v.rate.cents / 100).toFixed(2) : ""}" required></label><label>Applies from<input type="month" name="effectiveMonth" value="${v.month.slice(0, 7)}" required></label><button>Save hourly rate</button></form><p class="small">The rate applies from that month on. Hours a student already requested keep the rate they confirmed.</p>` : ""}</section>`;
       // PERIOD832-01/02: the billing period, beside the hours.
-      side += admin
-        ? adminBillingSection(
-            v.billing,
-            v.date,
-            `${base}/billing-period`,
-            `${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billing.version)}`,
-          )
-        : memberBillingSection(v.billing, v.date);
+      side +=
+        admin && open
+          ? adminBillingSection(
+              v.billing,
+              v.date,
+              `${base}/billing-period`,
+              `${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billing.version)}`,
+            )
+          : admin
+            ? ""
+            : memberBillingSection(v.billing, v.date);
       // #840 SIMPLE-02: packages and agreed changes are optional and live on
       // their own page; the student keeps their terms card, with the contact
       // line, and the folded agreed changes beside the hours.
@@ -731,6 +777,15 @@ export function mountCoachingRoutes(
         );
         if (courses?.kind === "ready" && courses.value.selected)
           side += coursesDetails(courses.value.selected, v.ownerId);
+        // #881: archive, unarchive or delete, last in the side column.
+        if (options.studentAccounts) {
+          const status = await options.studentAccounts.status(
+            token(res),
+            v.ownerId,
+          );
+          if (status.kind === "ready")
+            side += studentAccountSection(status.value, base, anti);
+        }
       } else {
         foot = `<p class="small coaching-contact">${NO_CANCELLATION}</p>`;
         if (options.coachingTerms) {
@@ -800,6 +855,13 @@ export function mountCoachingRoutes(
       const a = await options.agreedChanges.forStudent(token(res), ownerId);
       if (a.kind !== "ready") return refused(a.kind);
       side += adminAgreedSection(a.value, `${base}/agreed-change`, fields());
+    }
+    // #881 ARCH881-02: an archived student's package is read only.
+    if (r.value.archived) {
+      const readOnly = (html: string) =>
+        html.replace(/<form\b[\s\S]*?<\/form>/g, "");
+      main = `<p class="notice" role="status">This student is archived. Their terms, invoices and agreed changes stay here; nothing new can be saved or issued until you unarchive them on the student’s page.</p>${readOnly(main)}`;
+      side = readOnly(side);
     }
     res.send(
       page(
@@ -940,6 +1002,70 @@ export function mountCoachingRoutes(
           "The billing period was not saved. A first period must start on a valid date within a year of today, after the last month or period the student already saved hours for. Once periods have started, only the length changes, from the next period, and it must differ from the current setting.",
         );
   });
+  // #881 ARCH881-01/03, DEL881-01/02, GUARD881-01: archive, unarchive and
+  // delete a student. Refusals say why and change nothing.
+  for (const action of ["archive", "unarchive", "delete"] as const)
+    app.post(`${adminPath}/:ownerId/${action}`, async (req, res) => {
+      if (
+        !valid(
+          req,
+          res,
+          action === "unarchive"
+            ? []
+            : action === "archive"
+              ? ["reason"]
+              : ["reason", "confirm"],
+        )
+      )
+        return;
+      const accounts = options.studentAccounts;
+      if (!accounts) return failure(res, "unavailable", true);
+      const ownerId = (req.params as Record<string, string>).ownerId!;
+      if (action === "delete" && req.body.confirm !== "delete")
+        return failure(
+          res,
+          "invalid",
+          true,
+          undefined,
+          "The account was not deleted. Tick the confirmation and give a reason.",
+        );
+      const r =
+        action === "unarchive"
+          ? await accounts.unarchive(token(res), { ownerId })
+          : await accounts[action === "archive" ? "archive" : "remove"](
+              token(res),
+              { ownerId, reason: req.body.reason },
+            );
+      if (r.kind === "ready")
+        return action === "delete"
+          ? res.send(
+              page(
+                "Student account deleted",
+                `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "students")}<h1>Student account deleted</h1><p role="status">The student’s account, hours and coaching records were deleted. Change history keeps your reason.</p>${ALL_STUDENTS}</section>`,
+              ),
+            )
+          : res.redirect(303, `${adminPath}/${ownerId}#student-account`);
+      if (r.kind === "not-found")
+        return res
+          .status(404)
+          .send(studentGonePage(adminMenuFor(res, "students")));
+      if (r.kind === "refused")
+        return res
+          .status(409)
+          .send(
+            page(
+              "Not changed",
+              `<h1>Not changed</h1><p role="alert">${ACCOUNT_REFUSALS[r.reason]}</p><p><a href="${adminPath}/${escape(ownerId)}#student-account">Return to the student</a></p>`,
+            ),
+          );
+      return failure(
+        res,
+        r.kind,
+        true,
+        undefined,
+        "Nothing was changed. Give a reason of up to 500 characters.",
+      );
+    });
   // #832 OVR832-01..06/08: a platform administrator changes saved hours;
   // #868 NOHOURS-01/04: or enters them for a period with none saved.
   app.post(`${adminPath}/:ownerId/override`, async (req, res) => {

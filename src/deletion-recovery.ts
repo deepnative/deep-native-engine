@@ -23,7 +23,12 @@ async function rollback(client: PoolClient) {
   }
 }
 
-async function finishMarkedDeletion(
+/**
+ * Removes a marked member's private objects, then the account. Also how an
+ * administrator's deletion of a student (#881) finishes, so both paths end
+ * the same way and the recovery sweep completes either one.
+ */
+export async function finishMarkedDeletion(
   pool: Pool,
   objects: ObjectStorage,
   memberId: string,

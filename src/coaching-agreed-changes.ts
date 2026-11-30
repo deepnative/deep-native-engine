@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import {
   activeStudent,
+  archivedNow,
   coachingRun,
   type TermsResult,
 } from "./coaching-terms.ts";
@@ -117,6 +118,8 @@ export function coachingAgreedChangesStore(pool: Pool) {
         true,
         async (tx, actor) => {
           await activeStudent(tx, input.ownerId);
+          // #881 ARCH881-02: nothing new for an archived student.
+          if (await archivedNow(tx, input.ownerId)) return { kind: "conflict" };
           const earlier = (
             await tx.query<{ id: string; digest: string }>(
               "SELECT id,digest FROM coaching_agreed_changes WHERE actor_id=$1 AND operation_id=$2",

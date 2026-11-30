@@ -67,6 +67,7 @@ function studentsTable(v: AdministratorConsole, billing: boolean) {
   const href = (page: number) => {
     const query = new URLSearchParams({ page: String(page) });
     if (v.search) query.set("q", v.search);
+    if (v.archived) query.set("archived", "1");
     return escape(`/operator?${query}`);
   };
   type Student = AdministratorConsole["members"][number];
@@ -92,8 +93,12 @@ function studentsTable(v: AdministratorConsole, billing: boolean) {
     .join("");
   const list = v.members.length
     ? `<p role="status">Showing ${count(first)}–${count(last)} of ${count(v.total)}</p><div class="table-scroll" tabindex="0" role="region" aria-label="Students"><table class="member-table stack-table"><thead><tr><th scope="col">Name</th><th scope="col">Hourly rate</th><th scope="col">This month<span>${monthLabel(v.months.current)}</span></th><th scope="col">Joined</th></tr></thead><tbody>${rows}</tbody></table></div>${pages > 1 ? `<nav class="member-pager" aria-label="Student pages">${v.page > 1 ? `<a class="button secondary" href="${href(v.page - 1)}">Previous</a>` : ""}<span>Page ${count(v.page)} of ${count(pages)}</span>${v.page < pages ? `<a class="button secondary" href="${href(v.page + 1)}">Next</a>` : ""}</nav>` : ""}`
-    : `<p role="status">${v.search ? "No students match this search." : "No students yet."}</p>`;
-  return `<section class="admin-section" aria-labelledby="all-students"><h2 id="all-students">All students</h2><form class="portal-search" method="get" action="/operator"><label for="console-search">Search by name</label><div><input id="console-search" type="text" name="q" maxlength="${CONSOLE_SEARCH_MAX}" value="${escape(v.search)}"><button>Search</button></div></form>${v.search ? '<p><a href="/operator">Clear search</a></p>' : ""}${list}</section>`;
+    : `<p role="status">${v.search ? "No students match this search." : v.archived ? "No archived students." : "No students yet."}</p>`;
+  // #881 ARCH881-01: archived students are hidden unless asked for.
+  const filter = v.archived
+    ? '<p class="student-filter">Showing archived students. <a href="/operator">Show active students</a></p>'
+    : '<p class="student-filter"><a href="/operator?archived=1">Show archived students</a></p>';
+  return `<section class="admin-section" aria-labelledby="all-students"><h2 id="all-students">${v.archived ? "Archived students" : "All students"}</h2><form class="portal-search" method="get" action="/operator">${v.archived ? '<input type="hidden" name="archived" value="1">' : ""}<label for="console-search">Search by name</label><div><input id="console-search" type="text" name="q" maxlength="${CONSOLE_SEARCH_MAX}" value="${escape(v.search)}"><button>Search</button></div></form>${filter}${v.search ? `<p><a href="/operator${v.archived ? "?archived=1" : ""}">Clear search</a></p>` : ""}${list}</section>`;
 }
 
 /**
@@ -190,10 +195,11 @@ export function mountAdministratorEntry(
       cookie.kind !== "value" ||
       !staffCredential(cookie.value) ||
       Object.keys(req.query).some(
-        (key) => !["ownerId", "page", "q"].includes(key),
+        (key) => !["ownerId", "page", "q", "archived"].includes(key),
       ) ||
       (target !== undefined && !invoiceUuid(target)) ||
       (pageQuery !== undefined && typeof pageQuery !== "string") ||
+      (req.query.archived !== undefined && req.query.archived !== "1") ||
       (search !== undefined &&
         (typeof search !== "string" || search.length > CONSOLE_SEARCH_MAX))
     )
@@ -207,6 +213,7 @@ export function mountAdministratorEntry(
       result = await store?.console?.(cookie.value, target, {
         page: pageNumber,
         search: search ?? "",
+        archived: req.query.archived === "1",
       });
     } catch {
       return fail(res, 503);

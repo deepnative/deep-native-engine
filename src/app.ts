@@ -1,3 +1,4 @@
+import type { StudentAccounts } from "./student-accounts.ts";
 import type { CoachingTermsStore } from "./coaching-terms.ts";
 import type { CoachingAgreedChangesStore } from "./coaching-agreed-changes.ts";
 import { termsPage } from "./demo-terms.ts";
@@ -495,6 +496,8 @@ export function app(
     simpleInvoices?: SimpleInvoiceStore;
     coachingTerms?: CoachingTermsStore;
     agreedChanges?: CoachingAgreedChangesStore;
+    /** #881: an administrator archives, unarchives or deletes a student. */
+    studentAccounts?: StudentAccounts;
     invoiceRetention?: Pick<InvoiceRetention, "retainedUntil">;
     testProviderEvents?: TestProviderEvents;
     billingProfiles?: BillingProfileStore;
@@ -1967,7 +1970,7 @@ export function app(
   mountCoachingRoutes(
     app,
     options.simpleInvoices,
-    options,
+    studentAdmin ? options : { ...options, studentAccounts: undefined },
     studentAdmin
       ? {
           roleAdmin: options.roleAdmin,

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { archivedStudent } from "./student-accounts.ts";
 import type { Pool } from "pg";
 import { hash } from "./store.ts";
 import {
@@ -378,6 +379,16 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     );
     if (!w.rowCount) throw new PracticeLifetimeFailure("denied");
   }
+  /** #881 ARCH881-02: the student is archived; checked after `owner`. */
+  const archived = async (tx: PracticeTransaction, id: string) =>
+    Boolean(
+      (
+        await tx.query<{ archived: boolean }>(
+          `SELECT ${archivedStudent("$1")} AS archived`,
+          [id],
+        )
+      ).rows[0]?.archived,
+    );
   async function replay<T>(
     tx: PracticeTransaction,
     actor: string,
@@ -525,12 +536,14 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
   ): Promise<InvoiceResult<{ created: number }>> {
     const candidates = (
       await tx.query<{ id: string; owner_id: string }>(
-        "SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=(clock_timestamp() AT TIME ZONE 'UTC')::date AND p.revoked_at IS NULL AND w.deleting_at IS NULL ORDER BY b.owner_id,b.id LIMIT 50",
+        `SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=(clock_timestamp() AT TIME ZONE 'UTC')::date AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("b.owner_id")} ORDER BY b.owner_id,b.id LIMIT 50`,
       )
     ).rows;
     let created = 0;
     for (const candidate of candidates) {
       await owner(tx, candidate.owner_id, true);
+      // #881: archived after the candidates were read.
+      if (await archived(tx, candidate.owner_id)) continue;
       const plan = (
         await tx.query<
           InvoicePlan & { name: string; email: string; company?: string | null }
@@ -976,6 +989,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           value: {
             ownerId: memberId,
             displayName,
+            /** #881 ARCH881-02: nothing new until unarchived. */
+            archived: await archived(tx, memberId),
             month: selected,
             today,
             rates,
@@ -1035,6 +1050,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const current =
           (
             await tx.query<{ version: number }>(
@@ -1100,6 +1117,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, actor)) return fail("conflict");
         const entry = await coachingEntry(tx, actor, input.month);
         // PERIOD832-02/05: saved hours keep their dates; new hours need a
         // period of the student's that has started.
@@ -1189,6 +1208,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, actor)) return fail("conflict");
         // PERIOD832-06: the rate in effect on the period's first day.
         const entry = await coachingEntry(tx, actor, input.month),
           rate = (
@@ -1347,6 +1368,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const schedules = await billingSchedules(tx, input.ownerId),
           latest = schedules.at(-1),
           clock = await coachingClock(tx),
@@ -1448,6 +1471,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const entry = await coachingEntry(tx, input.ownerId, input.month);
         // #868 NOHOURS-01/04 (owner, 30 November 2026, reversing OVR832-03).
         if (!entry) return enterCoachingHours(tx, actor, input, digest);
@@ -1550,6 +1575,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const entry = await coachingEntry(tx, input.ownerId, input.month);
         if (!entry) return fail("not-found");
         if (
@@ -1623,6 +1650,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const entry = await coachingEntry(tx, input.ownerId, input.month);
         if (!entry) return fail("not-found");
         // Never lock a period the student may still be filling in.
@@ -1767,6 +1796,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         await tx.query(
           "SELECT pg_advisory_xact_lock(hashtext('coaching_terms:' || $1))",
           [input.ownerId],
@@ -1885,7 +1916,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (ownerId) await owner(tx, ownerId);
         const members = (
           await tx.query<{ id: string; displayName: string | null }>(
-            'SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.id LIMIT 100',
+            // #881: an archived student is offered no plan.
+            `SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")} AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.id LIMIT 100`,
             [ownerId ?? null],
           )
         ).rows;
@@ -1938,7 +1970,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             periodEnd: string;
             displayName: string | null;
           }>(
-            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id LIMIT 100`,
+            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND NOT ${archivedStudent("owner_id")} AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id LIMIT 100`,
             [ownerId ?? null],
           )
         ).rows;
@@ -2014,6 +2046,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               (SELECT count(*) FILTER (WHERE j.delivery<>'sent')::integer FROM coaching_months x JOIN simple_invoices j ON j.id=x.invoice_id AND j.voided_at IS NULL WHERE x.owner_id=l.id AND to_char(x.period_end,'YYYY-MM')=$1) AS "notSent",
               EXISTS (SELECT 1 FROM coaching_billing_schedules b WHERE b.owner_id=l.id) AS scheduled
             FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id AND w.deleting_at IS NULL
+              AND NOT ${archivedStudent("l.id")}
             -- With several periods ending in the month, show the one that
             -- most needs the manager: awaiting review, then returned, draft,
             -- voided and invoiced; the latest of equals.
@@ -2112,6 +2145,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           digest,
         );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
         const courses = [];
         for (const selected of input.courses) {
           const row = (
@@ -2191,6 +2226,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             digest,
           );
         if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, actor)) return fail("conflict");
         const plan = (
           await tx.query<InvoicePlan>(
             `SELECT ${planColumns} FROM simple_invoice_plans WHERE id=$1 AND owner_id=$2 FOR UPDATE`,

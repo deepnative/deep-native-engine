@@ -4,7 +4,7 @@ import { escape } from "./views.ts";
 export const CHANGE_HISTORY_PAGE = 30;
 
 export type ChangeEntry = {
-  source: "billing" | "role";
+  source: "billing" | "role" | "student";
   action: string;
   at: Date;
   /** The administrator; `actorFound` is false once their member account is gone. */
@@ -19,6 +19,8 @@ export type ChangeEntry = {
   role: string | null;
   month: string | null;
   amountCents: number | null;
+  /** #881: an administrator's reason for archiving or deleting a student. */
+  reason?: string | null;
 };
 export type ChangeHistory = { entries: ChangeEntry[]; older: string | null };
 export type ChangeHistoryResult =
@@ -26,17 +28,22 @@ export type ChangeHistoryResult =
   | { kind: "invalid" }
   | { kind: "denied" | "unavailable" };
 
-// Selects no email, hash, token, staff ID or reason, so the page can't show one.
+// Selects no email, hash, token or staff ID, so the page can't show one. Only
+// #881's student archive and delete entries carry a reason: a deleted
+// student has no page left to hold it.
 const HISTORY = `
 WITH events AS (
-  SELECT 'role' AS source,id,occurred_at,actor_id,action,role,email_hash,learner_id AS member_id,NULL::text AS month,NULL::bigint AS amount_cents
+  SELECT 'role' AS source,id,occurred_at,actor_id,action,role,email_hash,learner_id AS member_id,NULL::text AS month,NULL::bigint AS amount_cents,NULL::text AS reason
     FROM account_role_events
   UNION ALL
-  SELECT 'billing',id,occurred_at,actor_id,action,NULL,NULL,member_id,month,amount_cents
+  SELECT 'billing',id,occurred_at,actor_id,action,NULL,NULL,member_id,month,amount_cents,NULL
     FROM billing_change_events
+  UNION ALL
+  SELECT 'student',id,occurred_at,actor_id,action,NULL,NULL,member_id,NULL,NULL,reason
+    FROM student_account_events
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
-  e.amount_cents::integer AS "amountCents",
+  e.amount_cents::integer AS "amountCents",e.reason,
   to_char(e.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS key,
   -- #745 The binding goes when the administrator's member account is deleted.
   -- A current administrator may have no learner profile, so no name to show.
@@ -56,7 +63,7 @@ WHERE $1::timestamptz IS NULL OR (e.occurred_at,e.source,e.id)<($1::timestamptz,
 ORDER BY e.occurred_at DESC,e.source DESC,e.id DESC LIMIT $4`;
 
 const CURSOR =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role)\|(\d{1,18})$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student)\|(\d{1,18})$/;
 
 function position(before: string | undefined) {
   if (before === undefined) return [null, null, null];
@@ -153,8 +160,12 @@ export function changeText(entry: ChangeEntry) {
     "billing:test_payment_failed": `recorded a simulated failed test payment${money(entry.amountCents)} for ${person}; no money moved`,
     "billing:test_refund_recorded": `recorded a simulated test refund${money(entry.amountCents)} for ${person}; no money moved`,
     "billing:invoice_voided": `voided an invoice${money(entry.amountCents)} for ${person}`,
+    // #881 ARCH881-01/03, DEL881-01: the deleted student is not named.
+    "student:archived": `archived ${person}`,
+    "student:unarchived": `unarchived ${person}`,
+    "student:deleted": "deleted a student account",
   };
-  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.`;
+  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.${entry.reason ? ` Reason: ${escape(entry.reason)}` : ""}`;
 }
 
 const when = (at: Date) =>

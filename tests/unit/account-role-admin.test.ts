@@ -874,6 +874,28 @@ it("CHANGELOG-02/04 words every kind of change", () => {
   expect(said("hours_overridden", { amountCents: null })).toBe(
     "Ada changed the coaching hours Bo reported for 2026-11.",
   );
+  // #881 ARCH881-01/03, DEL881-01: archive and delete carry the reason; the
+  // deleted student is not named.
+  const student = (action: string, extra = {}) =>
+    changeText({
+      ...billing,
+      source: "student",
+      month: null,
+      amountCents: null,
+      action,
+      ...extra,
+    });
+  expect(student("archived", { reason: "Left <the> programme" })).toBe(
+    "Ada archived Bo. Reason: Left &lt;the&gt; programme",
+  );
+  expect(student("unarchived", { reason: null })).toBe("Ada unarchived Bo.");
+  expect(
+    student("deleted", {
+      reason: "Duplicate account",
+      personFound: false,
+      personName: null,
+    }),
+  ).toBe("Ada deleted a student account. Reason: Duplicate account");
   // #868 NOHOURS-02: hours an administrator entered for an empty period.
   expect(said("hours_entered", { amountCents: null })).toBe(
     "Ada entered the coaching hours for Bo for 2026-11.",

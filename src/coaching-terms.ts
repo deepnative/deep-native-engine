@@ -1,3 +1,4 @@
+import { archivedStudent } from "./student-accounts.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { hash } from "./store.ts";
@@ -354,6 +355,18 @@ export async function activeStudent(tx: PracticeTransaction, id: string) {
   if (!found.rowCount) throw new PracticeLifetimeFailure("denied");
 }
 
+/** #881 ARCH881-02: true when the student is archived, after `activeStudent`. */
+export async function archivedNow(tx: PracticeTransaction, id: string) {
+  return Boolean(
+    (
+      await tx.query<{ archived: boolean }>(
+        `SELECT ${archivedStudent("$1")} AS archived`,
+        [id],
+      )
+    ).rows[0]?.archived,
+  );
+}
+
 export function coachingTermsStore(pool: Pool) {
   const run = <T>(
     token: string,
@@ -400,7 +413,7 @@ export function coachingTermsStore(pool: Pool) {
         kind: "ready",
         value: (
           await tx.query<RenewalDue>(
-            `SELECT t.owner_id AS "ownerId",l.display_name AS "displayName",to_char(t.renews_on,'YYYY-MM-DD') AS "renewsOn",(t.renews_on-d.today)::integer AS days FROM (SELECT DISTINCT ON (owner_id) owner_id,renews_on FROM coaching_terms ORDER BY owner_id,version DESC) t JOIN principals p ON p.id=t.owner_id AND p.kind='member' AND p.revoked_at IS NULL JOIN learners l ON l.id=p.id JOIN workspaces w ON w.id=p.id AND w.owner_principal_id=p.id AND w.deleting_at IS NULL CROSS JOIN (SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS today) d WHERE t.renews_on<=d.today+${RENEWAL_WINDOW_DAYS} ORDER BY t.renews_on,t.owner_id LIMIT 200`,
+            `SELECT t.owner_id AS "ownerId",l.display_name AS "displayName",to_char(t.renews_on,'YYYY-MM-DD') AS "renewsOn",(t.renews_on-d.today)::integer AS days FROM (SELECT DISTINCT ON (owner_id) owner_id,renews_on FROM coaching_terms ORDER BY owner_id,version DESC) t JOIN principals p ON p.id=t.owner_id AND p.kind='member' AND p.revoked_at IS NULL JOIN learners l ON l.id=p.id JOIN workspaces w ON w.id=p.id AND w.owner_principal_id=p.id AND w.deleting_at IS NULL CROSS JOIN (SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS today) d WHERE t.renews_on<=d.today+${RENEWAL_WINDOW_DAYS} AND NOT ${archivedStudent("t.owner_id")} ORDER BY t.renews_on,t.owner_id LIMIT 200`,
           )
         ).rows,
       }));
@@ -440,6 +453,7 @@ export function coachingTermsStore(pool: Pool) {
       });
       return run(token, true, async (tx, actor) => {
         await student(tx, input.ownerId);
+        if (await archivedNow(tx, input.ownerId)) return fail("conflict");
         const earlier = (
           await tx.query<{ digest: string; version: number }>(
             "SELECT digest,version FROM coaching_terms WHERE actor_id=$1 AND operation_id=$2",

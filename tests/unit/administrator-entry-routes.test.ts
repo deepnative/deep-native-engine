@@ -608,7 +608,7 @@ it("ADMINHOME-01/ADMINTABLE-01/02/03/04 renders a paged student table that keeps
   expect(calls.at(-1)).toEqual([
     credential,
     undefined,
-    { page: 3, search: "" },
+    { page: 3, search: "", archived: false },
   ]);
   expect(last.text).toContain("Showing 51–52 of 60");
   expect(last.text).toContain('href="/operator?page=2">Previous');
@@ -620,7 +620,7 @@ it("ADMINHOME-01/ADMINTABLE-01/02/03/04 renders a paged student table that keeps
     expect(calls.at(-1)).toEqual([
       credential,
       undefined,
-      { page: 1, search: "" },
+      { page: 1, search: "", archived: false },
     ]);
   }
 
@@ -629,7 +629,7 @@ it("ADMINHOME-01/ADMINTABLE-01/02/03/04 renders a paged student table that keeps
   expect(calls.at(-1)).toEqual([
     credential,
     undefined,
-    { page: 2, search: "a&b <c>" },
+    { page: 2, search: "a&b <c>", archived: false },
   ]);
   expect(searched.text).toContain("Showing 26–27 of 1,000");
   expect(searched.text).toContain('value="a&amp;b &lt;c&gt;"');
@@ -643,6 +643,57 @@ it("ADMINHOME-01/ADMINTABLE-01/02/03/04 renders a paged student table that keeps
   expect(searched.text).toContain(
     '<label for="console-search">Search by name</label>',
   );
+
+  // #881 ARCH881-01: archived students only on request, with a way back.
+  expect(searched.text).toContain(
+    '<a href="/operator?archived=1">Show archived students</a>',
+  );
+  f.state.directory = {
+    kind: "ready",
+    value: {
+      ...listing,
+      members,
+      courses: [],
+      total: 60,
+      page: 1,
+      search: "a",
+      archived: true,
+    },
+  };
+  const archived = await get("?archived=1&q=a");
+  expect(calls.at(-1)).toEqual([
+    credential,
+    undefined,
+    { page: 1, search: "a", archived: true },
+  ]);
+  expect(archived.text).toContain(
+    '<h2 id="all-students">Archived students</h2>',
+  );
+  expect(archived.text).toContain(
+    '<input type="hidden" name="archived" value="1">',
+  );
+  expect(archived.text).toContain(
+    'Showing archived students. <a href="/operator">Show active students</a>',
+  );
+  expect(archived.text).toContain(
+    'href="/operator?page=2&amp;q=a&amp;archived=1">Next',
+  );
+  expect(archived.text).toContain(
+    '<a href="/operator?archived=1">Clear search</a>',
+  );
+  expect((await get("?archived=yes")).status).toBe(403);
+  f.state.directory = {
+    kind: "ready",
+    value: {
+      ...listing,
+      members: [],
+      courses: [],
+      total: 0,
+      search: "",
+      archived: true,
+    },
+  };
+  expect((await get("?archived=1")).text).toContain("No archived students.");
 
   // One page of students needs no pager.
   ready(1, 2);
