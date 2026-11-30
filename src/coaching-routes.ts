@@ -856,6 +856,13 @@ export function mountCoachingRoutes(
       if (a.kind !== "ready") return refused(a.kind);
       side += adminAgreedSection(a.value, `${base}/agreed-change`, fields());
     }
+    // #881 ARCH881-02: an archived student's package is read only.
+    if (r.value.archived) {
+      const readOnly = (html: string) =>
+        html.replace(/<form\b[\s\S]*?<\/form>/g, "");
+      main = `<p class="notice" role="status">This student is archived. Their terms, invoices and agreed changes stay here; nothing new can be saved or issued until you unarchive them on the student’s page.</p>${readOnly(main)}`;
+      side = readOnly(side);
+    }
     res.send(
       page(
         "Coaching package",

@@ -3555,3 +3555,23 @@ it("ARCH881-01/03/04 DEL881-01/02 GUARD881-01 posted archive, unarchive and dele
       .status,
   ).toBe(503);
 });
+
+it("ARCH881-02 an archived student's coaching package page keeps its records and offers no form", async () => {
+  const f = fixture(
+    false,
+    {},
+    { agreedChanges: { forStudent: vi.fn().mockResolvedValue(ready([])) } },
+  );
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, archived: true }),
+  );
+  const page = (await f.get(`/operator/coaching/${id}/package`)).text;
+  expect(page).toContain(
+    "This student is archived. Their terms, invoices and agreed changes stay here; nothing new can be saved or issued until you unarchive them on the student’s page.",
+  );
+  expect(page).not.toContain("<form");
+  f.service.coachingOverview.mockResolvedValue(ready(value));
+  const open = (await f.get(`/operator/coaching/${id}/package`)).text;
+  expect(open).not.toContain("This student is archived.");
+  expect(open).toContain(`action="/operator/coaching/${id}/agreed-change"`);
+});
