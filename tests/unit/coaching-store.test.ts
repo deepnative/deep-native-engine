@@ -113,6 +113,8 @@ function fixture(
     /** #868: the saved billing recipient and the student's name. */
     recipient?: { name: string; email: string; company: string | null };
     displayName?: string | null;
+    /** #868: another save or entry wrote the period after it was read. */
+    raced?: boolean;
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
@@ -174,6 +176,8 @@ function fixture(
                 delivery: "not_sent",
               },
             ];
+    if (sql.startsWith("INSERT INTO coaching_months"))
+      return { rows, rowCount: o.raced ? 0 : 1 };
     return { rows, rowCount: rows.length };
   });
   vi.mocked(practiceTransaction).mockImplementation(async (_pool, use) =>
@@ -1028,6 +1032,40 @@ it("NOHOURS-01 an administrator enters hours for a period the student left empty
       q.includes("INSERT INTO coaching_months"),
     )![1]![3],
   ).toBe("Student");
+});
+it("NOHOURS-04 when the student and an administrator write an empty period at once, the later one is refused as out of date", async () => {
+  // The administrator's entry finds the student's save already there.
+  const entered = fixture({ admin: true, entry: null, raced: true });
+  expect(
+    (
+      await entered.service.overrideCoachingHours(token, {
+        ...override,
+        minutes: 450,
+        expectedRevision: 0,
+      })
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    entered.query.mock.calls.some(([q]) =>
+      /INSERT INTO coaching_(submissions|hours_overrides)/.test(q),
+    ),
+  ).toBe(false);
+  // The student's save does not overwrite hours that are no longer their
+  // draft at the revision they read.
+  const saved = fixture({ entry: null, raced: true });
+  expect(
+    (await saved.service.saveCoaching(token, { ...save, expectedRevision: 0 }))
+      .kind,
+  ).toBe("conflict");
+  const upsert = saved.query.mock.calls.find(([q]) =>
+    q.startsWith("INSERT INTO coaching_months"),
+  )![0];
+  expect(upsert).toContain(
+    "WHERE coaching_months.state='draft' AND coaching_months.revision=EXCLUDED.revision-1",
+  );
+  expect(
+    saved.query.mock.calls.some(([q]) => q.includes("billing_profiles AS b")),
+  ).toBe(false);
 });
 it("NOHOURS-04 entering hours for an empty period is refused without a rate, a started period, hours or a current form", async () => {
   const input = { ...override, minutes: 450, expectedRevision: 0 };

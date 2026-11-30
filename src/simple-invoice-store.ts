@@ -711,19 +711,26 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         ...(company ? { company } : {}),
         sample: settings.sample,
       };
-    await tx.query(
-      "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'submitted',1,1,$6,$7,$8)",
-      [
-        input.ownerId,
-        input.month,
-        input.minutes,
-        name,
-        email,
-        company,
-        period.start,
-        period.end,
-      ],
-    );
+    // The student may have saved hours since the read above; that save wins
+    // and this form is out of date.
+    if (
+      !(
+        await tx.query(
+          "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'submitted',1,1,$6,$7,$8) ON CONFLICT(owner_id,month) DO NOTHING",
+          [
+            input.ownerId,
+            input.month,
+            input.minutes,
+            name,
+            email,
+            company,
+            period.start,
+            period.end,
+          ],
+        )
+      ).rowCount
+    )
+      return fail("conflict");
     await tx.query(
       "INSERT INTO coaching_submissions(owner_id,month,revision,snapshot) VALUES($1,$2,$3,$4)",
       [input.ownerId, input.month, 1, JSON.stringify(snapshot)],
@@ -1117,20 +1124,27 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
           return fail("conflict");
         const revision = input.expectedRevision + 1;
-        await tx.query(
-          "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9) ON CONFLICT(owner_id,month) DO UPDATE SET minutes=EXCLUDED.minutes,name=EXCLUDED.name,email=EXCLUDED.email,revision=EXCLUDED.revision,company=EXCLUDED.company",
-          [
-            actor,
-            input.month,
-            input.minutes,
-            input.name,
-            email,
-            revision,
-            company,
-            period.start,
-            period.end,
-          ],
-        );
+        // #868: hours an administrator entered since the read above are not
+        // overwritten; only the draft at the expected revision is updated.
+        if (
+          !(
+            await tx.query(
+              "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9) ON CONFLICT(owner_id,month) DO UPDATE SET minutes=EXCLUDED.minutes,name=EXCLUDED.name,email=EXCLUDED.email,revision=EXCLUDED.revision,company=EXCLUDED.company WHERE coaching_months.state='draft' AND coaching_months.revision=EXCLUDED.revision-1",
+              [
+                actor,
+                input.month,
+                input.minutes,
+                input.name,
+                email,
+                revision,
+                company,
+                period.start,
+                period.end,
+              ],
+            )
+          ).rowCount
+        )
+          return fail("conflict");
         // RECIPIENT-03: the saved recipient becomes the reusable billing
         // recipient for later months. Its revision moves only on a change, so
         // an open Billing recipient form sees the edit. Sign-in is untouched.
