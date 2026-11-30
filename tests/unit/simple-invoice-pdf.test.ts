@@ -6,6 +6,8 @@ import {
 } from "../../src/simple-invoice-pdf.ts";
 import type { SimpleInvoiceDocument } from "../../src/simple-invoice-views.ts";
 import { pdfText, pdfTextRuns } from "../support/pdf-text.ts";
+import { DEEP_NATIVE_INVOICE_ISSUER } from "../../src/invoice-issuer.ts";
+import { simpleInvoiceSettings } from "../../src/simple-invoice-config.ts";
 
 // #877 PDFDL: every expectation reads text back out of the PDF bytes.
 const course: SimpleInvoiceDocument = {
@@ -300,4 +302,25 @@ it("PDFDL-01 text the PDF's standard font cannot draw prints as ?, and a minus a
     await invoicePdf({ ...course, billedTo: "陳 · Invented student" }),
   );
   expect(text).toContain("? · Invented student");
+});
+
+it("PDFDL-06 the PDF prints the payment instructions exactly as the invoice holds them, configured and sample", async () => {
+  const configured = DEEP_NATIVE_INVOICE_ISSUER.instructions,
+    sample = simpleInvoiceSettings(
+      { DNE_INVOICE_MODE: "sample" },
+      false,
+    )!.instructions;
+  // The owner's wording, so a change to either is a deliberate one.
+  expect(configured).toBe(
+    "Pay by Interac e-Transfer to info@deepnative.io or by cheque to Deep Native Inc.",
+  );
+  expect(sample).toBe("Sample invoice only. Do not send money.");
+  expect(
+    pdfText(await invoicePdf({ ...course, instructions: configured })),
+  ).toContain(`Offline payment ${configured}`);
+  expect(
+    pdfText(
+      await invoicePdf({ ...course, sample: true, instructions: sample }),
+    ),
+  ).toContain(`Offline payment ${sample}`);
 });
