@@ -18,7 +18,7 @@ The owner decided the remaining #12 items on 9 November 2026 ([#12 decision note
 - **Backup retention (D08):** database backups are kept **30 days**. `infra/durable.tf` declares `backup_retention_days = 30`; deployments don't run Terraform, so it takes effect when someone with Azure access applies it. Until then the live server keeps the Azure default, which is shorter, so "up to 30 days" stays true.
 - **Operator contact (D07) for privacy and support, and moderation contact (D11):** info@deepnative.io.
 - **Invoices:** Deep Native Inc., HST 713254472RT0001 at 13%, paid offline; no payment processing ([#32](https://github.com/deepnative/deep-native-engine/issues/32)).
-- **Launch:** **no-go.** The product stays a demo with the "Test data only" banner until the legal review is done.
+- **Launch:** **no-go.** The product stays a demo until the legal review is done. On 30 November 2026 the owner removed the "Test data only" banner and kept demo mode ([#876](https://github.com/deepnative/deep-native-engine/issues/876)).
 
 ## Owner decision for the demo, 10 November 2026: billing retention (D08)
 
