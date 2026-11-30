@@ -1824,6 +1824,16 @@ it("ARCH881-02 nothing new is written for an archived student: hours, rates, bil
     [false, (s) => s.saveCoaching(token, save)],
     [false, (s) => s.submitCoaching(token, submit)],
     [true, (s) => s.overrideCoachingHours(token, override)],
+    [
+      true,
+      (s) =>
+        s.issueCoachingTerms(token, {
+          ownerId: id,
+          version: 1,
+          taxCents: 0,
+          operationId: key,
+        }),
+    ],
     [true, (s) => s.issueCoaching(token, { ...action, expectedRevision: 2 })],
     [
       true,
