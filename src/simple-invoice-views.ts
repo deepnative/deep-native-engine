@@ -91,7 +91,7 @@ const TEST_ENTRY = {
   failure: "Test payment failed",
   held: "Test event not applied",
 };
-const entryLabel = (event: InvoicePaymentEvent) =>
+export const entryLabel = (event: InvoicePaymentEvent) =>
   event.verification === "signed_test_event"
     ? TEST_ENTRY[event.kind]
     : event.kind === "refund"
@@ -111,7 +111,7 @@ const serviceSection = (service?: SampleService) =>
     : "";
 
 // #856: printed on an invoice issued from a draft; the reason is not printed.
-const FROM_DRAFT =
+export const FROM_DRAFT =
   "Issued by the administrator from the student's saved hours.";
 const PRINT_HINT =
   "<p>Use your browser’s Print command to print this invoice or save it as a PDF.</p>";

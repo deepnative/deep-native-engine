@@ -7,6 +7,8 @@ import {
   TEST_PROVIDER_SIGNATURE,
 } from "../../src/test-provider-events.ts";
 import { openInvoicePanel } from "../support/invoice-panels.ts";
+import { pdfText } from "../support/pdf-text.ts";
+import { readFile } from "node:fs/promises";
 // Staff credentials remain outside browser traces and captures.
 test.use({ trace: "off" });
 type Fixture = Awaited<ReturnType<typeof reviewedContentFixture>>;
@@ -112,6 +114,27 @@ test("[L266] registered student accepts two courses on one printable individual 
     );
     await expect(staff.locator(".invoice-state .badge")).toHaveText("Unpaid");
     await expect(staff.locator(".invoice-delivery")).toHaveText("Not sent");
+    // #877 PDFDL-01/02: Download PDF saves the server-built invoice PDF.
+    await staff.screenshot({
+      path: info.outputPath("admin-invoice-download-pdf.png"),
+    });
+    const downloading = staff.waitForEvent("download");
+    await staff
+      .getByRole("link", { name: "Download PDF", exact: true })
+      .click();
+    const pdf = await downloading;
+    expect(pdf.suggestedFilename()).toMatch(/^SAMPLE-\d{4,}\.pdf$/);
+    const pdfBody = pdfText(await readFile((await pdf.path())!));
+    for (const expected of [
+      "SAMPLE · NOT PAYABLE",
+      `Invoice ${pdf.suggestedFilename().slice(0, -4)}`,
+      "? · Invented student",
+      "FND-001 version 2",
+      "FND-002 version 2",
+      "Total CAD 30.00",
+      "This sample cannot be paid.",
+    ])
+      expect(pdfBody).toContain(expected);
     await expect(staff.locator(".whats-next")).toContainText(
       "Not sent yet. Send it to 陳 · Invented student.",
     );
@@ -316,6 +339,15 @@ test("[L268] private invoices deny outsiders and unpaid corrections retain the o
     await expect(outsider.locator(".invoice-document")).toHaveCount(0);
     await member.goto(f.origin + "/operator/invoices/" + invoiceId);
     await expect(member.locator(".invoice-document")).toHaveCount(0);
+    // #877 PDFDL-04: the owning student is refused the administrator's PDF.
+    const refused = await member.goto(
+      f.origin + "/operator/invoices/" + invoiceId + "/pdf",
+    );
+    expect(refused!.status()).toBe(403);
+    expect(refused!.headers()["content-type"]).toMatch(/^text\/html/);
+    await expect(
+      member.getByRole("heading", { name: "Invoice request not confirmed" }),
+    ).toBeVisible();
     await admin.page.goto(f.origin + "/operator/invoices/" + invoiceId);
     await openInvoicePanel(admin.page, "void");
     await admin.page

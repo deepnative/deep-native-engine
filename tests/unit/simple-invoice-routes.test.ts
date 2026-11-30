@@ -10,6 +10,7 @@ import {
 import type { SimpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { csrf } from "../../src/session.ts";
 import { mainHtml } from "../support/portal-layout.ts";
+import { binaryBody, pdfText } from "../support/pdf-text.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 const token = "a".repeat(64),
   secret = "invoice-test",
@@ -1967,4 +1968,56 @@ it("TERMS856-24 the invoice page shows the due date, and What's next says how lo
   );
   // The printed document carries the terms and due date too.
   expect(late).toContain("<p>Payment terms: Net 15</p><p>Due 15 Nov 2026</p>");
+});
+
+// #877 PDFDL: the administrator's invoice as a downloaded PDF.
+it("PDFDL-01/05 the PDF address downloads the invoice as a private, safely named attachment", async () => {
+  const f = fixture();
+  const res = await withLoopback(f.app, (s) =>
+    request(s).get(`${admin}/${id}/pdf`).buffer(true).parse(binaryBody),
+  );
+  expect(res.status).toBe(200);
+  expect(res.headers["content-type"]).toBe("application/pdf");
+  expect(res.headers["content-disposition"]).toBe(
+    'attachment; filename="DN-invented.pdf"',
+  );
+  expect(res.headers["cache-control"]).toBe("no-store");
+  expect(res.headers["x-content-type-options"]).toBe("nosniff");
+  expect(f.service.invoice).toHaveBeenCalledWith(token, id, true);
+  const text = pdfText(res.body as Buffer);
+  expect(text).toContain("SAMPLE · NOT PAYABLE");
+  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("Total CAD 11.00");
+});
+it("PDFDL-04 a refused, missing, malformed or unavailable PDF request returns the usual invoice error page and no PDF", async () => {
+  for (const [kind, status] of [
+    ["denied", 403],
+    ["not-found", 404],
+    ["unavailable", 503],
+  ] as const) {
+    const f = fixture();
+    f.service.invoice.mockResolvedValueOnce({ kind });
+    const res = await f.get(`${admin}/${id}/pdf`);
+    expect(res.status).toBe(status);
+    expect(res.headers["content-type"]).toMatch(/^text\/html/);
+    expect(res.headers["content-disposition"]).toBeUndefined();
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.text).toContain("Invoice request not confirmed");
+  }
+  const f = fixture();
+  expect((await f.get(`${admin}/not-a-uuid/pdf`)).status).toBe(422);
+  expect((await f.get(`${admin}/${id}/pdf?download=1`)).status).toBe(403);
+  expect(f.service.invoice).not.toHaveBeenCalled();
+  expect((await fixture(true).get(`${admin}/${id}/pdf`)).status).toBe(503);
+});
+it("PDFDL-01 the administrator's invoice offers Download PDF; the student's page keeps its print hint only", async () => {
+  for (const value of [invoice, voidInvoice, paidInvoice]) {
+    const html = await adminPage(value);
+    expect(html).toContain(
+      `</div><p class="invoice-download"><a class="button secondary" href="${admin}/${id}/pdf" download>Download PDF</a></p>`,
+    );
+  }
+  const member = (await fixture().get(`${base}/invoices/${id}`)).text;
+  expect(member).not.toContain("Download PDF");
+  expect(member).not.toContain("/pdf");
 });
