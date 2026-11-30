@@ -110,6 +110,11 @@ function fixture(
     /** #856: Toronto today, and the period's issue-from-draft reason. */
     today?: string;
     adminIssue?: { reason: string; on: string };
+    /** #868: the saved billing recipient and the student's name. */
+    recipient?: { name: string; email: string; company: string | null };
+    displayName?: string | null;
+    /** #868: another save or entry wrote the period after it was read. */
+    raced?: boolean;
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
@@ -144,6 +149,11 @@ function fixture(
       rows = [{ month, date: o.date ?? month + "-31" }];
     else if (sql.includes("AS today"))
       rows = [{ today: o.today ?? month + "-31" }];
+    else if (sql.includes("FROM billing_profiles"))
+      rows = o.recipient ? [o.recipient] : [];
+    else if (sql.includes("FROM learners WHERE id"))
+      rows =
+        o.displayName === undefined ? [] : [{ displayName: o.displayName }];
     else if (sql.includes("FROM coaching_admin_issues"))
       rows = o.adminIssue ? [o.adminIssue] : [];
     else if (sql.includes("FROM coaching_rates")) rows = o.rates ?? [rate];
@@ -166,6 +176,8 @@ function fixture(
                 delivery: "not_sent",
               },
             ];
+    if (sql.startsWith("INSERT INTO coaching_months"))
+      return { rows, rowCount: o.raced ? 0 : 1 };
     return { rows, rowCount: rows.length };
   });
   vi.mocked(practiceTransaction).mockImplementation(async (_pool, use) =>
@@ -836,7 +848,7 @@ const override = {
   expectedRevision: 1,
   operationId: key,
 };
-it("OVR832-02/03/04/05/06 an administrator changes only saved, uninvoiced hours at the current revision, with a reason and a different figure", async () => {
+it("OVR832-02/04/05/06 an administrator changes only saved, uninvoiced hours at the current revision, with a reason and a different figure", async () => {
   const f = fixture({ admin: true });
   expect(await f.service.overrideCoachingHours(token, override)).toEqual({
     kind: "ready",
@@ -865,14 +877,6 @@ it("OVR832-02/03/04/05/06 an administrator changes only saved, uninvoiced hours 
       q.includes("INSERT INTO billing_change_events"),
     )![1],
   ).toEqual([id, "hours_overridden", id, month, null]);
-  expect(
-    (
-      await fixture({ admin: true, entry: null }).service.overrideCoachingHours(
-        token,
-        override,
-      )
-    ).kind,
-  ).toBe("not-found");
   for (const entry of [
     { ...draft, revision: 2 },
     { ...submitted, state: "invoiced" as const, revision: 1, invoiceId: id },
@@ -927,6 +931,187 @@ it("OVR832-02/03/04/05/06 an administrator changes only saved, uninvoiced hours 
       override,
     ),
   ).toEqual({ kind: "ready", value: receipt.result });
+});
+it("NOHOURS-01 an administrator enters hours for a period the student left empty: it is submitted at the period's rate, to the saved recipient", async () => {
+  const input = { ...override, minutes: 450, expectedRevision: 0 };
+  const f = fixture({
+    admin: true,
+    entry: null,
+    recipient: {
+      name: "Invented Billing",
+      email: "billing@example.invalid",
+      company: "Invented Co",
+    },
+  });
+  expect(await f.service.overrideCoachingHours(token, input)).toEqual({
+    kind: "ready",
+    value: { month, revision: 1 },
+  });
+  const call = (text: string) =>
+    f.query.mock.calls.find(([q]) => q.includes(text))![1]!;
+  expect(call("INSERT INTO coaching_months")).toEqual([
+    id,
+    month,
+    450,
+    "Invented Billing",
+    "billing@example.invalid",
+    "Invented Co",
+    "2026-10-01",
+    "2026-10-31",
+  ]);
+  const appended = call("INSERT INTO coaching_submissions");
+  expect(appended.slice(0, 3)).toEqual([id, month, 1]);
+  expect(JSON.parse(appended[3] as string)).toEqual({
+    month,
+    minutes: 450,
+    rate,
+    subtotalCents: 90000,
+    name: "Invented Billing",
+    email: "billing@example.invalid",
+    company: "Invented Co",
+    sample: true,
+  });
+  expect(call("INSERT INTO coaching_hours_overrides").slice(1)).toEqual([
+    id,
+    month,
+    0,
+    450,
+    override.reason,
+    "new",
+    1,
+    id,
+  ]);
+  expect(call("INSERT INTO billing_change_events")).toEqual([
+    id,
+    "hours_entered",
+    id,
+    month,
+    null,
+  ]);
+  // A defined period keeps its dates; with no saved recipient the invoice
+  // goes to the student's name with no email, as for their own request.
+  const schedules = [
+      {
+        version: 1,
+        unit: "days",
+        days: 14,
+        startsOn: "2026-10-05",
+        setOn: "2026-10-01",
+      },
+    ],
+    defined = fixture({
+      admin: true,
+      entry: null,
+      schedules,
+      date: "2026-10-20",
+      displayName: "Invented Student",
+    });
+  expect(
+    await defined.service.overrideCoachingHours(token, {
+      ...input,
+      month: "2026-10-05",
+    }),
+  ).toEqual({ kind: "ready", value: { month: "2026-10-05", revision: 1 } });
+  const snap = JSON.parse(
+    defined.query.mock.calls.find(([q]) =>
+      q.includes("INSERT INTO coaching_submissions"),
+    )![1]![3] as string,
+  );
+  expect(snap).toMatchObject({
+    month: "2026-10-05",
+    periodStart: "2026-10-05",
+    periodEnd: "2026-10-18",
+    name: "Invented Student",
+    email: "",
+  });
+  expect(snap).not.toHaveProperty("company");
+  const nameless = fixture({ admin: true, entry: null, displayName: null });
+  await nameless.service.overrideCoachingHours(token, input);
+  expect(
+    nameless.query.mock.calls.find(([q]) =>
+      q.includes("INSERT INTO coaching_months"),
+    )![1]![3],
+  ).toBe("Student");
+});
+it("NOHOURS-04 when the student and an administrator write an empty period at once, the later one is refused as out of date", async () => {
+  // The administrator's entry finds the student's save already there.
+  const entered = fixture({ admin: true, entry: null, raced: true });
+  expect(
+    (
+      await entered.service.overrideCoachingHours(token, {
+        ...override,
+        minutes: 450,
+        expectedRevision: 0,
+      })
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    entered.query.mock.calls.some(([q]) =>
+      /INSERT INTO coaching_(submissions|hours_overrides)/.test(q),
+    ),
+  ).toBe(false);
+  // The student's save does not overwrite hours that are no longer their
+  // draft at the revision they read.
+  const saved = fixture({ entry: null, raced: true });
+  expect(
+    (await saved.service.saveCoaching(token, { ...save, expectedRevision: 0 }))
+      .kind,
+  ).toBe("conflict");
+  const upsert = saved.query.mock.calls.find(([q]) =>
+    q.startsWith("INSERT INTO coaching_months"),
+  )![0];
+  expect(upsert).toContain(
+    "WHERE coaching_months.state='draft' AND coaching_months.revision=EXCLUDED.revision-1",
+  );
+  expect(
+    saved.query.mock.calls.some(([q]) => q.includes("billing_profiles AS b")),
+  ).toBe(false);
+});
+it("NOHOURS-04 entering hours for an empty period is refused without a rate, a started period, hours or a current form", async () => {
+  const input = { ...override, minutes: 450, expectedRevision: 0 };
+  const kind = async (
+    o: Parameters<typeof fixture>[0],
+    change: Partial<typeof input> = {},
+  ) =>
+    (
+      await fixture({
+        admin: true,
+        entry: null,
+        ...o,
+      }).service.overrideCoachingHours(token, { ...input, ...change })
+    ).kind;
+  // No hours, or more than the month holds.
+  expect(await kind({}, { minutes: 0 })).toBe("invalid");
+  expect(await kind({}, { minutes: 31 * 1440 + 1 })).toBe("invalid");
+  // A month that has not started, or a calendar month inside defined periods.
+  expect(await kind({}, { month: "2026-11" })).toBe("invalid");
+  expect(
+    await kind({
+      schedules: [
+        {
+          version: 1,
+          unit: "days",
+          days: 14,
+          startsOn: "2026-09-01",
+          setOn: "2026-09-01",
+        },
+      ],
+    }),
+  ).toBe("invalid");
+  // No hourly rate in effect for the period.
+  expect(await kind({ rates: [] })).toBe("invalid");
+  // Out of date: the student saved hours after the form was opened.
+  expect(await kind({}, { expectedRevision: 1 })).toBe("conflict");
+  // An amount beyond the invoice limit.
+  expect(
+    await kind({ rates: [{ ...rate, cents: 1000000000 }] }, { minutes: 600 }),
+  ).toBe("invalid");
+  // Nothing is written by a refusal.
+  const f = fixture({ admin: true, entry: null, rates: [] });
+  await f.service.overrideCoachingHours(token, input);
+  expect(
+    f.query.mock.calls.some(([q]) => q.startsWith("INSERT INTO coaching")),
+  ).toBe(false);
 });
 it("OVR832-01 changing submitted hours appends a snapshot at the rate the student confirmed and keeps the month awaiting review", async () => {
   const input = { ...override, expectedRevision: 2 };

@@ -286,13 +286,28 @@ function studentNextStep(s: {
   ).join("");
   return `<section class="portal-card next-step" aria-labelledby="next-step"><h3 id="next-step">Next step</h3><ol class="coaching-steps">${steps}</ol><p class="next-step-message">${message}</p>${action}<p class="small">Status: ${status} · Rate: ${rate ? `${money(rate.cents)} per hour` : "not set yet"}</p></section>`;
 }
-/** OVR832-07: each administrator change, with the figure it replaced. */
+/** OVR832-07: each administrator change, with the figure it replaced.
+ * #868 NOHOURS-02: hours an administrator entered for an empty period. */
 function hoursChangesSection(rows: CoachingHoursOverride[], admin: boolean) {
   if (!rows.length) return "";
-  return `<h2 id="hours-changes">Hours changed by an administrator</h2><p>${admin ? "The student sees each change and its reason, without the administrator’s name." : "An administrator changed the hours you reported here. Your earlier figure is kept below."}</p><ul class="portal-list hours-changes">${rows
+  const entered = rows.some((r) => r.state === "new"),
+    changed = rows.some((r) => r.state !== "new"),
+    title = !entered
+      ? "Hours changed by an administrator"
+      : changed
+        ? "Hours entered and changed by an administrator"
+        : "Hours entered by an administrator",
+    intro = admin
+      ? "The student sees each change and its reason, without the administrator’s name."
+      : !entered
+        ? "An administrator changed the hours you reported here. Your earlier figure is kept below."
+        : changed
+          ? "An administrator entered the hours for this period for you and changed them later. Each earlier figure and reason is kept below."
+          : "An administrator entered the hours for this period for you. The reason is below.";
+  return `<h2 id="hours-changes">${title}</h2><p>${intro}</p><ul class="portal-list hours-changes">${rows
     .map(
       (r) =>
-        `<li>${changedOn(r.changedAt)} · from <strong>${coachingDuration(r.previousMinutes)}</strong> to <strong>${coachingDuration(r.minutes)}</strong>${admin ? ` · by ${r.actorName ? escape(r.actorName) : "an administrator"}` : ""}<p>Reason: ${escape(r.reason)}</p></li>`,
+        `<li>${changedOn(r.changedAt)} · ${r.state === "new" ? `entered <strong>${coachingDuration(r.minutes)}</strong>` : `from <strong>${coachingDuration(r.previousMinutes)}</strong> to <strong>${coachingDuration(r.minutes)}</strong>`}${admin ? ` · by ${r.actorName ? escape(r.actorName) : "an administrator"}` : ""}<p>Reason: ${escape(r.reason)}</p></li>`,
     )
     .join("")}</ul>`;
 }
@@ -382,7 +397,7 @@ function savedMonthsTable(
     const invoice = m.invoiceId
       ? `<a href="${invoicePath}${escape(m.invoiceId)}">View invoice</a>`
       : "—";
-    return `<tr role="row"><th scope="row" role="rowheader"><a href="${base}?month=${m.month}">${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></th><td role="cell" data-label="Hours">${hours(m.minutes)}${m.overridden ? ' <span class="small">changed by an administrator</span>' : ""}</td><td role="cell" data-label="Amount">${amount}</td><td role="cell" data-label="Status">${status}</td><td role="cell" data-label="Invoice">${invoice}</td></tr>`;
+    return `<tr role="row"><th scope="row" role="rowheader"><a href="${base}?month=${m.month}">${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></th><td role="cell" data-label="Hours">${hours(m.minutes)}${m.entered ? ' <span class="small">entered by an administrator</span>' : m.overridden ? ' <span class="small">changed by an administrator</span>' : ""}</td><td role="cell" data-label="Amount">${amount}</td><td role="cell" data-label="Status">${status}</td><td role="cell" data-label="Invoice">${invoice}</td></tr>`;
   });
   return `<div class="table-scroll" role="region" aria-labelledby="saved-months" tabindex="0"><table class="coaching-months stack-table" role="table" aria-labelledby="saved-months"><caption class="visually-hidden">Saved periods</caption><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Period</th><th scope="col" role="columnheader">Hours</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Invoice</th></tr></thead><tbody role="rowgroup">${rows.join("")}</tbody></table></div>`;
 }
@@ -652,8 +667,12 @@ export function mountCoachingRoutes(
       // #832 OVR832-01..03/06: change hours the student saved or submitted.
       if (admin && e && e.state !== "invoiced")
         body += `<details class="coaching-details"><summary>Change this student’s hours</summary><p>Correct hours the student has saved or submitted. The student sees the earlier figure, the new figure and your reason on their coaching page and in Download my records. ${e.state === "submitted" ? `The ${unit} stays awaiting review at the rate the student confirmed, and its subtotal is recalculated.` : "The draft stays the student’s to submit."}</p><form method="post" action="${base}/override">${form("override", e.revision)}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${defined ? period!.days * 24 : 744}" step="1" value="${Math.floor(e.minutes / 60)}" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="${e.minutes % 60}" required></label></div><label>Reason for the change<input name="reason" maxlength="500" required></label><button>Change hours</button></form></details>`;
+      // #868 NOHOURS-05: enter hours for a started period the student left
+      // empty; it goes straight to awaiting review.
       else if (admin && !e && period)
-        body += `<p>The student has not saved hours for this ${unit}. An administrator cannot enter new hours for a student; once the student saves hours, you can change them here.</p>`;
+        body += v.rate
+          ? `<h2 id="enter-hours">Enter hours for this student</h2><p>The student hasn’t saved hours for this ${unit}. Enter the hours delivered and a reason. The ${unit} goes straight to awaiting review at ${money(v.rate.cents)} per hour, so you can issue its invoice${defined ? ` after it ends on ${dayLabel(period.end)}` : ""}. The student sees the hours and your reason on their coaching page and in Download my records.</p><form method="post" action="${base}/override">${form("override", 0)}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${period.days * 24}" step="1" value="0" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="0" required></label></div><label>Reason you are entering these hours<input name="reason" maxlength="500" required></label><button>Enter hours</button></form>`
+          : `<p>The student hasn’t saved hours for this ${unit}. Set the hourly rate first; then you can enter hours for them here.</p>`;
       if (!admin) body += hoursChangesSection(v.overrides, admin);
       body += `<h2 id="saved-months">Saved periods</h2>${savedMonthsTable(v.months, v.rates, base, admin ? "/operator/invoices/" : "/account/purchases/invoices/")}`;
       let side = "";
@@ -921,7 +940,8 @@ export function mountCoachingRoutes(
           "The billing period was not saved. A first period must start on a valid date within a year of today, after the last month or period the student already saved hours for. Once periods have started, only the length changes, from the next period, and it must differ from the current setting.",
         );
   });
-  // #832 OVR832-01..06/08: a platform administrator changes saved hours.
+  // #832 OVR832-01..06/08: a platform administrator changes saved hours;
+  // #868 NOHOURS-01/04: or enters them for a period with none saved.
   app.post(`${adminPath}/:ownerId/override`, async (req, res) => {
     if (!valid(req, res, ["month", "action", "hours", "minutes", "reason"]))
       return;
@@ -948,9 +968,8 @@ export function mountCoachingRoutes(
           r.kind,
           true,
           req.body.operationId,
-          r.kind === "not-found"
-            ? "The student has not saved hours for this period, so there is nothing to change. An administrator cannot enter new hours for a student."
-            : "The hours were not changed. Give a reason, and hours that fit the period and differ from the current figure.",
+          // NOHOURS-04: what to correct, including for an empty period.
+          "The hours were not saved. Give a reason, and hours that fit the period and differ from the current figure. To enter hours for a period with none saved, the period must have started and an hourly rate must be in effect for it.",
         );
   });
   // #838 ONEPAGE-01/02: the student's one form saves the entered values and

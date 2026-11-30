@@ -1375,18 +1375,52 @@ it("OVR832-01/02/07 an administrator gets a change-hours form for saved or submi
   );
   expect(review).toContain("</strong> · by an administrator<p>");
 });
-it("OVR832-03/06 no change-hours form for a month the student has not started or one that is invoiced", async () => {
+it("NOHOURS-05/OVR832-06 an empty period offers the entry form when a rate is in effect; an invoiced one offers no change", async () => {
   const f = fixture();
   f.service.coachingOverview.mockResolvedValue(
     ready({ ...value, entry: null, months: [] }),
   );
   const empty = (await f.get(`/operator/coaching/${id}`)).text;
-  expect(empty).not.toContain("/override");
   expect(empty).toContain(
-    "The student has not saved hours for this month. An administrator cannot enter new hours for a student; once the student saves hours, you can change them here.",
+    '<h2 id="enter-hours">Enter hours for this student</h2><p>The student hasn’t saved hours for this month. Enter the hours delivered and a reason. The month goes straight to awaiting review at CAD 120.00 per hour, so you can issue its invoice. The student sees the hours and your reason on their coaching page and in Download my records.</p>',
   );
+  expect(empty).toContain(
+    `<form method="post" action="/operator/coaching/${id}/override">`,
+  );
+  expect(empty).toContain('<input type="hidden" name="revision" value="0">');
+  expect(empty).toContain(
+    '<label>Reason you are entering these hours<input name="reason" maxlength="500" required></label><button>Enter hours</button>',
+  );
+  expect(empty).not.toContain("An administrator cannot enter");
   expect((await f.get("/account/coaching")).text).not.toContain(
-    "An administrator cannot enter",
+    "Enter hours for this student",
+  );
+  // A defined period is invoiced after it ends.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      month: "2026-10-05",
+      period: {
+        key: "2026-10-05",
+        start: "2026-10-05",
+        end: "2026-10-18",
+        days: 14,
+      },
+      entry: null,
+      months: [],
+    }),
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
+    "so you can issue its invoice after it ends on 18 Oct 2026.",
+  );
+  // With no rate in effect, the rate comes first.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, rate: null, entry: null, months: [] }),
+  );
+  const noRate = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(noRate).not.toContain("/override");
+  expect(noRate).toContain(
+    "The student hasn’t saved hours for this month. Set the hourly rate first; then you can enter hours for them here.",
   );
   f.service.coachingOverview.mockResolvedValue(
     ready({
@@ -1403,7 +1437,70 @@ it("OVR832-03/06 no change-hours form for a month the student has not started or
   );
   const invoiced = (await f.get(`/operator/coaching/${id}`)).text;
   expect(invoiced).not.toContain("/override");
-  expect(invoiced).not.toContain("An administrator cannot enter");
+  expect(invoiced).not.toContain("Enter hours for this student");
+});
+it("NOHOURS-02 both people read hours an administrator entered, with the reason; the student never sees who", async () => {
+  const f = fixture();
+  const entered = {
+    ...change,
+    previousMinutes: 0,
+    minutes: 450,
+    state: "new",
+  };
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      overrides: [entered],
+      entry: {
+        ...entry,
+        state: "submitted",
+        minutes: 450,
+        revision: 1,
+        submittedRevision: 1,
+        snapshot: { ...snapshot, minutes: 450 },
+      },
+      months: [
+        {
+          month,
+          state: "submitted",
+          minutes: 450,
+          overridden: true,
+          entered: true,
+        },
+      ],
+    }),
+  );
+  const admin = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(admin).toContain(
+    '<h2 id="hours-changes">Hours entered by an administrator</h2>',
+  );
+  expect(admin).toContain(
+    "November 12, 2026 · entered <strong>7 hours 30 minutes</strong> · by Ada &lt;Admin&gt;<p>Reason: Two &lt;sessions&gt; were cancelled</p>",
+  );
+  expect(admin).toContain(
+    '7h 30m <span class="small">entered by an administrator</span>',
+  );
+  const member = (await f.get("/account/coaching")).text;
+  expect(member).not.toContain("Ada");
+  expect(member).toContain(
+    "An administrator entered the hours for this period for you. The reason is below.",
+  );
+  expect(member).toContain(
+    "November 12, 2026 · entered <strong>7 hours 30 minutes</strong><p>Reason: Two &lt;sessions&gt; were cancelled</p>",
+  );
+  // The student cannot edit hours awaiting review.
+  expect(member).not.toContain('id="hours-form"');
+  // Entered, then changed: both are listed.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, overrides: [change, entered] }),
+  );
+  const both = (await f.get("/account/coaching")).text;
+  expect(both).toContain(
+    '<h2 id="hours-changes">Hours entered and changed by an administrator</h2>',
+  );
+  expect(both).toContain(
+    "An administrator entered the hours for this period for you and changed them later. Each earlier figure and reason is kept below.",
+  );
 });
 it("OVR832-01/04/05/08 a posted change carries exact minutes, reason and revision; refusals say why and change nothing", async () => {
   const f = fixture();
@@ -1450,17 +1547,12 @@ it("OVR832-01/04/05/08 a posted change carries exact minutes, reason and revisio
   expect(f.service.overrideCoachingHours).not.toHaveBeenCalled();
   // The member has no such action.
   expect((await f.post("/account/coaching/override", fields)).status).toBe(404);
-  f.service.overrideCoachingHours.mockResolvedValueOnce({ kind: "not-found" });
-  const missing = await f.post(`/operator/coaching/${id}/override`, fields);
-  expect(missing.status).toBe(404);
-  expect(missing.text).toContain(
-    "The student has not saved hours for this period, so there is nothing to change. An administrator cannot enter new hours for a student.",
-  );
   f.service.overrideCoachingHours.mockResolvedValueOnce({ kind: "invalid" });
   const invalid = await f.post(`/operator/coaching/${id}/override`, fields);
   expect(invalid.status).toBe(422);
+  // NOHOURS-04: the refusal names what to correct, including the rate.
   expect(invalid.text).toContain(
-    "The hours were not changed. Give a reason, and hours that fit the period and differ from the current figure.",
+    "The hours were not saved. Give a reason, and hours that fit the period and differ from the current figure. To enter hours for a period with none saved, the period must have started and an hourly rate must be in effect for it.",
   );
   f.service.overrideCoachingHours.mockResolvedValueOnce({ kind: "conflict" });
   const stale = await f.post(`/operator/coaching/${id}/override`, fields);
@@ -1738,7 +1830,8 @@ it("PERIOD832-03 the administrator is offered the invoice only after the period'
   f.service.coachingOverview.mockResolvedValue(ready(periodic));
   const empty = (await f.get(`/operator/coaching/${id}`)).text;
   expect(empty).toContain(
-    "The student has not saved hours for this period. An administrator cannot enter new hours",
+    // #868 NOHOURS-05: the open period offers the entry form instead.
+    "so you can issue its invoice after it ends on 1 Nov 2026.",
   );
 });
 it("PERIOD832-01/04/10 a posted billing period carries the exact length, start date and version; refusals say why", async () => {

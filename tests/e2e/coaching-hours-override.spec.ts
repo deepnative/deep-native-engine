@@ -2,14 +2,15 @@ import { test, expect, type Page } from "@playwright/test";
 import { reviewedContentFixture } from "../support/reviewed-content-browser.ts";
 
 // #832 slice A (owner, 12 November 2026): an administrator can change hours a
-// student saved or submitted, with a reason, and cannot enter new hours.
+// student saved or submitted, with a reason. #868 (owner, 30 November 2026):
+// an administrator can also enter hours for a period the student left empty.
 // Synthetic staff credentials stay out of traces; every person, rate, hour
 // and reason is invented.
 test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L338] OVR832-01/03/06/07/08 TERMS856-40/45/47 an administrator changes a student's submitted hours with a reason; the student sees it and the invoice uses the changed figure", async ({
+test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator changes a student's submitted hours with a reason; the student sees it and the invoice uses the changed figure", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {
@@ -21,15 +22,16 @@ test("[L338] OVR832-01/03/06/07/08 TERMS856-40/45/47 an administrator changes a 
     await s.goto(f.origin + "/account");
     const id = await s.locator("code").first().innerText();
 
-    // 2. Before the student saves hours, the administrator is offered no way
-    //    to enter them, and sets the agreed rate.
+    // 2. Before a rate is set, the administrator is asked for the rate first
+    //    and offered no way to enter hours (#868 NOHOURS-05); they set it.
     const a = (await f.staff("platform_admin")).page;
     await a.goto(`${f.origin}/operator/coaching/${id}`);
     await expect(
       a.getByText(
-        "The student has not saved hours for this month. An administrator cannot enter new hours for a student; once the student saves hours, you can change them here.",
+        "The student hasn’t saved hours for this month. Set the hourly rate first; then you can enter hours for them here.",
       ),
     ).toBeVisible();
+    await expect(a.getByRole("button", { name: "Enter hours" })).toHaveCount(0);
     await expect(a.getByRole("button", { name: "Change hours" })).toHaveCount(
       0,
     );
@@ -195,6 +197,127 @@ test("[L338] OVR832-01/03/06/07/08 TERMS856-40/45/47 an administrator changes a 
       /^Your administrator issued this invoice from your saved draft on \d{1,2} \w{3} \d{4}\. Reason: Invented: the student is travelling$/,
     );
     expect(await noSidewaysScroll(s)).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("[L340] NOHOURS-01/02/03/05 an administrator enters hours for a month the student left empty, with a reason; the student sees it and the invoice is issued", async ({
+  browser,
+}, info) => {
+  const f = await reviewedContentFixture(browser, info, {
+    sampleInvoices: true,
+  });
+  try {
+    // 1. The student registers and never saves hours.
+    const s = await f.member();
+    await s.goto(f.origin + "/account");
+    const id = await s.locator("code").first().innerText();
+
+    // 2. The administrator sets the rate; the empty month offers the entry.
+    const a = (await f.staff("platform_admin")).page;
+    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.getByLabel("Hourly rate (CAD)").fill("120.00");
+    await a.getByRole("button", { name: "Save hourly rate" }).click();
+    await expect(a.locator(".rate-now")).toContainText("CAD 120.00 per hour");
+    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await expect(
+      a.getByRole("heading", { name: "Enter hours for this student" }),
+    ).toBeVisible();
+    await expect(a.getByText("Status: No hours saved")).toBeVisible();
+
+    // 3. An entry needs a reason; then 7 hours 30 minutes are entered.
+    await a.getByLabel("Hours", { exact: true }).fill("7");
+    await a.getByLabel("Minutes", { exact: true }).fill("30");
+    await a.getByRole("button", { name: "Enter hours" }).click();
+    await expect(
+      a.getByLabel("Reason you are entering these hours"),
+    ).toBeFocused();
+    await a
+      .getByLabel("Reason you are entering these hours")
+      .fill("Invented: sessions the coach confirmed");
+    await a.getByRole("button", { name: "Enter hours" }).click();
+    await expect(
+      a.getByRole("heading", { name: "Hours entered by an administrator" }),
+    ).toBeVisible();
+    await expect(
+      a.getByText("Status: Awaiting review", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      a.getByText("Submitted: 7h 30m at CAD 120.00 per hour = CAD 900.00", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      a.getByRole("heading", { name: "Issue the reviewed invoice" }),
+    ).toBeVisible();
+    expect(await noSidewaysScroll(a)).toBe(true);
+    await a.screenshot({
+      path: info.outputPath("admin-entered-hours.png"),
+      fullPage: true,
+    });
+
+    // 4. The student sees the hours and the reason, not who, and cannot
+    //    edit them; the download lists the entry as new.
+    await s.goto(f.origin + "/account/coaching");
+    await expect(
+      s.getByText(
+        "An administrator entered the hours for this period for you. The reason is below.",
+      ),
+    ).toBeVisible();
+    await expect(s.locator("ul.hours-changes li")).toContainText(
+      "entered 7 hours 30 minutes",
+    );
+    await expect(s.locator("ul.hours-changes li")).toContainText(
+      "Reason: Invented: sessions the coach confirmed",
+    );
+    await expect(s.locator("ul.hours-changes li")).not.toContainText("by ");
+    await expect(s.locator("table.coaching-months")).toContainText(
+      "7h 30m entered by an administrator",
+    );
+    await expect(s.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+    expect(await noSidewaysScroll(s)).toBe(true);
+    await s.screenshot({
+      path: info.outputPath("student-sees-entered-hours.png"),
+      fullPage: true,
+    });
+    const exported = await (
+      await s.request.get(f.origin + "/api/member/export")
+    ).json();
+    expect(exported.records.coachingHoursOverrides).toMatchObject([
+      {
+        previousMinutes: 0,
+        minutes: 450,
+        reason: "Invented: sessions the coach confirmed",
+        stateWhenChanged: "new",
+      },
+    ]);
+
+    // 5. The invoice is issued for the entered hours.
+    await a
+      .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
+      .check();
+    await a.getByRole("button", { name: "Issue coaching invoice" }).click();
+    await expect(
+      a.getByRole("heading", { name: "Invoice", exact: true }),
+    ).toBeVisible();
+    await expect(a.locator(".invoice-document")).toContainText("900.00");
+
+    // 6. An invoiced month offers no change; Change history names the entry.
+    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await expect(
+      a.getByText("Status: Invoiced", { exact: true }),
+    ).toBeVisible();
+    await expect(a.getByRole("button", { name: "Change hours" })).toHaveCount(
+      0,
+    );
+    await expect(a.getByRole("button", { name: "Enter hours" })).toHaveCount(0);
+    await a.goto(f.origin + "/operator/changes");
+    await expect(
+      a.getByText(
+        /entered the coaching hours for Sample learner for \d{4}-\d{2}\./,
+      ),
+    ).toBeVisible();
   } finally {
     await f.close();
   }

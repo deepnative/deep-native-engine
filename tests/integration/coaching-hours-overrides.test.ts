@@ -4,6 +4,7 @@ import request from "supertest";
 import { app } from "../../src/app.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import {
+  shiftMonth,
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
@@ -15,7 +16,8 @@ import { testPool } from "../support/database.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #832 slice A (owner, 12 November 2026): an administrator can change hours a
-// student saved or submitted, with a reason, and cannot enter new hours.
+// student saved or submitted, with a reason. #868 (owner, 30 November 2026):
+// they may also enter hours for a started period the student left empty.
 // Every person, rate and reason here is invented.
 const pool = testPool(),
   members = store(pool),
@@ -272,49 +274,269 @@ it("OVR832-02/05 a changed draft stays the student's to submit, and the student'
   ]);
 });
 
-it("OVR832-03 an administrator cannot enter hours for a month the student has not started, on the route or in the database", async () => {
-  const m = await member();
+/** #868: a student with a CAD 120.00 rate who has saved no hours. */
+async function rated() {
+  const m = await member(),
+    rate = ready(
+      await invoices.setCoachingRate(admin, {
+        ownerId: m.id,
+        effectiveMonth: month,
+        cents: 12000,
+        expectedVersion: 0,
+        operationId: randomUUID(),
+      }),
+    );
+  return { ...m, rateId: rate.rateId, revision: 0 };
+}
+const enterFields = (reason = "Invented: sessions confirmed by the coach") => ({
+  month,
+  action: "override",
+  hours: "7",
+  minutes: "30",
+  reason,
+  revision: "0",
+  operationId: randomUUID(),
+});
+
+it("NOHOURS-01/03 an administrator enters hours for a month the student left empty; it awaits review at the month's rate and is invoiced once", async () => {
+  const m = await rated();
+  await pool.query(
+    "INSERT INTO billing_profiles(owner_id,name,email,company,revision) VALUES($1,'Invented Billing','billing@example.invalid','Invented Co',1)",
+    [m.id],
+  );
+  const form = await get(`/operator/coaching/${m.id}?month=${month}`, admin);
+  expect(form.text).toContain("Enter hours for this student");
+  const fields = enterFields(),
+    path = `/operator/coaching/${m.id}/override`;
+  const accepted = await post(path, admin, fields);
+  expect(accepted.status).toBe(303);
+  expect(accepted.headers.location).toBe(
+    `/operator/coaching/${m.id}?month=${month}#hours-changes`,
+  );
+  // The same form posted again returns the original outcome, once.
+  expect((await post(path, admin, fields)).status).toBe(303);
+  expect(await entry(m)).toMatchObject({
+    state: "submitted",
+    minutes: 450,
+    revision: 1,
+    submittedRevision: 1,
+    name: "Invented Billing",
+    email: "billing@example.invalid",
+    company: "Invented Co",
+    snapshot: {
+      minutes: 450,
+      subtotalCents: 90000,
+      rate: { id: m.rateId, cents: 12000 },
+      name: "Invented Billing",
+      sample: true,
+    },
+  });
+  expect(await overrides(m.id)).toEqual([
+    {
+      previousMinutes: 0,
+      minutes: 450,
+      reason: "Invented: sessions confirmed by the coach",
+      state: "new",
+      revision: 1,
+    },
+  ]);
+  const review = await get(accepted.headers.location!, admin);
+  expect(review.text).toContain("Hours entered by an administrator");
+  expect(review.text).toContain("Issue the reviewed invoice");
+  // NOHOURS-03: one invoice for the month, then no change.
+  const issue = () => ({
+    ownerId: m.id,
+    month,
+    expectedRevision: 1,
+    taxCents: 0,
+    operationId: randomUUID(),
+  });
+  const issued = ready(await invoices.issueCoaching(admin, issue()));
+  const invoice = ready(await invoices.invoice(admin, issued.invoiceId, true));
+  expect(invoice.document.lines[0]!.amountCents).toBe(90000);
+  expect(invoice.document.billedTo).toBe("Invented Billing");
+  expect((await invoices.issueCoaching(admin, issue())).kind).toBe("conflict");
   expect(
     (
       await invoices.overrideCoachingHours(
         admin,
-        change({ id: m.id, revision: 0 }, 480),
+        change({ id: m.id, revision: 2 }, 60),
       )
     ).kind,
-  ).toBe("not-found");
-  const page = await get(`/operator/coaching/${m.id}?month=${month}`, admin);
-  expect(page.status).toBe(200);
-  expect(page.text).toContain(
-    "An administrator cannot enter new hours for a student",
-  );
-  expect(page.text).not.toContain("/override");
-  const refused = await post(`/operator/coaching/${m.id}/override`, admin, {
-    month,
-    action: "override",
-    hours: "8",
-    minutes: "0",
-    reason: "Invented reason",
-    revision: "0",
-    operationId: randomUUID(),
+  ).toBe("conflict");
+  expect(await overrides(m.id)).toHaveLength(1);
+});
+
+it("NOHOURS-02 the student reads the entered hours and the reason, cannot edit them, finds them in Download my records, and Change history names the administrator", async () => {
+  const m = await rated();
+  expect(
+    (await post(`/operator/coaching/${m.id}/override`, admin, enterFields()))
+      .status,
+  ).toBe(303);
+  const own = ready(await invoices.coachingOverview(m.token, month));
+  expect(own.overrides).toMatchObject([
+    { previousMinutes: 0, minutes: 450, state: "new", actorName: null },
+  ]);
+  expect(own.months[0]).toMatchObject({
+    minutes: 450,
+    state: "submitted",
+    entered: true,
   });
-  expect(refused.status).toBe(404);
-  expect(refused.text).toContain(
-    "The student has not saved hours for this period, so there is nothing to change.",
+  // With no saved recipient the invoice goes to the student's name.
+  expect(own.entry).toMatchObject({ name: "Student", email: "" });
+  const page = await get(`/account/coaching?month=${month}`, m.token);
+  expect(page.text).toContain("Hours entered by an administrator");
+  expect(page.text).toContain(
+    "entered <strong>7 hours 30 minutes</strong><p>Reason: Invented: sessions confirmed by the coach</p>",
   );
+  expect(page.text).not.toContain('id="hours-form"');
   expect(
     (
-      await pool.query("SELECT 1 FROM coaching_months WHERE owner_id=$1", [
-        m.id,
+      await invoices.saveCoaching(m.token, {
+        month,
+        minutes: 60,
+        expectedRevision: 1,
+        operationId: randomUUID(),
+        name: "Invented student",
+        email: "",
+      })
+    ).kind,
+  ).toBe("conflict");
+  const exporter = memberExportStore(pool),
+    records: Record<string, Record<string, unknown>[]> = {};
+  let cursor: string | undefined;
+  do {
+    const result = await exporter.exportOwned(m.token, cursor);
+    if (result.kind !== "ready") throw Error("Expected export");
+    for (const [key, rows] of Object.entries(result.payload.records))
+      records[key] = [...(records[key] ?? []), ...rows];
+    cursor = result.payload.page.nextCursor ?? undefined;
+  } while (cursor);
+  expect(records.coachingHoursOverrides).toEqual([
+    {
+      month,
+      previousMinutes: 0,
+      minutes: 450,
+      reason: "Invented: sessions confirmed by the coach",
+      stateWhenChanged: "new",
+      changedAt: expect.any(Date),
+    },
+  ]);
+  const staffId = (
+    await pool.query<{ id: string }>(
+      "SELECT id FROM principals WHERE token_hash=$1",
+      [hash(admin)],
+    )
+  ).rows[0]!.id;
+  expect(
+    (
+      await pool.query(
+        "SELECT actor_id,month FROM billing_change_events WHERE member_id=$1 AND action='hours_entered'",
+        [m.id],
+      )
+    ).rows,
+  ).toEqual([{ actor_id: staffId, month }]);
+  const client = await pool.connect();
+  try {
+    const history = await readChangeHistory(client, undefined);
+    expect(
+      history.kind === "ready" &&
+        history.value.entries.some(
+          (e) => e.action === "hours_entered" && e.month === month,
+        ),
+    ).toBe(true);
+  } finally {
+    client.release();
+  }
+  // Restarting re-runs every migration; the widened checks survive.
+  await migrate(pool);
+  expect(await overrides(m.id)).toHaveLength(1);
+});
+
+it("NOHOURS-04 entering hours is refused with no rate, no hours, a future month or an out-of-date form, and the database keeps a new-period record to revision 1", async () => {
+  const unrated = await member();
+  const noRate = await post(
+    `/operator/coaching/${unrated.id}/override`,
+    admin,
+    enterFields(),
+  );
+  expect(noRate.status).toBe(422);
+  expect(noRate.text).toContain("an hourly rate must be in effect for it");
+  expect(
+    (await get(`/operator/coaching/${unrated.id}?month=${month}`, admin)).text,
+  ).toContain("Set the hourly rate first");
+  const m = await rated();
+  for (const bad of [
+    change(m, 0),
+    change(m, 480, "   "),
+    change(m, 31 * 24 * 60 + 1),
+    { ...change(m, 480), month: shiftMonth(month, 1) },
+  ])
+    expect((await invoices.overrideCoachingHours(admin, bad)).kind).toBe(
+      "invalid",
+    );
+  expect(
+    (
+      await pool.query("SELECT 1 FROM coaching_months WHERE owner_id=ANY($1)", [
+        [m.id, unrated.id],
       ])
     ).rowCount,
   ).toBe(0);
-  // The database itself refuses a change record with no saved hours.
+  // The student saves hours after the administrator opened the form.
+  ready(
+    await invoices.saveCoaching(m.token, {
+      month,
+      minutes: 300,
+      expectedRevision: 0,
+      operationId: randomUUID(),
+      name: "Invented student",
+      email: "",
+    }),
+  );
+  const stale = await post(
+    `/operator/coaching/${m.id}/override`,
+    admin,
+    enterFields(),
+  );
+  expect(stale.status).toBe(409);
+  expect(await entry(m)).toMatchObject({ state: "draft", minutes: 300 });
+  expect(await overrides(m.id)).toEqual([]);
+  // Only a new-period record, from 0 hours, may be at revision 1.
   await expect(
     pool.query(
-      "INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id) VALUES($1,$2,$3,0,480,'Invented','draft',2,$4)",
+      "INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id) VALUES($1,$2,$3,0,480,'Invented','draft',1,$4)",
       [randomUUID(), m.id, month, randomUUID()],
     ),
+  ).rejects.toThrow(/coaching_hours_overrides_revision_check/);
+  // A change record still needs the period's row.
+  await expect(
+    pool.query(
+      "INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id) VALUES($1,$2,$3,0,480,'Invented','new',1,$4)",
+      [randomUUID(), unrated.id, month, randomUUID()],
+    ),
   ).rejects.toThrow(/coaching_hours_overrides_started_period/);
+});
+
+it("NOHOURS-06 after an administrator changes a draft, the student sees the new figure and may save a different one; the change record stays", async () => {
+  const m = await saved(600);
+  ready(await invoices.overrideCoachingHours(admin, change(m, 480)));
+  const page = await get(`/account/coaching?month=${month}`, m.token);
+  expect(page.text).toContain('name="hours" type="number"');
+  expect(page.text).toContain('value="8" required');
+  ready(
+    await invoices.saveCoaching(m.token, {
+      month,
+      minutes: 540,
+      expectedRevision: 2,
+      operationId: randomUUID(),
+      name: "Invented student",
+      email: "student@example.invalid",
+    }),
+  );
+  expect(await entry(m)).toMatchObject({ state: "draft", minutes: 540 });
+  expect(
+    (await overrides(m.id)).map((o) => [o.previousMinutes, o.minutes]),
+  ).toEqual([[600, 480]]);
 });
 
 it("OVR832-04 a missing reason, hours beyond the month or an unchanged figure are refused and nothing changes", async () => {
@@ -337,7 +559,7 @@ it("OVR832-04 a missing reason, hours beyond the month or an unchanged figure ar
     operationId: randomUUID(),
   });
   expect(page.status).toBe(422);
-  expect(page.text).toContain("The hours were not changed. Give a reason");
+  expect(page.text).toContain("The hours were not saved. Give a reason");
   expect(await entry(m)).toMatchObject({ minutes: 600, revision: 2 });
   expect(await overrides(m.id)).toEqual([]);
   // The database refuses the same shapes.

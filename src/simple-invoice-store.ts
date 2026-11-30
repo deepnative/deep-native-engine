@@ -138,6 +138,7 @@ type BillingChangeAction =
   | "rate_set"
   | "hours_returned"
   | "hours_overridden"
+  | "hours_entered"
   | "billing_period_set"
   | "coaching_invoice_issued"
   | "issued_from_draft"
@@ -288,14 +289,17 @@ export interface SavedCoachingMonth {
   voided?: boolean;
   /** OVR832-07: an administrator changed this period's hours at least once. */
   overridden?: boolean;
+  /** #868 NOHOURS-02: an administrator entered this period's hours. */
+  entered?: boolean;
 }
 /** OVR832-07: one administrator change to a period's hours, newest first. */
 export interface CoachingHoursOverride {
   previousMinutes: number;
   minutes: number;
   reason: string;
-  /** What the period was when it was changed. */
-  state: "draft" | "submitted";
+  /** What the period was when it was changed; "new" when it had no hours
+   * and an administrator entered them (#868). */
+  state: "draft" | "submitted" | "new";
   changedAt: Date;
   /** Administrators only; null when no name is set or for the student. */
   actorName: string | null;
@@ -642,6 +646,119 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       )
     ).rows[0] ?? null;
   /**
+   * #868 NOHOURS-01/04: an administrator enters hours for a started period
+   * the student left empty. The period is submitted at once, exactly as the
+   * student's own request would be: at the rate in effect on its first day,
+   * to the saved billing recipient or else the student's name with no email.
+   */
+  async function enterCoachingHours(
+    tx: PracticeTransaction,
+    actor: string,
+    input: {
+      ownerId: string;
+      month: string;
+      minutes: number;
+      reason: string;
+      expectedRevision: number;
+      operationId: string;
+    },
+    digest: string,
+  ): Promise<InvoiceResult<{ month: string; revision: number }>> {
+    if (input.expectedRevision !== 0) return fail("conflict");
+    const period = openPeriod(
+      await billingSchedules(tx, input.ownerId),
+      input.month,
+      await coachingClock(tx),
+    );
+    const rate = (
+      await tx.query<CoachingRate>(
+        `SELECT ${rateColumns} FROM coaching_rates WHERE owner_id=$1 AND effective_month<=$2 ORDER BY effective_month DESC,version DESC LIMIT 1`,
+        [input.ownerId, input.month.slice(0, 7)],
+      )
+    ).rows[0];
+    const subtotalCents = rate
+      ? coachingSubtotal(input.minutes, rate.cents)
+      : null;
+    if (
+      !period ||
+      input.minutes === 0 ||
+      input.minutes > period.days * 1440 ||
+      subtotalCents === null
+    )
+      return fail("invalid");
+    const to = await recipient(tx, input.ownerId),
+      name =
+        to?.name ||
+        (
+          await tx.query<{ displayName: string | null }>(
+            'SELECT display_name AS "displayName" FROM learners WHERE id=$1',
+            [input.ownerId],
+          )
+        ).rows[0]?.displayName ||
+        "Student",
+      email = to?.email ?? "",
+      company = to?.company ?? null,
+      snapshot: CoachingSnapshot = {
+        month: input.month,
+        ...(input.month.length === 10
+          ? { periodStart: period.start, periodEnd: period.end }
+          : {}),
+        minutes: input.minutes,
+        rate: rate!,
+        subtotalCents,
+        name,
+        email,
+        ...(company ? { company } : {}),
+        sample: settings.sample,
+      };
+    // The student may have saved hours since the read above; that save wins
+    // and this form is out of date.
+    if (
+      !(
+        await tx.query(
+          "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'submitted',1,1,$6,$7,$8) ON CONFLICT(owner_id,month) DO NOTHING",
+          [
+            input.ownerId,
+            input.month,
+            input.minutes,
+            name,
+            email,
+            company,
+            period.start,
+            period.end,
+          ],
+        )
+      ).rowCount
+    )
+      return fail("conflict");
+    await tx.query(
+      "INSERT INTO coaching_submissions(owner_id,month,revision,snapshot) VALUES($1,$2,$3,$4)",
+      [input.ownerId, input.month, 1, JSON.stringify(snapshot)],
+    );
+    await tx.query(
+      "INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [
+        randomUUID(),
+        input.ownerId,
+        input.month,
+        0,
+        input.minutes,
+        input.reason.trim(),
+        "new",
+        1,
+        actor,
+      ],
+    );
+    await logChange(tx, actor, "hours_entered", {
+      memberId: input.ownerId,
+      month: input.month,
+    });
+    return remember(tx, actor, input.operationId, digest, {
+      month: input.month,
+      revision: 1,
+    });
+  }
+  /**
    * #856: what issuing coaching hours checks before anything is written, so
    * a refusal leaves no number used and nothing half done. Shared by the
    * reviewed path and issuing from a draft.
@@ -806,7 +923,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                      WHERE s.owner_id=m.owner_id AND s.month=m.month AND s.revision=m.submitted_revision) AS "submittedCents",
                     m.invoice_id AS "invoiceId",i.total_cents::text AS "totalCents",
                     i.paid_cents::text AS "paidCents",i.refunded_cents::text AS "refundedCents",i.voided_at IS NOT NULL AS voided,
-                    EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden
+                    EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden,
+                    EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered
              FROM coaching_months m LEFT JOIN simple_invoices i ON i.id=m.invoice_id
              WHERE m.owner_id=$1 ORDER BY m.period_start DESC LIMIT 100`,
             [memberId],
@@ -1006,20 +1124,27 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
           return fail("conflict");
         const revision = input.expectedRevision + 1;
-        await tx.query(
-          "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9) ON CONFLICT(owner_id,month) DO UPDATE SET minutes=EXCLUDED.minutes,name=EXCLUDED.name,email=EXCLUDED.email,revision=EXCLUDED.revision,company=EXCLUDED.company",
-          [
-            actor,
-            input.month,
-            input.minutes,
-            input.name,
-            email,
-            revision,
-            company,
-            period.start,
-            period.end,
-          ],
-        );
+        // #868: hours an administrator entered since the read above are not
+        // overwritten; only the draft at the expected revision is updated.
+        if (
+          !(
+            await tx.query(
+              "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,company,period_start,period_end) VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9) ON CONFLICT(owner_id,month) DO UPDATE SET minutes=EXCLUDED.minutes,name=EXCLUDED.name,email=EXCLUDED.email,revision=EXCLUDED.revision,company=EXCLUDED.company WHERE coaching_months.state='draft' AND coaching_months.revision=EXCLUDED.revision-1",
+              [
+                actor,
+                input.month,
+                input.minutes,
+                input.name,
+                email,
+                revision,
+                company,
+                period.start,
+                period.end,
+              ],
+            )
+          ).rowCount
+        )
+          return fail("conflict");
         // RECIPIENT-03: the saved recipient becomes the reusable billing
         // recipient for later months. Its revision moves only on a change, so
         // an open Billing recipient form sees the edit. Sign-in is untouched.
@@ -1287,8 +1412,9 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     },
     /**
      * #832 OVR832-01..06: a platform administrator changes hours the student
-     * already saved or submitted. Never creates a period; an issued invoice
-     * changes only through void and return.
+     * already saved or submitted; an issued invoice changes only through void
+     * and return. #868: for a period with no saved hours, the administrator
+     * enters them instead.
      */
     async overrideCoachingHours(
       token: string,
@@ -1323,8 +1449,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           );
         if (previous) return previous;
         const entry = await coachingEntry(tx, input.ownerId, input.month);
-        // OVR832-03: the student has not started this period.
-        if (!entry) return fail("not-found");
+        // #868 NOHOURS-01/04 (owner, 30 November 2026, reversing OVR832-03).
+        if (!entry) return enterCoachingHours(tx, actor, input, digest);
         if (
           entry.state === "invoiced" ||
           entry.revision !== input.expectedRevision
