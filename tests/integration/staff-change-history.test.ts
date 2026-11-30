@@ -184,7 +184,9 @@ beforeAll(async () => {
   month = now.month;
 });
 beforeEach(() =>
-  pool.query("TRUNCATE account_role_events, billing_change_events"),
+  pool.query(
+    "TRUNCATE account_role_events, billing_change_events, student_account_events",
+  ),
 );
 // Integration files share a lane's database: leave only the seeded owner roles.
 afterAll(async () => {

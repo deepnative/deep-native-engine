@@ -3036,6 +3036,15 @@
       "expected": "The empty month offers Enter hours for this student; an entry needs a reason; the month is awaiting review at 7h 30m and CAD 900.00 with Issue the reviewed invoice offered; the student sees the hours entered by an administrator and the reason without the administrator's name, cannot edit them, and finds them in the download as new; the invoice is for CAD 900.00; an invoiced month offers no change; Change history says the administrator entered the hours",
       "issues": [868],
       "critical": false
+    },
+    {
+      "id": "L341",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student and reasons, port0 server; desktop/mobile Chromium",
+      "steps": "ARCH881-01/02/03 DEL881-01: the student registers; the administrator finds them on Students, archives them first without and then with a reason, opens Students and Show archived students; the student opens Coaching; the administrator unarchives them and checks Students and the student's page; then deletes the account first without and then with the confirmation; the administrator opens Change history and the deleted student's page",
+      "expected": "An archive needs a reason; the archived student's page says so and offers no rate form; Students hides them and Show archived students lists them; the student sees coaching paused and no Save draft; unarchiving restores the list entry and the forms; a delete needs the confirmation; the account is deleted; Change history shows the archive and the deletion with their reasons, the deletion without the student's name; the student's page says the account is not found",
+      "issues": [881],
+      "critical": false
     }
   ],
   "fullMvp": [

@@ -17,7 +17,8 @@ export interface StudentAccountStatus {
   invoices: number;
   /** The student is the administrator acting. */
   self: boolean;
-  /** The student holds the Admin role and no other active account does. */
+  /** The student holds the Admin role and no other live account does. An
+   * archived administrator can still act, so they count. */
   lastAdministrator: boolean;
 }
 export type StudentAccountRefusal = "self" | "last-administrator" | "invoices";
@@ -107,7 +108,7 @@ export function studentAccounts(
                EXISTS(SELECT 1 FROM member_email_identities e JOIN account_roles r ON r.email_hash=e.email_hash AND r.role='admin' WHERE e.principal_id=$1)
                AND NOT EXISTS(SELECT 1 FROM member_email_identities e JOIN account_roles r ON r.email_hash=e.email_hash AND r.role='admin'
                  JOIN workspaces w ON w.owner_principal_id=e.principal_id AND w.deleting_at IS NULL
-                 WHERE e.principal_id<>$1 AND NOT ${archivedStudent("e.principal_id")}) AS "lastAdministrator"`,
+                 WHERE e.principal_id<>$1) AS "lastAdministrator"`,
             [ownerId, actor.memberId],
           )
         ).rows[0]!;
