@@ -26,6 +26,8 @@ import {
 } from "../../src/azure-email-sender.ts";
 import { invoicePdf } from "../../src/simple-invoice-pdf.ts";
 import { pdfText } from "../support/pdf-text.ts";
+import { DEEP_NATIVE_INVOICE_ISSUER } from "../../src/invoice-issuer.ts";
+import { simpleInvoiceSettings } from "../../src/simple-invoice-config.ts";
 // #880: every invoice email carries its PDF; these tests use a stand-in.
 const pdf = {
   name: "DN-invented.pdf",
@@ -289,4 +291,49 @@ it("MAILPDF-01 attaches the invoice PDF as application/pdf and keeps the plain-t
   expect(attached).toContain("Total CAD 113.00");
   expect(message.content.plainText).toContain("Total: CAD 113.00");
   expect(message.content).not.toHaveProperty("html");
+});
+
+it("MAILPDF-05 the email body and the attached PDF carry the payment instructions exactly, configured and sample", async () => {
+  const sender = azureInvoiceSender(
+    "https://synthetic.communication.azure.com",
+    "noreply@example.com",
+    "invented-identity",
+  );
+  for (const [instructions, sample] of [
+    [DEEP_NATIVE_INVOICE_ISSUER.instructions, false],
+    [
+      simpleInvoiceSettings({ DNE_INVOICE_MODE: "sample" }, false)!
+        .instructions,
+      true,
+    ],
+  ] as const) {
+    const doc = {
+      number: sample ? "SAMPLE-0001" : "INV-0001",
+      issuedOn: "2026-11-30",
+      issuer: "Invented issuer",
+      billedTo: "Invented learner",
+      lines: [{ description: "Invented course", amountCents: 10000 }],
+      billing: { kind: "one_time" as const },
+      currency: "CAD" as const,
+      taxCents: 0,
+      paidCents: 0,
+      instructions,
+      sample,
+    };
+    await sender.send("learner@example.invalid", doc, "private-invoice", {
+      name: `${doc.number}.pdf`,
+      content: await invoicePdf(doc),
+    });
+    const message = sdk.beginSend.mock.calls.at(-1)![0];
+    expect(message.content.plainText).toContain(`\n\n${instructions}\n\n`);
+    expect(
+      pdfText(Buffer.from(message.attachments[0].contentInBase64, "base64")),
+    ).toContain(`Offline payment ${instructions}`);
+  }
+  expect(sdk.beginSend.mock.calls.at(0)![0].content.plainText).toContain(
+    "Pay by Interac e-Transfer to info@deepnative.io or by cheque to Deep Native Inc.",
+  );
+  expect(sdk.beginSend.mock.calls.at(-1)![0].content.plainText).toContain(
+    "Sample invoice only. Do not send money.",
+  );
 });
