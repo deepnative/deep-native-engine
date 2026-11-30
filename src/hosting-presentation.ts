@@ -9,17 +9,6 @@ export function withHosting<T>(hosted: boolean, render: () => T): T {
 export function hostingText(local: string, hosted: string): string {
   return hosting.getStore() === true ? hosted : local;
 }
-// DEMOSITE-01/02: a visible demo site marks every page as test data. The banner
-// brings its own styles, because some page frames use another main stylesheet.
-const demo = new AsyncLocalStorage<boolean>();
-export function withDemoSite<T>(enabled: boolean, render: () => T): T {
-  return demo.run(enabled, render);
-}
-export function demoBanner(): string {
-  return demo.getStore() === true
-    ? '<link rel="stylesheet" href="/assets/demo-banner.css"><p class="demo-banner" role="note"><strong>Demo site</strong> · Test data only. Invoices are samples and nothing is payable.</p>'
-    : "";
-}
 /**
  * #717 Event text is versioned content, and titles are also stored in saved
  * registrations, so hosted pages reword it when shown and the records stay as

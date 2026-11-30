@@ -92,7 +92,6 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import {
   withHosting,
-  withDemoSite,
   withMemberContributions,
   hostingText,
   inventedInputOnly,
@@ -479,8 +478,6 @@ export function app(
     reviewerWorklistReads?: boolean;
     origin: string;
     hostedOrigin?: string;
-    /** DEMOSITE-01: mark every page as a demo with test data only. */
-    demoSite?: boolean;
     secret: string;
     mode?: ApplicationMode;
     adapters?: AdapterReadiness[];
@@ -621,7 +618,6 @@ export function app(
   );
   // MENUALL-01 (#850): administrator pages built elsewhere get the menu too.
   app.use(adminMenuOnEveryPage);
-  app.use((_req, _res, next) => withDemoSite(options.demoSite === true, next));
   app.use((_req, _res, next) =>
     withMemberContributions(options.memberContributions === true, next),
   );
