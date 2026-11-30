@@ -24,6 +24,13 @@ import {
   azureEmailSender,
   azureInvoiceSender,
 } from "../../src/azure-email-sender.ts";
+import { invoicePdf } from "../../src/simple-invoice-pdf.ts";
+import { pdfText } from "../support/pdf-text.ts";
+// #880: every invoice email carries its PDF; these tests use a stand-in.
+const pdf = {
+  name: "DN-invented.pdf",
+  content: Buffer.from("%PDF-1.3 stand-in"),
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -121,6 +128,7 @@ it("OFFPUR-02 sends individual course invoices using a separate message from sig
     "invented@example.invalid",
     doc,
     "https://example.invalid/account/purchases/invoices/invented",
+    pdf,
   );
   const message = sdk.beginSend.mock.calls[0]![0];
   expect(message.recipients).toEqual({
@@ -136,17 +144,18 @@ it("OFFPUR-02 sends individual course invoices using a separate message from sig
     "invented@example.invalid",
     { ...doc, sample: true },
     "private-invoice",
+    pdf,
   );
   expect(sdk.beginSend.mock.calls[1]![0].content.plainText).toContain(
     "NOT PAYABLE",
   );
   sdk.pollUntilDone.mockResolvedValueOnce({ status: "Failed" });
   await expect(
-    sender.send("invented@example.invalid", doc, "private-invoice"),
+    sender.send("invented@example.invalid", doc, "private-invoice", pdf),
   ).rejects.toThrow("not confirmed");
   sdk.beginSend.mockRejectedValueOnce(Error("Provider unavailable"));
   await expect(
-    sender.send("invented@example.invalid", doc, "private-invoice"),
+    sender.send("invented@example.invalid", doc, "private-invoice", pdf),
   ).rejects.toThrow("Provider unavailable");
 });
 
@@ -201,6 +210,7 @@ it("ISSUER-06 names the issuer, HST registration and HST amount in a configured 
       },
     },
     "https://engine.example.invalid/account/purchases/invoices/x",
+    pdf,
   );
   const text = sdk.beginSend.mock.calls[0]![0].content.plainText as string;
   expect(text).toContain("From: Deep Native Inc. · Ontario, Canada");
@@ -232,8 +242,51 @@ it("RECIPIENT-05 adds an optional company to the invoice email's Bill to line", 
       sample: true,
     },
     "private-invoice",
+    pdf,
   );
   expect(sdk.beginSend.mock.calls.at(-1)![0].content.plainText).toContain(
     "Bill to: 陳 · Invented Co\n",
   );
+});
+
+it("MAILPDF-01 attaches the invoice PDF as application/pdf and keeps the plain-text body", async () => {
+  const doc = {
+    number: "INV-0042",
+    issuedOn: "2026-11-30",
+    terms: "net_15" as const,
+    dueOn: "2026-12-15",
+    issuer: "Invented issuer",
+    billedTo: "Invented learner",
+    lines: [{ description: "Invented course", amountCents: 10000 }],
+    billing: { kind: "one_time" as const },
+    currency: "CAD" as const,
+    taxCents: 1300,
+    paidCents: 0,
+    instructions: "Invented instructions",
+    sample: false,
+  };
+  const content = await invoicePdf(doc);
+  await azureInvoiceSender(
+    "https://synthetic.communication.azure.com",
+    "noreply@example.com",
+    "invented-identity",
+  ).send("learner@example.invalid", doc, "private-invoice", {
+    name: "INV-0042.pdf",
+    content,
+  });
+  const message = sdk.beginSend.mock.calls[0]![0];
+  expect(message.attachments).toEqual([
+    {
+      name: "INV-0042.pdf",
+      contentType: "application/pdf",
+      contentInBase64: content.toString("base64"),
+    },
+  ]);
+  const attached = pdfText(
+    Buffer.from(message.attachments[0].contentInBase64, "base64"),
+  );
+  expect(attached).toContain("Invoice INV-0042");
+  expect(attached).toContain("Total CAD 113.00");
+  expect(message.content.plainText).toContain("Total: CAD 113.00");
+  expect(message.content).not.toHaveProperty("html");
 });

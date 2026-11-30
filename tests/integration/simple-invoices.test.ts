@@ -32,6 +32,7 @@ const invoices = simpleInvoiceStore(pool, settings),
   origin = "http://127.0.0.1:3000",
   secret = "native-invoice-test";
 const sent: string[] = [];
+const sentPdfs: { name: string; content: Buffer }[] = [];
 const profiles = billingProfileStore(pool);
 const application = app(members, {
   billingProfiles: profiles,
@@ -40,8 +41,9 @@ const application = app(members, {
   mode: "test",
   simpleInvoices: invoices,
   invoiceSender: {
-    send: async (address) => {
+    send: async (address, _document, _link, pdf) => {
       sent.push(address);
+      sentPdfs.push(pdf);
     },
   },
 });
@@ -1221,4 +1223,30 @@ it("PDFDL-01/04/05 only an administrator downloads the invoice PDF; everyone els
     expect(body).not.toContain("%PDF");
     expect(body).toBe((missing.body as Buffer).toString("utf8"));
   }
+});
+it("MAILPDF-01 the invoice email carries the invoice PDF with its number and total", async () => {
+  const m = await accepted();
+  const before = sentPdfs.length;
+  const res = await post(`/operator/invoices/${m.invoiceId}/email`, admin, {
+    revision: "1",
+    operationId: randomUUID(),
+    confirm: "send",
+  });
+  expect(res.status).toBe(303);
+  expect(sentPdfs).toHaveLength(before + 1);
+  const number = (
+    await pool.query<{ number: string }>(
+      "SELECT document->>'number' AS number FROM simple_invoices WHERE id=$1",
+      [m.invoiceId],
+    )
+  ).rows[0]!.number;
+  const attached = sentPdfs.at(-1)!;
+  expect(attached.name).toBe(`${number}.pdf`);
+  const text = pdfText(attached.content);
+  expect(text).toContain(`Invoice ${number}`);
+  expect(text).toContain("Total CAD 30.00");
+  expect(text).toContain("SAMPLE · NOT PAYABLE");
+  expect(ready(await invoices.invoice(m.token, m.invoiceId)).delivery).toBe(
+    "sent",
+  );
 });

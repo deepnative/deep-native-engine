@@ -53,6 +53,19 @@ export function pdfSafeText(text: string) {
   return out;
 }
 
+/** #880: the invoice PDF as an email attachment. */
+export interface InvoicePdfAttachment {
+  name: string;
+  content: Buffer;
+}
+/**
+ * #880: Azure Communication Services limits a whole email request,
+ * attachments in base64 included, to 10 MB. The PDF's base64 may use 9 MiB,
+ * leaving room for the plain-text body and headers.
+ */
+export const EMAIL_ATTACHMENT_LIMIT = 9 * 1024 * 1024;
+export const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
+
 /** An attachment name of letters, digits and hyphens from the number. */
 export function invoicePdfFilename(number: string) {
   return `${number.replace(/[^A-Za-z0-9-]/g, "") || "invoice"}.pdf`;
