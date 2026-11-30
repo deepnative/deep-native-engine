@@ -54,6 +54,7 @@ CONFIG = {
 INVOICE = {"DNE_INVOICE_MODE": "sample"}
 # DEMOSITE-01 (#667, 4 Nov 2026): the owner turned the hosted engine into a visible
 # demo with test data only. Sample invoices are nonpayable and send no email.
+# The owner removed the site-wide banner on 30 Nov 2026 (#876) and kept demo mode.
 # Every release sets exactly these values.
 DEMO = {"DNE_DEMO_SITE": "enabled"}
 # CONTRIB-HOSTED-01 (#40, 4 Nov 2026): members may share an editorially accepted

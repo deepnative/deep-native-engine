@@ -7363,18 +7363,34 @@ it("FOOTER-01 lists footer links as whole items without dot separators", async (
   ])
     expect(footer).toContain(`>${label}</a>`);
 });
-it("DEMOSITE-01 marks every page of a demo site before its header, and nothing otherwise", async () => {
-  const visit = (demoSite?: boolean) =>
-    withLoopback(
-      app(storage(), { origin, secret: "demo-test", demoSite }),
-      (s) => request(s).get("/readiness").set("Host", host),
-    );
-  const demo = (await visit(true)).text;
-  expect(demo).toContain(
-    '<p class="demo-banner" role="note"><strong>Demo site</strong> · Test data only. Invoices are samples and nothing is payable.</p><header class="site-header">',
-  );
-  expect((await visit()).text).not.toContain("demo-banner");
-  expect((await visit(false)).text).not.toContain("demo-banner");
+// #876 (owner, 30 Nov 2026): the demo site keeps demo mode but shows no banner.
+// The hosted runtime spreads its settings, demo-site switch included, into app().
+const demoSiteOptions = {
+  origin,
+  secret: "demo-test",
+  demoSite: true,
+};
+it("NOBANNER-01 shows no demo banner on any page of a demo site", async () => {
+  const db = storage();
+  const agent = await managedAgent(app(db, demoSiteOptions));
+  const pages: string[] = [];
+  for (const path of ["/", "/terms", "/readiness"])
+    pages.push((await agent.get(path).set("Host", host).expect(200)).text);
+  db.session.mockResolvedValue({
+    kind: "active",
+    expiresAt: new Date(Date.now() + 3600000),
+    learner: member,
+  });
+  for (const path of ["/learn", "/lesson/guide"])
+    pages.push((await agent.get(path).set("Host", host).expect(200)).text);
+  for (const html of pages) {
+    expect(html).not.toContain("demo-banner");
+    expect(html).not.toContain("Test data only");
+  }
+});
+it("NOBANNER-02 no longer serves the demo banner stylesheet", async () => {
+  const agent = await managedAgent(app(storage(), demoSiteOptions));
+  await agent.get("/assets/demo-banner.css").set("Host", host).expect(404);
 });
 it("NAV-08 shows signed-out visitors Sign in instead of member account links", async () => {
   const db = storage();
