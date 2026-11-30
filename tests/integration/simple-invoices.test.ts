@@ -18,6 +18,7 @@ import { testPool } from "../support/database.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { addDays } from "../../src/coaching-values.ts";
 import type { Pool, PoolClient } from "pg";
+import { binaryBody, pdfText } from "../support/pdf-text.ts";
 const pool = testPool(),
   members = store(pool),
   auth = authorizationStore(pool),
@@ -31,6 +32,7 @@ const invoices = simpleInvoiceStore(pool, settings),
   origin = "http://127.0.0.1:3000",
   secret = "native-invoice-test";
 const sent: string[] = [];
+const sentPdfs: { name: string; content: Buffer }[] = [];
 const profiles = billingProfileStore(pool);
 const application = app(members, {
   billingProfiles: profiles,
@@ -39,8 +41,9 @@ const application = app(members, {
   mode: "test",
   simpleInvoices: invoices,
   invoiceSender: {
-    send: async (address) => {
+    send: async (address, _document, _link, pdf) => {
       sent.push(address);
+      sentPdfs.push(pdf);
     },
   },
 });
@@ -1158,4 +1161,92 @@ it("TERMS856-08 recurring course-billing invoice gets a short number and net_15"
     number: `INV-${String(first).padStart(4, "0")}`,
     terms: "net_15",
   });
+});
+it("PDFDL-01/04/05 only an administrator downloads the invoice PDF; everyone else gets the same refusal whether or not it exists", async () => {
+  const m = await accepted();
+  const download = (path: string, token?: string) =>
+    withLoopback(application, (s) => {
+      const r = request(s).get(path).set("Host", "127.0.0.1:3000");
+      return (token ? r.set("Cookie", `${COOKIE}=${token}`) : r)
+        .buffer(true)
+        .parse(binaryBody);
+    });
+  const pdfPath = `/operator/invoices/${m.invoiceId}/pdf`,
+    missingPath = `/operator/invoices/${randomUUID()}/pdf`;
+  const res = await download(pdfPath, admin);
+  expect(res.status).toBe(200);
+  expect(res.headers["content-type"]).toBe("application/pdf");
+  expect(res.headers["cache-control"]).toBe("no-store");
+  const number = (
+    await pool.query<{ number: string }>(
+      "SELECT document->>'number' AS number FROM simple_invoices WHERE id=$1",
+      [m.invoiceId],
+    )
+  ).rows[0]!.number;
+  expect(number).toMatch(/^SAMPLE-\d{4,}$/);
+  expect(res.headers["content-disposition"]).toBe(
+    `attachment; filename="${number}.pdf"`,
+  );
+  const text = pdfText(res.body as Buffer);
+  for (const expected of [
+    "SAMPLE · NOT PAYABLE",
+    `Invoice ${number}`,
+    "Invented invoice issuer",
+    "? · Invented student",
+    "Payment terms: Net 15",
+    "Due ",
+    "Total CAD 30.00",
+    "Sample only; do not pay.",
+  ])
+    expect(text).toContain(expected);
+  // An administrator learns a missing invoice is missing.
+  expect((await download(missingPath, admin)).status).toBe(404);
+  // Everyone else: one refusal, the same for the real and a missing invoice.
+  const outsider = await member();
+  const refusals = [
+    m.token,
+    outsider.token,
+    await staff("reviewer"),
+    await staff("editor"),
+    undefined,
+  ];
+  for (const token of refusals) {
+    const [real, missing] = [
+      await download(pdfPath, token),
+      await download(missingPath, token),
+    ];
+    expect(real.status).toBe(403);
+    expect(missing.status).toBe(real.status);
+    expect(real.headers["content-type"]).toMatch(/^text\/html/);
+    expect(real.headers["content-disposition"]).toBeUndefined();
+    const body = (real.body as Buffer).toString("utf8");
+    expect(body).not.toContain("%PDF");
+    expect(body).toBe((missing.body as Buffer).toString("utf8"));
+  }
+});
+it("MAILPDF-01 the invoice email carries the invoice PDF with its number and total", async () => {
+  const m = await accepted();
+  const before = sentPdfs.length;
+  const res = await post(`/operator/invoices/${m.invoiceId}/email`, admin, {
+    revision: "1",
+    operationId: randomUUID(),
+    confirm: "send",
+  });
+  expect(res.status).toBe(303);
+  expect(sentPdfs).toHaveLength(before + 1);
+  const number = (
+    await pool.query<{ number: string }>(
+      "SELECT document->>'number' AS number FROM simple_invoices WHERE id=$1",
+      [m.invoiceId],
+    )
+  ).rows[0]!.number;
+  const attached = sentPdfs.at(-1)!;
+  expect(attached.name).toBe(`${number}.pdf`);
+  const text = pdfText(attached.content);
+  expect(text).toContain(`Invoice ${number}`);
+  expect(text).toContain("Total CAD 30.00");
+  expect(text).toContain("SAMPLE · NOT PAYABLE");
+  expect(ready(await invoices.invoice(m.token, m.invoiceId)).delivery).toBe(
+    "sent",
+  );
 });

@@ -574,6 +574,8 @@ it("OFFPUR-10 runs accepted recurring agreements without browser traffic and awa
     expect(doubles.generateInvoices).toHaveBeenCalledOnce();
     const options = doubles.app.mock.calls[0]![1];
     await expect(options.invoiceSender.send()).resolves.toBeUndefined();
+    // #880 MAILPDF-02: sample mode keeps the simulated sender; no Azure email.
+    expect(doubles.invoiceSender).not.toHaveBeenCalled();
     doubles.generateInvoices.mockResolvedValueOnce({ kind: "unavailable" });
     await vi.advanceTimersByTimeAsync(5000);
     expect(log).toHaveBeenCalledWith(

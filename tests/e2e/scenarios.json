@@ -2366,9 +2366,9 @@
       "id": "L266",
       "actor": "Registered student and current billing administrator",
       "preconditions": "Isolated nonpayable invoice mode and published eligible exact course items",
-      "steps": "OFFPUR-01/02/04/07/08/09: register without a bill, share own account reference, staff prepares two exact course items and one-time terms, student reviews total and accepts own billing recipient, inspect and print the individual invoice, staff records partial then full offline funds",
-      "expected": "One immutable private consolidated invoice; exact cents and versions, Unicode billing name, sample label and clean print; actual received partial/full amounts remain distinct and no automatic access/completion",
-      "issues": [557],
+      "steps": "OFFPUR-01/02/04/07/08/09: register without a bill, share own account reference, staff prepares two exact course items and one-time terms, student reviews total and accepts own billing recipient, inspect and print the individual invoice, staff downloads the invoice PDF (#877 PDFDL-01/02), staff records partial then full offline funds",
+      "expected": "One immutable private consolidated invoice; exact cents and versions, Unicode billing name, sample label and clean print; the PDF is named by the SAMPLE- number and carries the sample label, courses and total; actual received partial/full amounts remain distinct and no automatic access/completion",
+      "issues": [557, 877],
       "critical": true
     },
     {
@@ -2384,9 +2384,9 @@
       "id": "L268",
       "actor": "Owning student, unrelated student and current billing administrator",
       "preconditions": "Private unpaid sample invoice with pinned course snapshot",
-      "steps": "OFFPUR-05/06: unrelated student opens the owner invoice, member opens billing administration, then administrator records a reasoned unpaid void and owner inspects the original document",
-      "expected": "Outsiders receive no invoice content or financial control; reasoned unpaid correction preserves exact original courses while clearly voiding payment due",
-      "issues": [557],
+      "steps": "OFFPUR-05/06, #877 PDFDL-04: unrelated student opens the owner invoice, member opens billing administration and its invoice PDF address, then administrator records a reasoned unpaid void and owner inspects the original document",
+      "expected": "Outsiders receive no invoice content, PDF or financial control; reasoned unpaid correction preserves exact original courses while clearly voiding payment due",
+      "issues": [557, 877],
       "critical": true
     },
     {

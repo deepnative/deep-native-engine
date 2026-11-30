@@ -10,6 +10,7 @@ import {
 import type { SimpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { csrf } from "../../src/session.ts";
 import { mainHtml } from "../support/portal-layout.ts";
+import { binaryBody, pdfText } from "../support/pdf-text.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 const token = "a".repeat(64),
   secret = "invoice-test",
@@ -1967,4 +1968,122 @@ it("TERMS856-24 the invoice page shows the due date, and What's next says how lo
   );
   // The printed document carries the terms and due date too.
   expect(late).toContain("<p>Payment terms: Net 15</p><p>Due 15 Nov 2026</p>");
+});
+
+// #877 PDFDL: the administrator's invoice as a downloaded PDF.
+it("PDFDL-01/05 the PDF address downloads the invoice as a private, safely named attachment", async () => {
+  const f = fixture();
+  const res = await withLoopback(f.app, (s) =>
+    request(s).get(`${admin}/${id}/pdf`).buffer(true).parse(binaryBody),
+  );
+  expect(res.status).toBe(200);
+  expect(res.headers["content-type"]).toBe("application/pdf");
+  expect(res.headers["content-disposition"]).toBe(
+    'attachment; filename="DN-invented.pdf"',
+  );
+  expect(res.headers["cache-control"]).toBe("no-store");
+  expect(res.headers["x-content-type-options"]).toBe("nosniff");
+  expect(f.service.invoice).toHaveBeenCalledWith(token, id, true);
+  const text = pdfText(res.body as Buffer);
+  expect(text).toContain("SAMPLE · NOT PAYABLE");
+  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("Total CAD 11.00");
+});
+it("PDFDL-04 a refused, missing, malformed or unavailable PDF request returns the usual invoice error page and no PDF", async () => {
+  for (const [kind, status] of [
+    ["denied", 403],
+    ["not-found", 404],
+    ["unavailable", 503],
+  ] as const) {
+    const f = fixture();
+    f.service.invoice.mockResolvedValueOnce({ kind });
+    const res = await f.get(`${admin}/${id}/pdf`);
+    expect(res.status).toBe(status);
+    expect(res.headers["content-type"]).toMatch(/^text\/html/);
+    expect(res.headers["content-disposition"]).toBeUndefined();
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.text).toContain("Invoice request not confirmed");
+  }
+  const f = fixture();
+  expect((await f.get(`${admin}/not-a-uuid/pdf`)).status).toBe(422);
+  expect((await f.get(`${admin}/${id}/pdf?download=1`)).status).toBe(403);
+  expect(f.service.invoice).not.toHaveBeenCalled();
+  expect((await fixture(true).get(`${admin}/${id}/pdf`)).status).toBe(503);
+});
+it("PDFDL-01 the administrator's invoice offers Download PDF; the student's page keeps its print hint only", async () => {
+  for (const value of [invoice, voidInvoice, paidInvoice]) {
+    const html = await adminPage(value);
+    expect(html).toContain(
+      `</div><p class="invoice-download"><a class="button secondary" href="${admin}/${id}/pdf" download>Download PDF</a></p>`,
+    );
+  }
+  const member = (await fixture().get(`${base}/invoices/${id}`)).text;
+  expect(member).not.toContain("Download PDF");
+  expect(member).not.toContain("/pdf");
+});
+
+// #880 MAILPDF: the invoice email carries the Download PDF.
+it("MAILPDF-01/03 the invoice email hands the sender the invoice PDF, and a failed send is handled as before", async () => {
+  const f = fixture();
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(303);
+  expect(f.service.invoice).toHaveBeenCalledWith(token, id, true);
+  const [address, document, link, attachment] = f.sender.send.mock.calls[0]!;
+  expect([address, document, link]).toEqual([
+    "invented@example.invalid",
+    doc,
+    `${origin}${base}/invoices/${id}`,
+  ]);
+  expect(attachment.name).toBe("DN-invented.pdf");
+  const text = pdfText(attachment.content);
+  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("Total CAD 11.00");
+  expect(f.service.finishEmail.mock.calls.at(-1)![3]).toBe(true);
+  f.sender.send.mockRejectedValueOnce(Error("Private provider error"));
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(303);
+  expect(f.service.finishEmail.mock.calls.at(-1)![3]).toBe(false);
+  // A refused or missing invoice is answered before anything is claimed.
+  f.service.invoice.mockResolvedValueOnce({ kind: "denied" });
+  const claims = f.service.claimEmail.mock.calls.length;
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send" })).status,
+  ).toBe(403);
+  expect(f.service.claimEmail.mock.calls.length).toBe(claims);
+});
+it("MAILPDF-04 a PDF too large to email is refused before the invoice is claimed, and nothing is sent", async () => {
+  const f = fixture();
+  const small = express();
+  small.use(express.urlencoded({ extended: false }));
+  small.use((_req, res, next) => {
+    res.locals.token = token;
+    next();
+  });
+  mountSimpleInvoiceRoutes(small, f.service as unknown as SimpleInvoiceStore, {
+    ...f.options,
+    invoiceEmailAttachmentLimit: 100,
+  });
+  const res = await withLoopback(small, (s) =>
+    request(s)
+      .post(`${admin}/${id}/email`)
+      .set("Origin", origin)
+      .type("form")
+      .send({
+        csrf: csrf(token, secret),
+        operationId: randomUUID(),
+        revision: "1",
+        confirm: "send",
+      }),
+  );
+  expect(res.status).toBe(413);
+  expect(res.text).toContain("Invoice email not sent");
+  expect(res.text).toContain(
+    "This invoice’s PDF is too large to attach to an email. Nothing was sent. Download the PDF from the invoice page and send it another way.",
+  );
+  expect(res.text).toContain(`href="${admin}/${id}"`);
+  expect(f.service.claimEmail).not.toHaveBeenCalled();
+  expect(f.service.finishEmail).not.toHaveBeenCalled();
+  expect(f.sender.send).not.toHaveBeenCalled();
 });

@@ -3129,6 +3129,7 @@ main > .admin-menu + .invoice-document {
 main
   > :is(
     .invoice-header,
+    .invoice-download,
     .invoice-actions,
     .whats-next,
     .action-panels,
@@ -3369,6 +3370,7 @@ main:has(:is(#refund, #void):target) .action-menu > summary {
   body:has(.invoice-document)
     :is(
       .invoice-header,
+      .invoice-download,
       .invoice-actions,
       .whats-next,
       .action-panels,
@@ -3405,4 +3407,8 @@ main:has(:is(#refund, #void):target) .action-menu > summary {
 .invoice-due {
   margin: 4px 0 0;
   color: var(--muted);
+}
+/* #877: Download PDF sits under the status, before the action bar. */
+.invoice-download {
+  margin: 12px 0 0;
 }

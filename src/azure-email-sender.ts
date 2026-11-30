@@ -69,7 +69,7 @@ export function azureInvoiceSender(
   });
   const client = new EmailClient(endpoint, credential);
   return {
-    async send(address, invoice, link) {
+    async send(address, invoice, link, pdf) {
       const total = invoice.lines.reduce(
         (sum, line) => sum + line.amountCents,
         invoice.taxCents,
@@ -82,6 +82,14 @@ export function azureInvoiceSender(
             plainText: `Invoice ${invoice.number}\nFrom: ${invoice.issuer}\n${invoice.tax ? `${invoice.tax.label} registration number ${invoice.tax.registration}\n` : ""}Bill to: ${invoice.billedTo}${invoice.billedToCompany ? ` · ${invoice.billedToCompany}` : ""}\n${invoice.lines.map((line) => `${line.description}: CAD ${(line.amountCents / 100).toFixed(2)}`).join("\n")}\n${invoice.tax ? `${invoice.tax.label} (${taxRate(invoice.tax)}): CAD ${(invoice.taxCents / 100).toFixed(2)}\n` : ""}Total: CAD ${(total / 100).toFixed(2)}\n\n${invoice.instructions}\n\nOpen your own signed-in account to inspect and print/save this invoice as PDF:\n${link}\n\n${invoice.sample ? "SAMPLE ONLY — NOT PAYABLE." : "Pay offline using the instructions above. No automatic payment is taken."}`,
           },
           recipients: { to: [{ address }] },
+          // #880: the invoice PDF, as the administrator downloads it.
+          attachments: [
+            {
+              name: pdf.name,
+              contentType: "application/pdf",
+              contentInBase64: pdf.content.toString("base64"),
+            },
+          ],
         },
         { abortSignal: AbortSignal.timeout(15_000) },
       );
