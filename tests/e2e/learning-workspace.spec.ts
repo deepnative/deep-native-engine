@@ -247,7 +247,9 @@ for (const [background, goal, route, sourceFact, freshFact, correction] of [
         name: "Account and learning services",
       });
       for (const [label, path] of [
-        ["My account", "/account"],
+        // #867 WORDING-03: the standard header's names.
+        ["Account", "/account"],
+        ["Support", "/support"],
         ["Sign out", "/account/sign-out"],
         ["Coaching", "/account/coaching"],
       ] as const) {

@@ -2,13 +2,15 @@
 
 Every signed-in account is a **student**. The stored `account_roles` table (migration094, keyed by verified-email hash) can add **coach** and **admin**. It is seeded once for shi@deepnative.io and tom@deepnative.io. A role removed later is not restored when the service restarts. Administrators manage roles on the **Roles** page (`/operator/roles`, [#684](https://github.com/deepnative/deep-native-engine/issues/684)).
 
-| View    | Header link            | Lands on                                     |
-| ------- | ---------------------- | -------------------------------------------- |
-| Student | Monthly coaching hours | `/learn`                                     |
-| Coach   | Coaching               | `/coach`: saved hours and status, no billing |
-| Admin   | Administration         | `/admin`: deliberate entry, unchanged        |
+| View    | Header link    | Lands on                                     |
+| ------- | -------------- | -------------------------------------------- |
+| Student | Coaching       | `/learn`                                     |
+| Coach   | Coaching       | `/coach`: saved hours and status, no billing |
+| Admin   | Administration | `/admin`: deliberate entry, unchanged        |
 
 An account with more than one role sees **Switch to … view** buttons in the header. The choice is saved in an HttpOnly `dne_view` cookie, checked against the account's roles on every request. Without a saved choice, the highest role applies. Sign-in goes to `/home`, which redirects to the current view's page unless an earlier invoice or program selection is being resumed.
+
+Page names are the same in headers, headings and these docs ([#867](https://github.com/deepnative/deep-native-engine/issues/867)): **Account** opens My account, **Coaching** is the student's hours (or, in coach view, the coach's students, which links to the coach's own hours), **Support** is in the footer and the learning workspace header, and **Invoices** lists a student's invoices. A signed-out visit to `/coach` is offered sign-in.
 
 A view only changes what is shown. Switching to the admin view grants nothing until **Enter administration**. Switching away does not end an administrator session. `/coach` checks the coach role on the server. Admin entry and the `authorized_staff_profiles` fence check the admin role, so removing a role also stops a session that is already open. Roles are only read when administrator entry is enabled and the mode is not live. Otherwise everyone sees the student view.
 

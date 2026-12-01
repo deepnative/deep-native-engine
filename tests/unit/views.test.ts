@@ -209,7 +209,7 @@ it("PARTNAV-01 exposes existing private participation without promising live ser
       "Joining does not share your private evidence or grant staff access.",
     );
     expect(html).toContain(
-      "Optional courses and monthly coaching are arranged separately through My account.",
+      "Optional courses are under My courses, and coaching under Coaching in the header.",
     );
     expect(html).toContain(
       "Live community services and reviewed publication remain pending.",
@@ -2690,4 +2690,17 @@ it("UX-605-02 says the progress card counts the starter exercise and points to s
     'Sample lessons are saved in your <a href="/progress">private learning activity</a>.',
   );
   expect(html).toContain('aria-label="Exercises completed" value="0" max="1"');
+});
+
+it("#867 WORDING-02 the welcome page never sends a new user to a separate Email access step", () => {
+  const withSignup = welcome("c", [], undefined, true, { email: "" });
+  expect(withSignup).toContain(
+    "Use the email you sign up with to return to your saved learning from another browser or device. If you already have an account, choose Sign in.",
+  );
+  const withoutSignup = welcome("c", [], undefined, true);
+  expect(withoutSignup).toContain(
+    "After starting, link and verify an email on My account before you clear cookies or change devices.",
+  );
+  for (const html of [withSignup, withoutSignup])
+    expect(html).not.toContain("Email access");
 });
