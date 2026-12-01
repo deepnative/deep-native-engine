@@ -8343,7 +8343,7 @@ it("ADMINEXP-03/04/05 a stale administration form says the session ended; a stud
     secret = "stale-admin-secret";
   const admit = vi.fn(async () => ({ kind: "denied" as const }));
   const grant = vi.fn(async () => ({ kind: "ready" as const }));
-  const agent = await managedAgent(
+  const server = await listenLoopback(
     app(storage(), {
       origin,
       secret,
@@ -8360,8 +8360,9 @@ it("ADMINEXP-03/04/05 a stale administration form says the session ended; a stud
       } as never,
     }),
   );
+  managedServers.push(server);
   const post = (path: string, cookie: string, csrfFor: string) =>
-    agent
+    request(server)
       .post(path)
       .set("Host", host)
       .set("Origin", origin)
@@ -8389,6 +8390,7 @@ it("ADMINEXP-03/04/05 a stale administration form says the session ended; a stud
   ]) {
     const res = await post(path, `${COOKIE}=${member}`, staffToken).expect(403);
     ended(res.text);
+    expect(res.headers["set-cookie"]).toBeUndefined();
   }
   // ADMINEXP-04: the cookie is still here but its session was ended.
   for (const path of [
@@ -8402,6 +8404,8 @@ it("ADMINEXP-03/04/05 a stale administration form says the session ended; a stud
       staffToken,
     ).expect(403);
     ended(res.text);
+    // The dead cookie is replaced, so Administration offers Enter again.
+    expect(String(res.headers["set-cookie"])).toContain("dne_staff=signed-out");
   }
   expect(admit).toHaveBeenCalledWith(staffToken);
   expect(grant).not.toHaveBeenCalled();

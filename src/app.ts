@@ -70,6 +70,8 @@ import type { EventCancellationStore } from "./event-cancellation-values.ts";
 import { mountCircleGrantRoutes } from "./circle-grant-routes.ts";
 import type { CircleGrantAdminStore } from "./circle-grant-values.ts";
 import {
+  SIGNED_OUT,
+  STAFF_COOKIE,
   selectedStaffToken,
   staffCookie,
   staffFamily,
@@ -1050,10 +1052,12 @@ export function app(
     )
       return next();
     options.staffEntry.admit(res.locals.token as string).then(
-      (admitted) =>
-        admitted.kind === "denied"
-          ? void res.status(403).send(administrationEnded())
-          : next(),
+      (admitted) => {
+        if (admitted.kind !== "denied") return next();
+        // The dead cookie goes too, so Administration offers Enter again.
+        res.cookie(STAFF_COOKIE, SIGNED_OUT, cookieOptions(options.origin));
+        res.status(403).send(administrationEnded());
+      },
       () => next(),
     );
   });
