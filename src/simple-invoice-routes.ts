@@ -182,6 +182,12 @@ const VIEW_NAMES: Record<InvoiceView, [string, keyof InvoiceSummary, string]> =
     paid: ["Paid", "paid", "No paid invoices."],
     void: ["Void", "void", "No voided invoices."],
   };
+// #875 DELINV-03 (owner, 30 November 2026): what stays possible on a kept
+// invoice once the student deleted their account.
+const DELETED_ACCOUNT_NOTICE =
+  "The student's account was deleted. This invoice is kept for the tax record: payments, refunds and voids can still be recorded, but it can't be emailed.";
+const DELETED_ACCOUNT_SEND =
+  "The student's account was deleted, so this invoice can't be emailed. Nothing was sent.";
 // #854 PAGE854-04: delivery as a timeline line.
 const DELIVERY_EVENT = {
   not_sent: "Not sent",
@@ -210,7 +216,7 @@ const issuedDay = (on: string) =>
  */
 export function whatsNext(
   i: StoredInvoice,
-  opts: { canEmail: boolean; emailOff?: boolean },
+  opts: { canEmail: boolean; emailOff?: boolean; deleted?: boolean },
 ): { text: string; open: "send" | "payment" | null } {
   const due = i.totalCents - i.paidCents,
     refunded = i.refundedCents ?? 0;
@@ -249,6 +255,11 @@ export function whatsNext(
   if (i.overdueDays)
     return {
       text: `Overdue by ${i.overdueDays} ${i.overdueDays === 1 ? "day" : "days"}. ${pay}`,
+      open: "payment",
+    };
+  if (i.delivery === "not_sent" && opts.deleted)
+    return {
+      text: `The student's account was deleted, so it can't be emailed. ${pay}`,
       open: "payment",
     };
   if (i.delivery === "not_sent")
@@ -463,10 +474,13 @@ export function mountSimpleInvoiceRoutes(
         due = i.totalCents - i.paidCents,
         live = i.voidReason === null,
         emailOff = !options.invoiceSender,
+        // #875 DELINV-01/02: a deleted student's kept invoice is never emailed.
+        deleted = !i.ownerId,
         canEmail =
           !emailOff &&
+          !deleted &&
           Boolean((i.document as { recipientEmail?: string }).recipientEmail),
-        next = whatsNext(i, { canEmail, emailOff }),
+        next = whatsNext(i, { canEmail, emailOff, deleted }),
         fields = `${hidden("csrf", anti)}${hidden("revision", i.revision)}${hidden("operationId", randomUUID())}`,
         // #854 PAGE854-02: the bar is one row of links; each opens its panel
         // below the bar (CSS :target). The panel What's next suggests shows
@@ -562,7 +576,7 @@ export function mountSimpleInvoiceRoutes(
         true,
         i.payments,
         i.service,
-        `${adminMenuFor(res, "invoices")}${header}${download}${actions}${whats}${panels}`,
+        `${adminMenuFor(res, "invoices")}${header}${deleted ? `<p role="status" class="invoice-deleted-account">${DELETED_ACCOUNT_NOTICE}</p>` : ""}${download}${actions}${whats}${panels}`,
       ).replace(
         '<aside class="invoice-controls">',
         `${timeline}<aside class="invoice-controls">`,
@@ -768,6 +782,16 @@ export function mountSimpleInvoiceRoutes(
     // email is refused before the invoice is claimed, so nothing changes.
     const read = await store.invoice(token(res), req.params.id, true);
     if (read.kind !== "ready") return error(res, read.kind, undefined, true);
+    // #875 DELINV-02: a deleted student's kept invoice is never emailed.
+    if (!read.value.ownerId)
+      return res
+        .status(409)
+        .send(
+          page(
+            "Invoice email not sent",
+            `<h1>Invoice email not sent</h1><p role="alert">${DELETED_ACCOUNT_SEND}</p><p><a href="${adminPath}/${escape(req.params.id)}">Back to the invoice</a></p>`,
+          ),
+        );
     const content = await invoicePdf(
       read.value.document,
       read.value.payments,

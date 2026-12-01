@@ -49,6 +49,8 @@ const doc = {
 };
 const invoice = {
   id,
+  // #875: a current student's invoice; a deleted account's has none.
+  ownerId: id,
   document: doc,
   totalCents: 1100,
   paidCents: 0,
@@ -2420,4 +2422,31 @@ it("PAYFIX-01 a receipt with no reference can be reversed, and an unexpected fie
       })
     ).status,
   ).not.toBe(303);
+});
+// #875 (owner, 30 November 2026): payment, refund and void stay; send doesn't.
+it("DELINV-01/03 a deleted student's invoice says so, offers no send and keeps payment, refund and void", async () => {
+  const page = await adminPage({ ...invoice, ownerId: null });
+  expect(page).toContain(
+    `<p role="status" class="invoice-deleted-account">The student's account was deleted. This invoice is kept for the tax record: payments, refunds and voids can still be recorded, but it can't be emailed.</p>`,
+  );
+  expect(page).not.toContain('id="send"');
+  expect(page).toContain('id="payment"');
+  expect(page).toContain('id="void"');
+  expect(page).toContain(
+    "The student&#39;s account was deleted, so it can&#39;t be emailed. Record a payment when it arrives.",
+  );
+  const paid = await adminPage({ ...paidInvoice, ownerId: null });
+  expect(paid).toContain('id="refund"');
+  expect(await adminPage(invoice)).not.toContain("invoice-deleted-account");
+});
+it("DELINV-02 the send route refuses a deleted student's invoice before claiming it", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValueOnce(ready({ ...invoice, ownerId: null }));
+  const r = await f.post(`${admin}/${id}/email`, { confirm: "send" });
+  expect(r.status).toBe(409);
+  expect(r.text).toContain(
+    "The student's account was deleted, so this invoice can't be emailed. Nothing was sent.",
+  );
+  expect(f.service.claimEmail).not.toHaveBeenCalled();
+  expect(f.sender.send).not.toHaveBeenCalled();
 });

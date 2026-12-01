@@ -83,6 +83,15 @@ Owner decision of 30 November 2026. On an invoice, **More → Reverse a payment*
 
 Scenarios PAYFIX-01..04: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/simple-invoice-pdf.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L346 (`tests/e2e/payment-reversal.spec.ts`, desktop and Pixel 7). Migration 147.
 
+## A deleted student's kept invoice — #875
+
+Owner decision of 30 November 2026. When a student deletes their account, a configured (not sample) invoice is kept for the tax record with no link to the account. On its page:
+
+- A notice says the account was deleted and that payments, refunds and voids can still be recorded, but it can't be emailed.
+- **Record payment**, **Record refund** and **Void** work as before. **Send** isn't offered, and a posted send form is refused before anything is claimed or sent.
+
+Scenarios DELINV-01..03: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L347 (`tests/e2e/deleted-account-invoice.spec.ts`, desktop and Pixel 7). No migration.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.

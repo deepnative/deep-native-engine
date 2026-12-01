@@ -1250,3 +1250,65 @@ it("MAILPDF-01 the invoice email carries the invoice PDF with its number and tot
     "sent",
   );
 });
+// #875 (owner, 30 November 2026): on a deleted student's kept invoice,
+// payment, refund and void stay allowed; email is refused.
+it("DELINV-01/02 a deleted student's kept invoice takes a payment, a refund and a void, but no email", async () => {
+  const configured = simpleInvoiceStore(pool, { ...settings, sample: false });
+  const revision = async (invoiceId: string) =>
+    ready(await configured.invoice(admin, invoiceId, true)).revision;
+  const day = (
+    await pool.query<{ day: string }>(
+      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day",
+    )
+  ).rows[0]!.day;
+  const paid = await accepted("one_time", configured);
+  await members.remove(paid.id);
+  expect(
+    ready(await configured.invoice(admin, paid.invoiceId, true)).ownerId,
+  ).toBeNull();
+  expect(
+    (
+      await configured.claimEmail(admin, {
+        invoiceId: paid.invoiceId,
+        expectedRevision: await revision(paid.invoiceId),
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  ready(
+    await configured.pay(admin, {
+      invoiceId: paid.invoiceId,
+      expectedRevision: await revision(paid.invoiceId),
+      operationId: randomUUID(),
+      amountCents: 500,
+      receivedOn: day,
+      evidence: "Invented late cheque",
+    }),
+  );
+  ready(
+    await configured.refund(admin, {
+      invoiceId: paid.invoiceId,
+      expectedRevision: await revision(paid.invoiceId),
+      operationId: randomUUID(),
+      amountCents: 100,
+      refundedOn: day,
+      evidence: "Invented refund",
+    }),
+  );
+  const unpaid = await accepted("one_time", configured);
+  await members.remove(unpaid.id);
+  ready(
+    await configured.voidInvoice(admin, {
+      invoiceId: unpaid.invoiceId,
+      expectedRevision: await revision(unpaid.invoiceId),
+      operationId: randomUUID(),
+      reason: "Invented: account closed",
+    }),
+  );
+  const after = ready(await configured.invoice(admin, paid.invoiceId, true));
+  expect([after.paidCents, after.refundedCents, after.delivery]).toEqual([
+    500,
+    100,
+    "not_sent",
+  ]);
+});

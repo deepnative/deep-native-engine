@@ -3072,6 +3072,15 @@
       "expected": "Reversing needs a reason; the timeline lists the reversal with its reason and Record payment is offered again; the student's payment record lists the receipt and Payment reversed (recorded by mistake; no money moved) with the full balance due and no reason; no sideways scroll; Change history lists the reversal with its reason",
       "issues": [859],
       "critical": false
+    },
+    {
+      "id": "L347",
+      "actor": "Platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, an invented student's accepted configured (not sample) invoice created through the store, the account then deleted, port0 server; desktop/mobile Chromium",
+      "steps": "DELINV-01/02/03: the administrator opens the kept invoice of the deleted account, then records a late payment",
+      "expected": "The page says the account was deleted and that payments, refunds and voids can still be recorded but it can't be emailed; What's next says it can't be emailed; no Send action; no sideways scroll; the payment is recorded and the invoice reads paid in full with the notice still shown",
+      "issues": [875],
+      "critical": false
     }
   ],
   "fullMvp": [

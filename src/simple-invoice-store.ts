@@ -2824,7 +2824,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           if (previous && previous.kind !== "ready") return previous;
           const row = (
             await tx.query<StoredInvoice>(
-              `SELECT ${invoiceColumns} FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+              `SELECT ${invoiceColumns},owner_id AS "ownerId" FROM simple_invoices WHERE id=$1 FOR UPDATE`,
               [input.invoiceId],
             )
           ).rows[0];
@@ -2834,10 +2834,12 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               kind: "ready",
               value: { send: false, invoice: decodeInvoice(row) },
             };
+          // #875 DELINV-02: nothing is emailed once the student's account is gone.
           if (
             row.voidReason !== null ||
             row.revision !== input.expectedRevision ||
-            row.delivery !== "not_sent"
+            row.delivery !== "not_sent" ||
+            !row.ownerId
           )
             return fail("conflict");
           // #842 NOEMAIL-03: nothing to send to without an email.

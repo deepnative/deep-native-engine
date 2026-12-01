@@ -79,6 +79,8 @@ const summary = {
 };
 const invoice: StoredInvoice = {
   id: invoiceId,
+  // #875: a current student's invoice; a deleted account's has none.
+  ownerId,
   document: {
     number: "DN-invented",
     issuedOn: "2026-10-31",
@@ -1340,4 +1342,14 @@ it("PAYFIX-01/04 reverses a receipt once with a reason, reopening the balance an
     (await f.service.reversePayment(admin, null as unknown as typeof input))
       .kind,
   ).toBe("invalid");
+});
+// #875 DELINV-02: a deleted student's kept invoice is never emailed.
+it("DELINV-02 refuses to claim an email for an invoice whose account was deleted", async () => {
+  const f = fixture({ invoice: { ...emailed, ownerId: null } });
+  expect((await f.service.claimEmail(admin, action)).kind).toBe("conflict");
+  expect(
+    f.query.mock.calls.some(([sql]) =>
+      String(sql).startsWith("UPDATE simple_invoices SET delivery"),
+    ),
+  ).toBe(false);
 });
