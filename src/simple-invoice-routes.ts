@@ -360,18 +360,10 @@ export function mountSimpleInvoiceRoutes(
     if (!profiles) return error(res, "unavailable");
     const outcome = (kind: string) =>
       res.redirect(303, `/account?billing=${kind}#billing`);
-    let email: unknown = req.body.email;
-    if (typeof email !== "string" || !email.trim()) {
-      // The invoice email is optional here: a blank one keeps the saved
-      // address, else the verified sign-in address.
-      const known = await profiles.suggest(token(res));
-      if (known.kind !== "ready") return error(res, known.kind);
-      email = known.value.email;
-      if (!email) return outcome("email");
-    }
+    // #903 REQBILL-01: a blank company name or invoice email saves nothing.
     const result = await profiles.save(token(res), {
       name: req.body.name,
-      email: email as string,
+      email: req.body.email,
       company: req.body.company,
       revision: Number(req.body.revision),
     });

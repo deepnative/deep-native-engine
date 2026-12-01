@@ -14,7 +14,10 @@ import {
 export interface BillingProfile {
   name: string;
   email: string;
-  /** RECIPIENT-04: optional; null or absent means none. */
+  /**
+   * RECIPIENT-04: null or absent means none. #903: required when the member
+   * saves; hours saved before #903 may have left a profile without one.
+   */
   company?: string | null;
   revision: number;
 }
@@ -32,7 +35,7 @@ export function billingProfileStore(pool: Pool) {
         !invoiceText(input.name, 200) ||
         typeof input.email !== "string" ||
         !normalizedEmail(input.email) ||
-        invoiceCompany(input.company) === undefined ||
+        !invoiceCompany(input.company) ||
         !invoiceCents(input.revision))
     )
       return { kind: "invalid" };

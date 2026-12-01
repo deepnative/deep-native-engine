@@ -697,13 +697,15 @@ it("BILLPROFILE02 persists only own recipient, validates fields, serializes conc
   const input = {
     name: "陳 Invented profile",
     email: " BILLING@EXAMPLE.INVALID ",
+    // #903 REQBILL-01: a saved profile needs a company name.
+    company: "Invented Co",
     revision: 0,
   };
   const saved = ready(await profiles.save(m.token, input));
   expect(saved).toEqual({
     ...input,
     email: "billing@example.invalid",
-    company: null,
+    company: "Invented Co",
     revision: 1,
   });
   expect(await profiles.read(other.token)).toEqual({
@@ -755,6 +757,7 @@ it("BILLPROFILE03 profile edits never rewrite accepted one-time/monthly recipien
     const original = {
       name: "Original recipient",
       email: "original@example.invalid",
+      company: "Invented Co",
       revision: 0,
     };
     ready(await profiles.save(m.token, original));
@@ -774,6 +777,7 @@ it("BILLPROFILE03 profile edits never rewrite accepted one-time/monthly recipien
       await profiles.save(m.token, {
         name: "Changed recipient",
         email: "changed@example.invalid",
+        company: "Changed Co",
         revision: 1,
       }),
     );
@@ -826,6 +830,7 @@ it("BILLPROFILE02/04 profile remains available with billing disabled and denied 
     await profiles.save(m.token, {
       name: "No save",
       email: "none@example.invalid",
+      company: "Invented Co",
       revision: 0,
     }),
   ).toEqual({ kind: "denied" });
@@ -836,7 +841,9 @@ it("BILLPROFILE02/04 profile remains available with billing disabled and denied 
   );
   expect(await profiles.read(n.token)).toEqual({ kind: "denied" });
 });
-it("FOLD-02 billing details are saved from My account, with or without an invoice email", async () => {
+// #903 REQBILL-01/02 (replaces FOLD-02's optional invoice email): the
+// company name and invoice email are required, and nothing is filled in.
+it("REQBILL-01/02 billing details are saved from My account only with a company name and an invoice email", async () => {
   const m = await member();
   const account = (query = "") =>
     withLoopback(application, (s) =>
@@ -850,18 +857,38 @@ it("FOLD-02 billing details are saved from My account, with or without an invoic
   expect(first.text).toContain(
     '<section class="account-billing" id="billing"><h2>Billing details</h2><p>Shown on your invoices.</p><form method="post" action="/account/billing">',
   );
-  // This member has no email anywhere, so a blank one cannot be saved.
-  const blank = await post("/account/billing", m.token, {
-    name: "Invented Payer",
-    email: "",
-    company: "",
-    revision: "0",
-  });
-  expect(blank.status).toBe(303);
-  expect(blank.headers.location).toBe("/account?billing=email#billing");
-  expect(await profiles.read(m.token)).toEqual({ kind: "ready", value: null });
-  expect((await account("?billing=email")).text).toContain(
-    '<p class="notice" role="alert">Add an email to save billing details.</p>',
+  expect(first.text).toContain(
+    'name="company" autocomplete="organization" maxlength="200" value="" required>',
+  );
+  // REQBILL-02: the invoice email box starts as the sign-in email.
+  await pool.query(
+    "INSERT INTO member_email_identities(email_hash,principal_id,address) VALUES($1,$2,$3)",
+    [randomBytes(32).toString("hex"), m.id, "signin@example.invalid"],
+  );
+  expect((await account()).text).toContain(
+    'name="email" autocomplete="email" maxlength="254" value="signin@example.invalid" required',
+  );
+  // REQBILL-01: a blank company name or invoice email saves nothing.
+  for (const fields of [
+    { email: "", company: "Invented Co" },
+    { email: "payer@example.invalid", company: "" },
+    { email: "payer@example.invalid", company: "   " },
+    { email: "payer@example.invalid", company: "\t" },
+  ]) {
+    const blank = await post("/account/billing", m.token, {
+      name: "Invented Payer",
+      revision: "0",
+      ...fields,
+    });
+    expect(blank.status).toBe(303);
+    expect(blank.headers.location).toBe("/account?billing=invalid#billing");
+    expect(await profiles.read(m.token)).toEqual({
+      kind: "ready",
+      value: null,
+    });
+  }
+  expect((await account("?billing=invalid")).text).toContain(
+    '<p class="notice" role="alert">Billing details not saved. Enter a recipient name, a company name and a valid invoice email.',
   );
   const saved = await post("/account/billing", m.token, {
     name: "Invented Payer",
@@ -870,44 +897,45 @@ it("FOLD-02 billing details are saved from My account, with or without an invoic
     revision: "0",
   });
   expect(saved.headers.location).toBe("/account?billing=saved#billing");
-  // A later blank email keeps the address already saved.
-  const kept = await post("/account/billing", m.token, {
+  // A later blank email no longer keeps the saved one; nothing changes.
+  const blank = await post("/account/billing", m.token, {
     name: "Invented Payer II",
     email: "",
-    company: "",
+    company: "Invented Co",
     revision: "1",
   });
-  expect(kept.headers.location).toBe("/account?billing=saved#billing");
+  expect(blank.headers.location).toBe("/account?billing=invalid#billing");
   expect(await profiles.read(m.token)).toEqual({
     kind: "ready",
     value: {
-      name: "Invented Payer II",
+      name: "Invented Payer",
       email: "payer@example.invalid",
-      company: null,
-      revision: 2,
+      company: "Invented Co",
+      revision: 1,
     },
   });
   const shown = (await account("?billing=saved")).text;
   expect(shown).toContain(
     '<p class="notice" role="status">Billing details saved.</p>',
   );
-  expect(shown).toContain('name="revision" value="2"');
-  expect(shown).toContain('value="Invented Payer II"');
-  expect(shown).toContain('value="payer@example.invalid"');
+  expect(shown).toContain('name="revision" value="1"');
+  expect(shown).toContain('value="payer@example.invalid" required');
   // A stale form and an unusable address are refused beside the form.
   const stale = await post("/account/billing", m.token, {
     name: "Stale",
     email: "payer@example.invalid",
-    revision: "1",
+    company: "Invented Co",
+    revision: "0",
   });
   expect(stale.headers.location).toBe("/account?billing=conflict#billing");
   const invalid = await post("/account/billing", m.token, {
     name: "Invented Payer II",
     email: "not-an-address",
-    revision: "2",
+    company: "Invented Co",
+    revision: "1",
   });
   expect(invalid.headers.location).toBe("/account?billing=invalid#billing");
-  expect(ready(await profiles.read(m.token))?.revision).toBe(2);
+  expect(ready(await profiles.read(m.token))?.revision).toBe(1);
 });
 it("BILLPROFILE02/04 an acknowledged profile commit with a lost response stays inspectable without another edit or charge", async () => {
   const m = await member();
@@ -931,6 +959,7 @@ it("BILLPROFILE02/04 an acknowledged profile commit with a lost response stays i
   const input = {
     name: "Invented retained recipient",
     email: "retained@example.invalid",
+    company: "Invented Co",
     revision: 0,
   };
   expect(await billingProfileStore(fault).save(m.token, input)).toEqual({
@@ -938,7 +967,6 @@ it("BILLPROFILE02/04 an acknowledged profile commit with a lost response stays i
   });
   expect(ready(await profiles.read(m.token))).toEqual({
     ...input,
-    company: null,
     revision: 1,
   });
   expect(await profiles.save(m.token, input)).toEqual({ kind: "conflict" });
@@ -962,13 +990,14 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149,
+    148, 149, 150,
   ]);
   const owner = await member();
   const profile = ready(
     await profiles.save(owner.token, {
       name: "Invented migration recipient",
       email: "migration-recipient@example.invalid",
+      company: "Invented Co",
       revision: 0,
     }),
   );
@@ -978,7 +1007,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149,
+    148, 149, 150,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1035,28 +1064,38 @@ it("RECIPIENT-04/05 an accepted course keeps the optional company on the agreeme
     expect.objectContaining({ company: "Invented Co" }),
   ]);
 });
-it("NOEMAIL-01/02/03 a coaching month with no invoice email is requested, issued and opened by the student, and is never emailed", async () => {
+// #903 REQBILL-03 supersedes NOEMAIL-02: the student can't request without
+// a company and email, but an administrator can still issue the saved draft.
+it("NOEMAIL-01/03 REQBILL-03 a period with no invoice email is refused for the student's request, issued by an administrator, opened by the student and never emailed", async () => {
   const m = await member(),
-    month = today.slice(0, 7);
+    // #902: the previous two-week period, which has ended.
+    month = (
+      await pool.query<{ week: string }>(
+        "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS week",
+      )
+    ).rows[0]!.week;
   const rate = ready(
     await invoices.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
     }),
   );
   // NOEMAIL-01: no saved recipient, so the form carries a name and no email.
-  const page = (await get("/account/coaching", m.token)).text;
-  expect(page).not.toContain("Invoice email");
+  const page = (await get(`/account/coaching?month=${month}`, m.token)).text;
+  expect(page).not.toContain('name="email" type="email"');
   expect(page).toContain('<input type="hidden" name="email" value="">');
   expect(page).toContain("The invoice will be under Invoices.");
+  expect(page).toContain(
+    'Add your company name and invoice email under Billing details on <a href="/account#billing">My account</a>',
+  );
   const name = /<input type="hidden" name="name" value="([^"]*)">/.exec(
     page,
   )![1]!;
   expect(name).not.toBe("");
-  // NOEMAIL-02: the request goes through without an email.
+  // REQBILL-03: the request is refused and the hours stay a saved draft.
   const requested = await post("/account/coaching/request", m.token, {
     action: "request",
     month,
@@ -1071,15 +1110,17 @@ it("NOEMAIL-01/02/03 a coaching month with no invoice email is requested, issued
     sample: "true",
     confirm: "submit",
   });
-  expect(requested.status).toBe(303);
-  const entry = ready(await invoices.coachingOverview(m.token)).entry!;
-  expect(entry).toMatchObject({ state: "submitted", email: "" });
+  expect(requested.status).toBe(422);
+  expect(requested.text).toContain('<a href="/account#billing">My account</a>');
+  const entry = ready(await invoices.coachingOverview(m.token, month)).entry!;
+  expect(entry).toMatchObject({ state: "draft", email: "", minutes: 90 });
   const issued = ready(
-    await invoices.issueCoaching(admin, {
+    await invoices.issueCoachingFromDraft(admin, {
       ownerId: m.id,
       month,
       expectedRevision: entry.revision,
       taxCents: 0,
+      reason: "Invented: billing details still missing",
       operationId: randomUUID(),
     }),
   );

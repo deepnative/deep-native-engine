@@ -715,36 +715,33 @@ it("BILLPROFILE02/#846 FOLD-02 the billing page address leads to the form on My 
     expect(f.profiles.suggest).not.toHaveBeenCalled();
   }
 });
-it("FOLD-02 a blank invoice email falls back to the saved or verified sign-in address, or asks for one", async () => {
+// #903 REQBILL-01 (replaces the FOLD-02 fallback): a blank invoice email or
+// company name is no longer filled in from the sign-in email; the store
+// refuses it and nothing is saved.
+it("REQBILL-01 a blank company name or invoice email is passed as typed and refused; no sign-in email is substituted", async () => {
   const f = fixture();
-  f.profiles.suggest.mockResolvedValueOnce(
-    ready({ name: "Mei", email: "mei@example.invalid", revision: 0 }),
-  );
-  let r = await f.post("/account/billing", {
-    name: "Mei Tanaka",
-    email: "  ",
-    company: "",
-    revision: "0",
-  });
-  expect(r.status).toBe(303);
-  expect(r.headers.location).toBe("/account?billing=saved#billing");
-  expect(f.profiles.save).toHaveBeenLastCalledWith(token, {
-    name: "Mei Tanaka",
-    email: "mei@example.invalid",
-    company: "",
-    revision: 0,
-  });
-  // No field at all is treated like a blank one.
-  f.profiles.save.mockClear();
-  r = await f.post("/account/billing", { name: "Mei Tanaka" });
-  expect(r.headers.location).toBe("/account?billing=email#billing");
-  expect(f.profiles.save).not.toHaveBeenCalled();
-  for (const kind of ["denied", "unavailable"]) {
-    f.profiles.suggest.mockResolvedValueOnce({ kind });
-    r = await f.post("/account/billing", { name: "Mei Tanaka", email: "" });
-    expect(r.status).toBe({ denied: 403, unavailable: 503 }[kind]);
-    expect(f.profiles.save).not.toHaveBeenCalled();
+  for (const fields of [
+    { name: "Mei Tanaka", email: "  ", company: "Invented Co", revision: "0" },
+    {
+      name: "Mei Tanaka",
+      email: "mei@example.invalid",
+      company: "",
+      revision: "0",
+    },
+    { name: "Mei Tanaka" },
+  ]) {
+    f.profiles.save.mockResolvedValueOnce({ kind: "invalid" });
+    const r = await f.post("/account/billing", fields);
+    expect(r.status).toBe(303);
+    expect(r.headers.location).toBe("/account?billing=invalid#billing");
+    expect(f.profiles.save).toHaveBeenLastCalledWith(token, {
+      name: "Mei Tanaka",
+      email: fields.email,
+      company: fields.company,
+      revision: Number(fields.revision ?? 1),
+    });
   }
+  expect(f.profiles.suggest).not.toHaveBeenCalled();
 });
 it("BILLPROFILE02/04 isolates profile validation, stale forms, unavailable outcomes and escaped prefills", async () => {
   const f = fixture();
@@ -858,10 +855,10 @@ it("BILLPROFILE02/04 isolates profile validation, stale forms, unavailable outco
 
 it("BILLPROFILE02 an empty billing form is refused without saving", async () => {
   const f = fixture();
+  f.profiles.save.mockResolvedValueOnce({ kind: "invalid" });
   const r = await f.post("/account/billing");
   expect(r.status).toBe(303);
-  expect(r.headers.location).toBe("/account?billing=email#billing");
-  expect(f.profiles.save).not.toHaveBeenCalled();
+  expect(r.headers.location).toBe("/account?billing=invalid#billing");
 });
 // #854: the totals every Invoices test reads unless it sets its own.
 const zero = {
