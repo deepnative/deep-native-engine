@@ -492,6 +492,12 @@ export function app(
     reviewerWorklistReads?: boolean;
     origin: string;
     hostedOrigin?: string;
+    /**
+     * #874: browser tests only. Gives a server on http loopback the hosted
+     * site's presentation and hidden flows, which `hostedOrigin` cannot reach
+     * without https. The runtime never sets it.
+     */
+    hostedPresentation?: boolean;
     secret: string;
     mode?: ApplicationMode;
     adapters?: AdapterReadiness[];
@@ -638,8 +644,9 @@ export function app(
     withMemberContributions(options.memberContributions === true, next),
   );
   const hosted =
-    options.hostedOrigin === options.origin &&
-    options.origin.startsWith("https://");
+    options.hostedPresentation === true ||
+    (options.hostedOrigin === options.origin &&
+      options.origin.startsWith("https://"));
   app.use((_req, _res, next) => withDemoSite(options.demoSite === true, next));
   app.use((_req, _res, next) => withHosting(hosted, next));
   // #860 STAFFHIDE-01: these flows answer not found on the hosted site,
