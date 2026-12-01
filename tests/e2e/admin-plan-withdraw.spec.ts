@@ -9,7 +9,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L344] PLANADMIN-01..05 an administrator withdraws a proposal and cancels a monthly agreement, with reasons the student sees", async ({
+test("[L345] PLANADMIN-01..05 an administrator withdraws a proposal and cancels a monthly agreement, with reasons the student sees", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

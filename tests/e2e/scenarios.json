@@ -3056,7 +3056,7 @@
       "critical": false
     },
     {
-      "id": "L344",
+      "id": "L345",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, course plans and reasons, port0 server; desktop/mobile Chromium",
       "steps": "PLANADMIN-01..05: the administrator offers a one-time course, opens Course proposals and agreements and withdraws it first without and then with a reason; the student opens Invoices; the administrator offers a monthly course, the student accepts it, the administrator cancels the agreement with a reason; the student opens Invoices; the administrator opens Change history",

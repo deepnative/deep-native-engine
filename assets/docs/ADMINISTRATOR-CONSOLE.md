@@ -68,7 +68,7 @@ Owner direction of 30 November 2026. **Invoices → More actions → Course prop
 - A one-time plan that was accepted has nothing left to cancel; void its invoice instead.
 - Both actions are in Change history with the reason, and Download my records (export v54) gives the student the reason and when, never who.
 
-Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L344 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 146.
+Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L345 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 146.
 
 ## Administration link — #656
 
