@@ -23,6 +23,7 @@ import {
   type InvoiceTerms,
 } from "./simple-invoice-values.ts";
 import { normalizedEmail } from "./member-email-access.ts";
+import { logBillingChange, logInvoiceChange } from "./staff-change-history.ts";
 import {
   DEFAULT_PAYMENT_TERMS,
   PAYMENT_TERMS,
@@ -134,19 +135,6 @@ export interface InvoicePlan {
   revision: number;
   nextCycle: number;
 }
-type BillingChangeAction =
-  | "plan_offered"
-  | "rate_set"
-  | "hours_returned"
-  | "hours_overridden"
-  | "hours_entered"
-  | "billing_period_set"
-  | "coaching_invoice_issued"
-  | "issued_from_draft"
-  | "monthly_invoice_issued"
-  | "payment_recorded"
-  | "payment_refunded"
-  | "invoice_voided";
 export interface StoredInvoice {
   id: string;
   /** #844 LINK-01: the student it was issued to; absent once they are gone. */
@@ -421,33 +409,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return { kind: "ready", value };
   }
   /** #40 CHANGELOG-04: inside the change's transaction, so neither happens alone. */
-  const logChange = (
-    tx: PracticeTransaction,
-    actor: string,
-    action: BillingChangeAction,
-    change: { memberId: string; month?: string; amountCents?: number },
-  ) =>
-    tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,month,amount_cents) VALUES($1,$2,$3,$4,$5)",
-      [
-        actor,
-        action,
-        change.memberId,
-        change.month ?? null,
-        change.amountCents ?? null,
-      ],
-    );
-  const logInvoiceChange = (
-    tx: PracticeTransaction,
-    actor: string,
-    action: BillingChangeAction,
-    invoiceId: string,
-    amountCents: number,
-  ) =>
-    tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,amount_cents) SELECT $1,$2,owner_id,$3 FROM simple_invoices WHERE id=$4",
-      [actor, action, amountCents, invoiceId],
-    );
+  const logChange = logBillingChange;
   // Course IDs in these terms that are no longer offered to this member as
   // the exact published version and title they were proposed with.
   async function unofferedCourses(
@@ -564,7 +526,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         !(await coursesEligible(tx, plan.ownerId, plan.terms, false))
       )
         continue;
-      await issue(
+      const invoiceId = await issue(
         tx,
         plan,
         plan.name,
@@ -576,6 +538,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "monthly_invoice_issued", {
           memberId: plan.ownerId,
           amountCents: invoiceTotal(plan.terms),
+          invoiceId,
         });
       created++;
     }
@@ -765,6 +728,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     await logChange(tx, actor, "hours_entered", {
       memberId: input.ownerId,
       month: input.month,
+      reason: input.reason,
     });
     return remember(tx, actor, input.operationId, digest, {
       month: input.month,
@@ -871,6 +835,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       memberId: input.ownerId,
       month: input.month,
       amountCents: total,
+      invoiceId,
     });
     return invoiceId;
   }
@@ -1319,6 +1284,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "hours_returned", {
           memberId: input.ownerId,
           month: input.month,
+          reason: input.reason,
         });
         return remember(tx, actor, input.operationId, digest, {
           month: input.month,
@@ -1530,6 +1496,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "hours_overridden", {
           memberId: input.ownerId,
           month: input.month,
+          reason: input.reason,
         });
         return remember(tx, actor, input.operationId, digest, {
           month: input.month,
@@ -1699,10 +1666,6 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "INSERT INTO coaching_admin_issues(owner_id,month,revision,reason,actor_id) VALUES($1,$2,$3,$4,$5)",
           [input.ownerId, input.month, revision, input.reason.trim(), actor],
         );
-        await logChange(tx, actor, "issued_from_draft", {
-          memberId: input.ownerId,
-          month: input.month,
-        });
         const invoiceId = await writeCoachingInvoice(
           tx,
           actor,
@@ -1712,6 +1675,12 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           money,
           true,
         );
+        await logChange(tx, actor, "issued_from_draft", {
+          memberId: input.ownerId,
+          month: input.month,
+          invoiceId,
+          reason: input.reason,
+        });
         return remember(tx, actor, input.operationId, digest, { invoiceId });
       });
     },
@@ -1867,6 +1836,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "coaching_invoice_issued", {
           memberId: input.ownerId,
           amountCents: total,
+          invoiceId,
         });
         return remember(tx, actor, input.operationId, digest, { invoiceId });
       });
@@ -2307,6 +2277,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "UPDATE simple_invoice_plans SET state='cancelled',revision=revision+1 WHERE id=$1",
           [plan.id],
         );
+        // #873 HISTORY-01: the student acted, so the entry names them.
+        await logChange(
+          tx,
+          actor,
+          plan.terms.cadence === "monthly"
+            ? "monthly_plan_cancelled"
+            : "one_time_plan_cancelled",
+          { memberId: actor, amountCents: invoiceTotal(plan.terms) },
+        );
         return remember(tx, actor, input.operationId, digest, {
           cancelled: true,
         });
@@ -2597,6 +2576,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "invoice_voided",
           row.id,
           Number(row.totalCents),
+          input.reason,
         );
         return remember(tx, actor, input.operationId, digest, {
           invoiceId: row.id,
@@ -2698,13 +2678,24 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           )
         ).rowCount;
         if (!receipt) return fail("denied");
-        const updated = await tx.query(
-          "UPDATE simple_invoices SET delivery=$3,revision=revision+1 WHERE id=$1 AND delivery_operation=$2 AND delivery='sending' RETURNING id",
+        const updated = await tx.query<{ sample: boolean; total: string }>(
+          "UPDATE simple_invoices SET delivery=$3,revision=revision+1 WHERE id=$1 AND delivery_operation=$2 AND delivery='sending' RETURNING sample,total_cents AS total",
           [invoiceId, operationId, sent ? "sent" : "unconfirmed"],
         );
-        return updated.rowCount
-          ? { kind: "ready", value: { invoiceId } }
-          : fail("conflict");
+        if (!updated.rowCount) return fail("conflict");
+        // #873 HISTORY-01: a sample invoice's email goes nowhere.
+        await logInvoiceChange(
+          tx,
+          actor,
+          !sent
+            ? "invoice_email_unconfirmed"
+            : updated.rows[0]!.sample
+              ? "invoice_email_simulated"
+              : "invoice_emailed",
+          invoiceId,
+          Number(updated.rows[0]!.total),
+        );
+        return { kind: "ready", value: { invoiceId } };
       });
     },
     async generateDue(

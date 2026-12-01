@@ -348,6 +348,8 @@ it("TERMSINV318-05 staff record the offline payment with the existing form; the 
   // Every migration re-runs at each start; the logged issue must survive it.
   await migrate(pool);
   expect(events.map((e) => [e.action, Number(e.amount)])).toEqual([
+    // #873 HISTORY-01: saving the terms is listed too, with their price.
+    ["terms_saved", 120000],
     ["coaching_invoice_issued", 135600],
     ["payment_recorded", 135600],
   ]);

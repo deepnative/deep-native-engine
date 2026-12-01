@@ -3,6 +3,78 @@ import { escape } from "./views.ts";
 
 export const CHANGE_HISTORY_PAGE = 30;
 
+export type BillingChangeAction =
+  | "plan_offered"
+  | "rate_set"
+  | "hours_returned"
+  | "hours_overridden"
+  | "hours_entered"
+  | "billing_period_set"
+  | "coaching_invoice_issued"
+  | "issued_from_draft"
+  | "monthly_invoice_issued"
+  | "payment_recorded"
+  | "payment_refunded"
+  | "invoice_voided"
+  | "invoice_emailed"
+  | "invoice_email_unconfirmed"
+  | "invoice_email_simulated"
+  | "terms_saved"
+  | "agreed_early_release"
+  | "agreed_refund"
+  | "agreed_other"
+  | "monthly_plan_cancelled"
+  | "one_time_plan_cancelled";
+export type BillingChange = {
+  memberId: string;
+  month?: string;
+  amountCents?: number;
+  /** #873 HISTORY-02: the invoice; its number is copied onto the entry. */
+  invoiceId?: string;
+  /** #873 HISTORY-03: the reason the action required. */
+  reason?: string;
+};
+type Queryable = {
+  query: (text: string, values?: unknown[]) => Promise<unknown>;
+};
+
+/** #40 CHANGELOG-04: call inside the change's transaction, so neither happens alone. */
+export const logBillingChange = (
+  tx: Queryable,
+  actor: string,
+  action: BillingChangeAction,
+  change: BillingChange,
+) =>
+  tx.query(
+    "INSERT INTO billing_change_events(actor_id,action,member_id,month,amount_cents,invoice_id,invoice_number,reason) VALUES($1,$2,$3,$4,$5,$6,(SELECT document->>'number' FROM simple_invoices WHERE id=$6),$7)",
+    [
+      actor,
+      action,
+      change.memberId,
+      change.month ?? null,
+      change.amountCents ?? null,
+      change.invoiceId ?? null,
+      change.reason?.trim() || null,
+    ],
+  );
+/** The same, for a change to one invoice: its student and number come from it. */
+export const logInvoiceChange = (
+  tx: Queryable,
+  actor: string | null,
+  action:
+    | BillingChangeAction
+    | "test_payment_received"
+    | "test_payment_failed"
+    | "test_refund_recorded",
+  invoiceId: string,
+  amountCents: number,
+  reason?: string,
+) =>
+  tx.query(
+    "INSERT INTO billing_change_events(actor_id,action,member_id,amount_cents,invoice_id,invoice_number,reason) SELECT $1,$2,owner_id,$3,id,document->>'number',$5 FROM simple_invoices WHERE id=$4",
+    [actor, action, amountCents, invoiceId, reason?.trim() || null],
+  );
+
 export type ChangeEntry = {
   source: "billing" | "role" | "student";
   action: string;
@@ -19,8 +91,11 @@ export type ChangeEntry = {
   role: string | null;
   month: string | null;
   amountCents: number | null;
-  /** #881: an administrator's reason for archiving or deleting a student. */
+  /** #881, #873 HISTORY-03: the reason the action required. */
   reason?: string | null;
+  /** #873 HISTORY-02: the invoice's number, and its ID while it is kept. */
+  invoiceNumber?: string | null;
+  invoiceId?: string | null;
 };
 export type ChangeHistory = { entries: ChangeEntry[]; older: string | null };
 export type ChangeHistoryResult =
@@ -28,22 +103,23 @@ export type ChangeHistoryResult =
   | { kind: "invalid" }
   | { kind: "denied" | "unavailable" };
 
-// Selects no email, hash, token or staff ID, so the page can't show one. Only
-// #881's student archive and delete entries carry a reason: a deleted
-// student has no page left to hold it.
+// Selects no email, hash, token or staff ID, so the page can't show one.
+// #873: a billing entry carries its invoice number and the reason the action
+// required; the invoice ID is given only while the invoice is kept.
 const HISTORY = `
 WITH events AS (
-  SELECT 'role' AS source,id,occurred_at,actor_id,action,role,email_hash,learner_id AS member_id,NULL::text AS month,NULL::bigint AS amount_cents,NULL::text AS reason
+  SELECT 'role' AS source,id,occurred_at,actor_id,action,role,email_hash,learner_id AS member_id,NULL::text AS month,NULL::bigint AS amount_cents,NULL::text AS reason,NULL::uuid AS invoice_id,NULL::text AS invoice_number
     FROM account_role_events
   UNION ALL
-  SELECT 'billing',id,occurred_at,actor_id,action,NULL,NULL,member_id,month,amount_cents,NULL
+  SELECT 'billing',id,occurred_at,actor_id,action,NULL,NULL,member_id,month,amount_cents,reason,invoice_id,invoice_number
     FROM billing_change_events
   UNION ALL
-  SELECT 'student',id,occurred_at,actor_id,action,NULL,NULL,member_id,NULL,NULL,reason
+  SELECT 'student',id,occurred_at,actor_id,action,NULL,NULL,member_id,NULL,NULL,reason,NULL,NULL
     FROM student_account_events
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
   e.amount_cents::integer AS "amountCents",e.reason,
+  e.invoice_number AS "invoiceNumber",i.id AS "invoiceId",
   to_char(e.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS key,
   -- #745 The binding goes when the administrator's member account is deleted.
   -- A current administrator may have no learner profile, so no name to show.
@@ -54,6 +130,7 @@ FROM events e
 LEFT JOIN administrator_sessions s ON s.staff_id=e.actor_id
 LEFT JOIN learners actor ON actor.id=s.member_id
 LEFT JOIN learners person ON person.id=e.member_id
+LEFT JOIN simple_invoices i ON i.id=e.invoice_id
 LEFT JOIN LATERAL (
   SELECT l.id,l.display_name FROM member_email_identities i
     JOIN learners l ON l.id=i.principal_id
@@ -123,9 +200,28 @@ function holderText(entry: ChangeEntry) {
   return entry.holderName ? escape(entry.holderName) : NAMELESS;
 }
 
+/** #873 HISTORY-02: the invoice's number, linked while the invoice is kept. */
+function invoiceNumber(entry: ChangeEntry) {
+  if (!entry.invoiceNumber) return "";
+  const number = escape(entry.invoiceNumber);
+  return entry.invoiceId
+    ? ` <a href="/operator/invoices/${escape(entry.invoiceId)}">${number}</a>`
+    : ` ${number}`;
+}
+const AGREED: Record<string, string> = {
+  agreed_early_release: "an early release",
+  agreed_refund: "a refund",
+  agreed_other: "a change",
+};
+
 /** One plain sentence, so a later kind of record still shows rather than vanishing. */
 export function changeText(entry: ChangeEntry) {
-  const who = actorText(entry),
+  // #873 HISTORY-01: a student cancelling their own plan acted themselves.
+  if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
+    return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;
+  const named = invoiceNumber(entry),
+    invoice = named ? `invoice${named}` : "an invoice",
+    who = actorText(entry),
     person = personText(entry),
     holder = holderText(entry),
     // #832: a calendar month, or a defined period named by its first day.
@@ -143,23 +239,30 @@ export function changeText(entry: ChangeEntry) {
     "billing:rate_set": `set the coaching rate for ${person} to${money(entry.amountCents).replace(" of", "")} per hour from ${month}`,
     "billing:hours_returned": `returned the coaching hours for ${person} for ${month}`,
     "billing:billing_period_set": `set the coaching billing period for ${person}${entry.month ? `, starting ${escape(entry.month)}` : ""}`,
-    // OVR832-08: the reason stays on the student's coaching page.
     "billing:hours_overridden": `changed the coaching hours ${person} reported for ${month}`,
-    // #868 NOHOURS-02: the reason stays on the student's coaching page.
     "billing:hours_entered": `entered the coaching hours for ${person} for ${month}`,
-    // #856: the reason stays on the student's coaching page.
-    "billing:issued_from_draft": `issued the invoice for ${person} for ${month} from their saved draft`,
+    "billing:issued_from_draft": `issued the invoice${named} for ${person} for ${month} from their saved draft`,
     // TERMSINV318: a coaching-terms invoice is logged with no month.
     "billing:coaching_invoice_issued": month
-      ? `issued ${person} a coaching invoice${money(entry.amountCents)} for ${month}`
-      : `issued ${person} an invoice for their coaching terms${money(entry.amountCents)}`,
-    "billing:monthly_invoice_issued": `issued ${person} a monthly invoice${money(entry.amountCents)}`,
-    "billing:payment_recorded": `recorded a payment${money(entry.amountCents)} from ${person}`,
-    "billing:payment_refunded": `recorded a refund${money(entry.amountCents)} to ${person}`,
-    "billing:test_payment_received": `recorded a simulated test payment${money(entry.amountCents)} for ${person}; no money moved`,
-    "billing:test_payment_failed": `recorded a simulated failed test payment${money(entry.amountCents)} for ${person}; no money moved`,
-    "billing:test_refund_recorded": `recorded a simulated test refund${money(entry.amountCents)} for ${person}; no money moved`,
-    "billing:invoice_voided": `voided an invoice${money(entry.amountCents)} for ${person}`,
+      ? `issued ${person} a coaching invoice${named}${money(entry.amountCents)} for ${month}`
+      : `issued ${person} an invoice${named} for their coaching terms${money(entry.amountCents)}`,
+    "billing:monthly_invoice_issued": `issued ${person} a monthly invoice${named}${money(entry.amountCents)}`,
+    "billing:payment_recorded": `recorded a payment${money(entry.amountCents)} from ${person}${entry.invoiceNumber ? ` for ${invoice}` : ""}`,
+    "billing:payment_refunded": `recorded a refund${money(entry.amountCents)} to ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}`,
+    "billing:test_payment_received": `recorded a simulated test payment${money(entry.amountCents)} for ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}; no money moved`,
+    "billing:test_payment_failed": `recorded a simulated failed test payment${money(entry.amountCents)} for ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}; no money moved`,
+    "billing:test_refund_recorded": `recorded a simulated test refund${money(entry.amountCents)} for ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}; no money moved`,
+    "billing:invoice_voided": `voided ${invoice}${money(entry.amountCents)} for ${person}`,
+    "billing:invoice_emailed": `emailed ${invoice}${money(entry.amountCents)} to ${person}`,
+    "billing:invoice_email_unconfirmed": `tried to email ${invoice}${money(entry.amountCents)} to ${person}; it isn't known whether the email was sent`,
+    "billing:invoice_email_simulated": `simulated emailing sample ${invoice}${money(entry.amountCents)} to ${person}; no email went out`,
+    "billing:terms_saved": `saved new coaching terms for ${person}${money(entry.amountCents)}${entry.month ? ` starting ${escape(entry.month)}` : ""}`,
+    ...Object.fromEntries(
+      Object.entries(AGREED).map(([action, what]) => [
+        `billing:${action}`,
+        `recorded ${what} agreed with ${person}`,
+      ]),
+    ),
     // #881 ARCH881-01/03, DEL881-01: the deleted student is not named.
     "student:archived": `archived ${person}`,
     "student:unarchived": `unarchived ${person}`,
@@ -182,7 +285,7 @@ export function changeHistoryBody(
         `<li><time datetime="${entry.at.toISOString()}">${when(entry.at)}</time><br>${changeText(entry)}</li>`,
     )
     .join("");
-  return `<div class="portal-page">${menu}<div class="portal-intro"><h1>Change history</h1><p>Who changed a role, a student's coaches or someone's billing, and when, newest first. Entries can't be edited, and they stay when an account is deleted.</p></div><section class="portal-card" aria-labelledby="change-entries"><h2 id="change-entries">Changes</h2>${
+  return `<div class="portal-page">${menu}<div class="portal-intro"><h1>Change history</h1><p>Who changed a role, a student's coaches or someone's billing, and when, newest first. An entry about an invoice names it and links to it, and an action that needed a reason shows it. Entries can't be edited, and they stay when an account is deleted.</p></div><section class="portal-card" aria-labelledby="change-entries"><h2 id="change-entries">Changes</h2>${
     items
       ? `<ul>${items}</ul>`
       : `<p role="status">${first ? "No changes are recorded." : "There are no older entries."}</p>`
@@ -190,5 +293,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, offering plans, setting coaching rates, returning hours, issuing invoices, recording payments and refunds and voiding invoices.</p><p>It doesn't list what members do themselves, invoices the scheduled run creates, or invoices being emailed. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, and recording payments and refunds. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

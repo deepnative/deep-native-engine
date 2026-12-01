@@ -6,6 +6,7 @@ import {
   type PracticeTransaction,
 } from "./practice-session-lifetime.ts";
 import type { InvoiceResult } from "./simple-invoice-store.ts";
+import { logInvoiceChange } from "./staff-change-history.ts";
 import {
   invoiceCents,
   invoiceDigest,
@@ -187,9 +188,13 @@ export function testProviderEventStore(pool: Pool) {
         `UPDATE simple_invoices SET ${kind === "receipt" ? "paid_cents=paid_cents" : "refunded_cents=refunded_cents"}+$2,revision=revision+1 WHERE id=$1`,
         [invoiceId, event.amountCents],
       );
-    await tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,amount_cents) VALUES(NULL,$1,$2,$3)",
-      [HISTORY[kind], ownerId, event.amountCents],
+    // #873 HISTORY-02: the entry names the sample invoice it reached.
+    await logInvoiceChange(
+      tx,
+      null,
+      HISTORY[kind],
+      invoiceId,
+      event.amountCents,
     );
   }
   async function read(tx: PracticeTransaction, invoiceId: string) {

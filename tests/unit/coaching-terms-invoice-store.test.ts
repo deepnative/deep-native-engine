@@ -181,6 +181,8 @@ it("TERMSINV318-01 issues the terms price with server-computed HST to the saved 
     id,
     null,
     135600,
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
+    null,
   ]);
   expect(sql(f, "INSERT INTO simple_invoice_operations")).toBeTruthy();
 });

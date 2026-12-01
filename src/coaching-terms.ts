@@ -17,6 +17,7 @@ import {
   type InvoiceTax,
 } from "./simple-invoice-values.ts";
 import { escape } from "./views.ts";
+import { logBillingChange } from "./staff-change-history.ts";
 import type { CoachingTermsInvoiceView } from "./simple-invoice-store.ts";
 import { paymentTermsSelect } from "./simple-invoice-views.ts";
 import { SERVICE_CONTACT } from "./demo-terms.ts";
@@ -492,6 +493,12 @@ export function coachingTermsStore(pool: Pool) {
           ],
         );
         await matchAllowances(tx, input.ownerId, termsId, terms);
+        // #873 HISTORY-01: the price, from the terms' first day.
+        await logBillingChange(tx, actor, "terms_saved", {
+          memberId: input.ownerId,
+          month: terms.startsOn,
+          amountCents: terms.priceCents,
+        });
         return { kind: "ready", value: { version: version + 1 } };
       });
     },

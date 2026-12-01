@@ -857,7 +857,7 @@ it("MANPAY-05 records a refund only within unrefunded funds and valid dates, onc
     f.query.mock.calls.find(([sql]) =>
       sql.startsWith("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual([ownerId, "payment_refunded", 100, invoiceId]);
+  ).toEqual([ownerId, "payment_refunded", 100, invoiceId, null]);
   for (const options of [
     { invoice: { ...paidInvoice, revision: 2 } },
     { invoice: { ...paidInvoice, refundedCents: 1100 } },

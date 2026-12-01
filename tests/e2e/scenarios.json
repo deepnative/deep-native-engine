@@ -3045,6 +3045,15 @@
       "expected": "An archive needs a reason; the archived student's page says so and offers no rate form; Students hides them and Show archived students lists them; the student sees coaching paused and no Save draft; unarchiving restores the list entry and the forms; a delete needs the confirmation; the account is deleted; Change history shows the archive and the deletion with their reasons, the deletion without the student's name; the student's page says the account is not found",
       "issues": [881],
       "critical": false
+    },
+    {
+      "id": "L342",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, course plan, terms and reasons, port0 server; desktop/mobile Chromium",
+      "steps": "HISTORY-01/02/03: the administrator offers a monthly course and the student accepts it; the administrator simulates the invoice email and voids the invoice with a reason; the student cancels future billing; the administrator saves coaching terms and records an agreed early release with a reason; the administrator opens Change history and follows the invoice number",
+      "expected": "Change history lists the simulated email and the void, each naming the sample invoice number as a link, the void with its reason; the student's cancelled monthly plan, named as theirs; the saved terms with price and start date; the agreed early release with its reason; the page has no sideways scroll; the invoice number opens that invoice",
+      "issues": [873],
+      "critical": false
     }
   ],
   "fullMvp": [

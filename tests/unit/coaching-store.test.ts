@@ -880,7 +880,15 @@ it("OVR832-02/04/05/06 an administrator changes only saved, uninvoiced hours at 
     f.query.mock.calls.find(([q]) =>
       q.includes("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual([id, "hours_overridden", id, month, null]);
+  ).toEqual([
+    id,
+    "hours_overridden",
+    id,
+    month,
+    null,
+    null,
+    "Two sessions were cancelled",
+  ]);
   for (const entry of [
     { ...draft, revision: 2 },
     { ...submitted, state: "invoiced" as const, revision: 1, invoiceId: id },
@@ -985,12 +993,15 @@ it("NOHOURS-01 an administrator enters hours for a period the student left empty
     1,
     id,
   ]);
+  // #873 HISTORY-03: the entry carries the reason.
   expect(call("INSERT INTO billing_change_events")).toEqual([
     id,
     "hours_entered",
     id,
     month,
     null,
+    null,
+    "Two sessions were cancelled",
   ]);
   // A defined period keeps its dates; with no saved recipient the invoice
   // goes to the student's name with no email, as for their own request.
@@ -1227,7 +1238,7 @@ it("PERIOD832-01 the first billing period needs a start date after everything th
     f.query.mock.calls.find(([q]) =>
       q.includes("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual([id, "billing_period_set", id, "2026-11-02", null]);
+  ).toEqual([id, "billing_period_set", id, "2026-11-02", null, null, null]);
   const month = fixture({ admin: true, date: today });
   expect(
     (
@@ -1686,7 +1697,8 @@ it("TERMS856-40..44 issuing from a draft checks the draft, then writes the submi
     calls
       .filter(([sql]) => sql.startsWith("INSERT INTO billing_change_events"))
       .map(([, args]) => args![1]),
-  ).toEqual(["issued_from_draft", "coaching_invoice_issued"]);
+    // #873: logged once the invoice exists, so the entry can name it.
+  ).toEqual(["coaching_invoice_issued", "issued_from_draft"]);
   const document = JSON.parse(
     String(calls[at("INSERT INTO simple_invoices(")]![1]![2]),
   );

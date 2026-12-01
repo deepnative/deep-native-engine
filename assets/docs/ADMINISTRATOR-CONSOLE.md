@@ -46,6 +46,19 @@ Owner decision of 30 November 2026. On the student's page (Students → the stud
 
 Scenarios ARCH881-01..04, DEL881-01/02, GUARD881-01: `tests/unit/student-accounts.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/unit/simple-invoice-store.test.ts`, `tests/unit/administrator-entry*.test.ts`, `tests/integration/student-accounts.test.ts` and browser journey L341 (`tests/e2e/student-archive-delete.spec.ts`, desktop and Pixel 7). Migration 144.
 
+## Change history: sends, terms, agreed changes and invoice numbers — #873
+
+Owner direction of 30 November 2026. **History** (Change history) now also lists:
+
+- an invoice emailed, an email whose outcome isn't known, and a sample invoice's simulated email (no email goes out);
+- coaching terms saved, with the price and start date;
+- an agreed change (early release, refund or other), with its reason;
+- a student cancelling their own course plan, named as the one who acted.
+
+An entry about one invoice (issued, emailed, paid, refunded, voided, signed test events, issued from a draft) names the invoice number and links to the invoice. The number is kept on the entry, so it still reads after the invoice is removed under retention; the link goes with the invoice. An action that needed a reason (void, return, change or enter hours, issue from a draft, agreed change, archive, delete) shows it. A retried form adds no second entry. Entries made before this change keep no number or reason.
+
+Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L342 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 145.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.

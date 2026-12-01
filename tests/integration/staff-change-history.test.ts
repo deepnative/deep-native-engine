@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { accountRoleAdmin } from "../../src/account-role-admin.ts";
+import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts";
+import { coachingTermsStore } from "../../src/coaching-terms.ts";
 import { administratorEntry } from "../../src/administrator-entry.ts";
 import { catalogStore, seedDraftPack } from "../../src/catalog.ts";
 import { foundationImportStore } from "../../src/foundation-import.ts";
@@ -30,7 +32,10 @@ const pool = testPool(),
     issuer: "Invented issuer",
     instructions: "Sample only; do not pay.",
   },
-  invoices = simpleInvoiceStore(pool, settings);
+  invoices = simpleInvoiceStore(pool, settings),
+  real = simpleInvoiceStore(pool, { ...settings, sample: false }),
+  terms = coachingTermsStore(pool),
+  agreements = coachingAgreedChangesStore(pool);
 let tom: { token: string; id: string; credential: string },
   today: string,
   month: string;
@@ -74,6 +79,16 @@ async function history(before?: string): Promise<ChangeHistory> {
 }
 const sentences = async () =>
   (await history()).entries.map((entry) => changeText(entry));
+/** #873 HISTORY-02: an invoice's number, linked to its administrator page. */
+const linked = async (invoiceId: string) => {
+  const number = (
+    await pool.query<{ number: string }>(
+      "SELECT document->>'number' AS number FROM simple_invoices WHERE id=$1",
+      [invoiceId],
+    )
+  ).rows[0]!.number;
+  return `<a href="/operator/invoices/${invoiceId}">${number}</a>`;
+};
 const proposal = (
   ownerId: string,
   cadence: "one_time" | "monthly" = "one_time",
@@ -85,10 +100,17 @@ const proposal = (
   startsOn: today,
   taxCents: 0,
 });
-async function acceptedInvoice(ownerToken: string, ownerId: string) {
-  const plan = ready(await invoices.propose(tom.credential, proposal(ownerId)));
+async function acceptedInvoice(
+  ownerToken: string,
+  ownerId: string,
+  store = invoices,
+  cadence: "one_time" | "monthly" = "one_time",
+) {
+  const plan = ready(
+    await store.propose(tom.credential, proposal(ownerId, cadence)),
+  );
   const { invoiceId } = ready(
-    await invoices.accept(ownerToken, {
+    await store.accept(ownerToken, {
       planId: plan.planId,
       expectedRevision: 1,
       operationId: randomUUID(),
@@ -330,7 +352,7 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
       operationId: randomUUID(),
     }),
   );
-  ready(
+  const coaching = ready(
     await invoices.issueCoaching(tom.credential, {
       ownerId: third.id,
       month,
@@ -341,12 +363,12 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
   );
   expect((await sentences()).reverse()).toEqual([
     "Invented Tom offered Invented Payer a course plan of CAD 10.00.",
-    "Invented Tom recorded a payment of CAD 4.00 from Invented Payer.",
+    `Invented Tom recorded a payment of CAD 4.00 from Invented Payer for invoice ${await linked(invoiceId)}.`,
     "Invented Tom offered Invented Voided a course plan of CAD 10.00.",
-    "Invented Tom voided an invoice of CAD 10.00 for Invented Voided.",
+    `Invented Tom voided invoice ${await linked(voided.invoiceId)} of CAD 10.00 for Invented Voided. Reason: Invented private void reason`,
     `Invented Tom set the coaching rate for Invented Hours to CAD 120.00 per hour from ${month}.`,
-    `Invented Tom returned the coaching hours for Invented Hours for ${month}.`,
-    `Invented Tom issued Invented Hours a coaching invoice of CAD 120.00 for ${month}.`,
+    `Invented Tom returned the coaching hours for Invented Hours for ${month}. Reason: Invented private return reason`,
+    `Invented Tom issued Invented Hours a coaching invoice ${await linked(coaching.invoiceId)} of CAD 120.00 for ${month}.`,
   ]);
 });
 
@@ -415,7 +437,7 @@ it("CHANGELOG-05 a replay or refusal logs nothing extra, and a failed log write 
   expect(await sentences()).toHaveLength(2);
 });
 
-it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", async () => {
+it("CHANGELOG-06 the scheduled run isn't a staff change, and a student's cancelled plan is theirs (#873)", async () => {
   const m = await account("Invented Monthly");
   const { planId } = await (async () => {
     const offered = ready(
@@ -474,8 +496,8 @@ it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", as
   const listed = await sentences();
   expect(listed.length).toBeGreaterThan(0);
   for (const line of listed)
-    expect(line).toBe(
-      "Invented Tom issued Invented Admin Run a monthly invoice of CAD 10.00.",
+    expect(line).toMatch(
+      /^Invented Tom issued Invented Admin Run a monthly invoice <a href="\/operator\/invoices\/[0-9a-f-]{36}">SAMPLE-\d{4}<\/a> of CAD 10\.00\.$/,
     );
 
   const cancelling = await account("Invented Canceller");
@@ -493,7 +515,9 @@ it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", as
       operationId: randomUUID(),
     }),
   );
-  expect(await sentences()).toEqual([]);
+  expect(await sentences()).toEqual([
+    "Invented Canceller cancelled their one-time course plan of CAD 10.00.",
+  ]);
 });
 
 it("CHANGELOG-07 earlier plan offers, payments and voids carry over when the log is created", async () => {
@@ -618,7 +642,7 @@ it("CHANGELOG-13 a current administrator with no member profile isn't called a f
   ]);
 });
 
-it("CHANGELOG-10 shows no email, fingerprint, credential or reason", async () => {
+it("CHANGELOG-10 shows no email, fingerprint or credential", async () => {
   const address = "private-10@example.test";
   await account("Invented Holder", address);
   await admin.grant(tom.credential, { email: address, roles: ["coach"] });
@@ -647,12 +671,10 @@ it("CHANGELOG-10 shows no email, fingerprint, credential or reason", async () =>
     "nobody-10@example.test",
     hash("nobody-10@example.test"),
     "invented-recipient@example.invalid",
-    "Invented private void reason",
     tom.credential,
     tom.token,
     tom.id,
     m.id,
-    voided.invoiceId,
   ]) {
     expect(html).not.toContain(secret);
     expect(JSON.stringify(value)).not.toContain(secret);
@@ -694,4 +716,189 @@ it("CHANGELOG-11 paging neither repeats nor skips and refuses a bad link", async
     expect(await admin.changes(tom.credential, bad)).toEqual({
       kind: "invalid",
     });
+});
+
+// #873: sends, coaching terms, agreed changes and a cancelled plan are listed,
+// an invoice is named and linked, and a required reason is shown.
+const coachingTerms = {
+  priceCents: 120000,
+  startsOn: "2026-12-01",
+  endsOn: "2027-05-31",
+  renewsOn: "2027-06-01",
+  reviewMinutes: 120,
+  coachingSessions: 6,
+  aiRequests: 200,
+};
+async function email(store: typeof invoices, invoiceId: string, sent: boolean) {
+  const operationId = randomUUID(),
+    input = {
+      invoiceId,
+      expectedRevision: ready(
+        await store.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId,
+    };
+  expect(ready(await store.claimEmail(tom.credential, input)).send).toBe(true);
+  ready(await store.finishEmail(tom.credential, invoiceId, operationId, sent));
+  return input;
+}
+
+it("HISTORY-01 each listed action adds one entry", async () => {
+  const sent = await account("Invented Emailed"),
+    unsure = await account("Invented Unsure"),
+    sampled = await account("Invented Sampled"),
+    student = await account("Invented Termed"),
+    leaver = await account("Invented Leaver");
+  const realInvoice = await acceptedInvoice(sent.token, sent.id, real),
+    unsureInvoice = await acceptedInvoice(unsure.token, unsure.id, real),
+    sampleInvoice = await acceptedInvoice(sampled.token, sampled.id);
+  const monthly = await acceptedInvoice(
+    leaver.token,
+    leaver.id,
+    invoices,
+    "monthly",
+  );
+  await pool.query("TRUNCATE billing_change_events");
+  await email(real, realInvoice.invoiceId, true);
+  await email(real, unsureInvoice.invoiceId, false);
+  await email(invoices, sampleInvoice.invoiceId, true);
+  ready(
+    await terms.save(tom.credential, {
+      ...coachingTerms,
+      ownerId: student.id,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  ready(
+    await agreements.record(tom.credential, {
+      ownerId: student.id,
+      kind: "early_release",
+      agreed: "Invented end on 31 March",
+      reason: "Invented new job",
+      operationId: randomUUID(),
+    }),
+  );
+  ready(
+    await invoices.cancel(leaver.token, {
+      planId: monthly.planId,
+      expectedRevision: (
+        await pool.query<{ revision: number }>(
+          "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+          [monthly.planId],
+        )
+      ).rows[0]!.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  // Every migration re-runs at each start; the new kinds of entry survive it.
+  await migrate(pool);
+  expect((await sentences()).reverse()).toEqual([
+    `Invented Tom emailed invoice ${await linked(realInvoice.invoiceId)} of CAD 10.00 to Invented Emailed.`,
+    `Invented Tom tried to email invoice ${await linked(unsureInvoice.invoiceId)} of CAD 10.00 to Invented Unsure; it isn't known whether the email was sent.`,
+    `Invented Tom simulated emailing sample invoice ${await linked(sampleInvoice.invoiceId)} of CAD 10.00 to Invented Sampled; no email went out.`,
+    "Invented Tom saved new coaching terms for Invented Termed of CAD 1200.00 starting 2026-12-01.",
+    "Invented Tom recorded an early release agreed with Invented Termed. Reason: Invented new job",
+    "Invented Leaver cancelled their monthly course plan of CAD 10.00.",
+  ]);
+});
+
+it("HISTORY-02 an entry keeps its invoice number once the invoice is gone, without a link", async () => {
+  const m = await account("Invented Removed");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  ready(
+    await invoices.voidInvoice(tom.credential, {
+      invoiceId,
+      expectedRevision: 1,
+      operationId: randomUUID(),
+      reason: "Invented duplicate",
+    }),
+  );
+  const link = await linked(invoiceId),
+    number = link.replace(/<[^>]+>/g, "");
+  expect((await sentences())[0]).toBe(
+    `Invented Tom voided invoice ${link} of CAD 10.00 for Invented Removed. Reason: Invented duplicate`,
+  );
+  // As when retention removes it; its guards are tested in their own files.
+  await pool.query("ALTER TABLE simple_invoices DISABLE TRIGGER USER");
+  try {
+    await pool.query("DELETE FROM simple_invoices WHERE id=$1", [invoiceId]);
+  } finally {
+    await pool.query("ALTER TABLE simple_invoices ENABLE TRIGGER USER");
+  }
+  expect((await sentences())[0]).toBe(
+    `Invented Tom voided invoice ${number} of CAD 10.00 for Invented Removed. Reason: Invented duplicate`,
+  );
+});
+
+it("HISTORY-03 a required reason is shown as written text, not markup", async () => {
+  const m = await account("Invented Reasoned");
+  ready(
+    await agreements.record(tom.credential, {
+      ownerId: m.id,
+      kind: "refund",
+      agreed: "Invented half refund",
+      reason: '<b>Invented</b> "moved" & left',
+      operationId: randomUUID(),
+    }),
+  );
+  const value = await history();
+  expect(changeText(value.entries[0]!)).toBe(
+    "Invented Tom recorded a refund agreed with Invented Reasoned. Reason: &lt;b&gt;Invented&lt;/b&gt; &quot;moved&quot; &amp; left",
+  );
+  expect(changeHistoryBody(value, true)).not.toContain("<b>Invented</b>");
+});
+
+it("HISTORY-04 a retried form adds one entry", async () => {
+  const m = await account("Invented Retry"),
+    leaver = await account("Invented Retry Leaver");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id, real);
+  const monthly = await acceptedInvoice(
+    leaver.token,
+    leaver.id,
+    invoices,
+    "monthly",
+  );
+  await pool.query("TRUNCATE billing_change_events");
+  const termsInput = {
+    ...coachingTerms,
+    ownerId: m.id,
+    expectedVersion: 0,
+    operationId: randomUUID(),
+  };
+  const agreedInput = {
+    ownerId: m.id,
+    kind: "other" as const,
+    agreed: "Invented pause",
+    reason: "Invented travel",
+    operationId: randomUUID(),
+  };
+  const cancelInput = {
+    planId: monthly.planId,
+    expectedRevision: (
+      await pool.query<{ revision: number }>(
+        "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+        [monthly.planId],
+      )
+    ).rows[0]!.revision,
+    operationId: randomUUID(),
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    ready(await terms.save(tom.credential, termsInput));
+    ready(await agreements.record(tom.credential, agreedInput));
+    ready(await invoices.cancel(leaver.token, cancelInput));
+  }
+  const sent = await email(real, invoiceId, true);
+  // The retried send is answered from its first result and sends nothing.
+  expect(ready(await real.claimEmail(tom.credential, sent)).send).toBe(false);
+  expect(
+    (await real.finishEmail(tom.credential, invoiceId, sent.operationId, true))
+      .kind,
+  ).toBe("conflict");
+  expect((await sentences()).reverse()).toEqual([
+    "Invented Tom saved new coaching terms for Invented Retry of CAD 1200.00 starting 2026-12-01.",
+    "Invented Tom recorded a change agreed with Invented Retry. Reason: Invented travel",
+    "Invented Retry Leaver cancelled their monthly course plan of CAD 10.00.",
+    `Invented Tom emailed invoice ${await linked(invoiceId)} of CAD 10.00 to Invented Retry.`,
+  ]);
 });
