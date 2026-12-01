@@ -11,6 +11,7 @@ import {
   type AssignmentAttempt,
 } from "../../src/support-assignment-views.ts";
 import type { AssignmentHistory } from "../../src/support-assignment.ts";
+import { withHosting } from "../../src/hosting-presentation.ts";
 const at = new Date("2026-10-06T12:00:00.000Z");
 const attempt: AssignmentAttempt = {
   requestId: 'request/<"',
@@ -303,4 +304,31 @@ it("ADMSUP-01 the take receipt links to the granted request and says when access
     disposition: "replayed",
   });
   expect(replayed).toContain("nothing new was recorded");
+});
+
+// #860 follow-up: on the hosted site an administrator answers a request
+// themselves; nothing offers to hand it to an operator.
+it("STAFFHIDE-04 the hosted inbox and assignments page offer only Answer this request myself", () => {
+  const item = {
+    requestId: "receipt",
+    receivedAt: at,
+    acknowledgedAt: null,
+    resolvedAt: null,
+    withdrawnAt: null,
+    coverageReviewedAt: null,
+  };
+  const inbox = withHosting(true, () =>
+    supportIntakeInboxPage("csrf", { items: [item], nextCursor: null }),
+  );
+  expect(inbox).toContain("Answer this request myself");
+  expect(inbox).toContain(
+    "/operator/support-assignment/history?requestId=receipt",
+  );
+  expect(inbox).not.toContain("/operator/support-assignment/check");
+  expect(inbox).not.toContain("Check operator for this request");
+  const home = withHosting(true, () => assignmentHomePage("csrf"));
+  expect(home).toContain("/operator/support-assignment/inbox");
+  expect(home).toContain('action="/operator/support-assignment/history"');
+  expect(home).not.toContain("/operator/support-assignment/check");
+  expect(home).not.toContain("operator assignment ID");
 });

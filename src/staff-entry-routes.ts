@@ -475,7 +475,7 @@ export function mountStaffEntryRoutes(
     });
     return res.redirect(
       303,
-      ended?.kind === "ready" ? "/admin" : "/staff/sign-in",
+      ended?.kind === "ready" || hostedSite() ? "/admin" : "/staff/sign-in",
     );
   });
   app.get("/staff", async (req, res) => {
