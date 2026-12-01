@@ -154,7 +154,8 @@ beforeAll(async () => {
   ({ today, lastMonth } = (
     await pool.query<{ today: string; lastMonth: string }>(
       `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today,
-              to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 day','YYYY-MM-DD') AS "lastMonth"`,
+              -- #871: late is by the Toronto month, so last month is Toronto's.
+              to_char(date_trunc('month',toronto_today())-interval '1 day','YYYY-MM-DD') AS "lastMonth"`,
     )
   ).rows[0]!);
 });

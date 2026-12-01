@@ -120,7 +120,9 @@ beforeAll(async () => {
   );
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
+      // Periods end by the Toronto date, so "this month" is Toronto's too:
+      // between 19:00 and midnight on the 1st the UTC month is a month ahead.
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;
   current = clock.month;
@@ -186,7 +188,8 @@ it("TERMS856-40 an administrator issues an ended draft month; the invoice says s
         [m.id],
       )
     ).rows.map((r) => r.action),
-  ).toEqual(["rate_set", "issued_from_draft", "coaching_invoice_issued"]);
+    // #873: logged once the invoice exists, so the entry can name it.
+  ).toEqual(["rate_set", "coaching_invoice_issued", "issued_from_draft"]);
   // A retried submit returns the same invoice and uses no second number.
   const replay = input(m);
   const other = await drafted();
