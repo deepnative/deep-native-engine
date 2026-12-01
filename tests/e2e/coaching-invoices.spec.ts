@@ -496,15 +496,12 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     // 4. The student reports the previous period's hours from Coaching.
     await menu(s).getByRole("link", { name: "Coaching", exact: true }).click();
     await expect(s).toHaveURL(f.origin + "/account/coaching");
-    // #902 WEEK-01/02 (replaces MONTHNAV-01): a year, then a started period.
+    // #909 PICKROW-01 (replaces #902's year form): one dropdown of started
+    // periods grouped by year.
     await expect(s.getByRole("navigation", { name: "Months" })).toHaveCount(0);
-    await expect(s.locator('select[name="year"]')).toHaveValue(
-      String(Number(addDays(period, 14).slice(0, 4))),
-    );
-    if (period.slice(0, 4) !== addDays(period, 14).slice(0, 4)) {
-      await s.locator('select[name="year"]').selectOption(period.slice(0, 4));
-      await s.getByRole("button", { name: "Show periods" }).click();
-    }
+    await expect(
+      s.locator(`select[name="month"] optgroup[label="${period.slice(0, 4)}"]`),
+    ).toHaveCount(1);
     await s
       .locator('select[name="month"]')
       .selectOption({ label: rangeLabel(period, end) });
