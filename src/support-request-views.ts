@@ -41,6 +41,23 @@ function time(value: Date) {
 function lifecycle(value: SupportRequestSummary) {
   return `<dl><dt>Request receipt</dt><dd>${escape(value.requestId)}</dd><dt>Received</dt><dd>${time(value.receivedAt)}</dd><dt>Acknowledgement</dt><dd>${value.acknowledgedAt ? `Acknowledged ${time(value.acknowledgedAt)}` : "No separate acknowledgement recorded"}</dd><dt>Resolution</dt><dd>${value.resolvedAt ? `Resolved ${time(value.resolvedAt)}; this does not establish member satisfaction or completed paid work` : "Open; no resolution recorded"}</dd>${value.coverageReviewedAt ? `<dt>Support coverage</dt><dd>Outside current support · recorded ${time(value.coverageReviewedAt)}. No booking, price, entitlement or completion is promised. Staff may still reply or resolve it, and you can withdraw it.</dd>` : ""}${value.withdrawnAt ? `<dt>Withdrawal</dt><dd>${time(value.withdrawnAt)}</dd>` : ""}</dl>`;
 }
+/**
+ * #866 SUPREPLY-01/02 (owner, 30 November 2026): a request is one question
+ * and one answer. The student is told who acts next, and after a staff reply
+ * how to answer it: by opening a new request.
+ */
+const NEW_REQUEST =
+  '<a class="button secondary" href="/support/new">Open a new request</a>';
+function memberNextStep(value: SupportMemberDetail) {
+  if (value.withdrawnAt) return "";
+  const replied = value.replies.items.length > 0;
+  const text = value.resolvedAt
+    ? "This request is closed, so nothing more happens on it. To ask something else, open a new request."
+    : replied
+      ? "Staff replied below. Each request has one answer: to reply or ask something else, open a new request."
+      : "Waiting for staff to reply. You don’t need to do anything; the reply will appear on this page. There is no guaranteed response time.";
+  return `<p class="notice support-next" role="status">${text}</p>`;
+}
 function pages(base: string, next: string | null, joined = false) {
   return `<nav aria-label="Support pages"><a href="${escape(base)}">Return to newest</a>${next ? ` · <a href="${escape(base)}${joined ? "&amp;" : "?"}after=${encodeURIComponent(next)}">Next page</a>` : ""}</nav>`;
 }
@@ -127,7 +144,7 @@ export function supportMemberDetailPage(
 
   return page(
     "Private support receipt",
-    `<section class="reading"><p><a href="/support">Your private support requests</a></p><h1>Private support receipt</h1><p>${disclosure()}</p>${lifecycle(value)}${minutes}${value.withdrawnAt ? '<p role="status">Request withdrawn. Request text and all associated messages were removed. The content-free receipt remains.</p>' : `<h2>${escape(value.subject!)}</h2><pre class="content-text" data-support-body>${escape(value.body!)}</pre><h2>Replies visible to you</h2><p>Newest replies first; at most 20 replies per page.</p>${value.replies.items.length ? `<ul aria-label="Replies visible to you">${value.replies.items.map((reply) => `<li id="reply-${escape(reply.id)}"><p>${escape(reply.attribution)} · ${time(reply.createdAt)}</p><pre class="content-text" data-support-reply>${escape(reply.body)}</pre></li>`).join("")}</ul>` : "<p>No member-visible reply on this page.</p>"}${pages(base, value.replies.nextCursor)}<form method="post" action="${base}/withdraw">${hidden(csrf)}<label class="check"><input type="checkbox" name="confirm" value="yes" required><span>Withdraw this request and remove its subject, body and all associated messages. Keep a content-free receipt.</span></label><button class="secondary" type="submit">Withdraw request text</button></form>`}<p><a href="/member/export">${privateRecordsLabel()}</a></p><p>Withdrawal cannot recall downloaded copies or establish erasure from hosted backups.</p></section>`,
+    `<section class="reading"><p><a href="/support">Your private support requests</a></p><h1>Private support receipt</h1><p>${disclosure()}</p>${memberNextStep(value)}${lifecycle(value)}${minutes}${value.withdrawnAt ? '<p role="status">Request withdrawn. Request text and all associated messages were removed. The content-free receipt remains.</p>' : `<h2>${escape(value.subject!)}</h2><pre class="content-text" data-support-body>${escape(value.body!)}</pre><h2>Replies visible to you</h2><p>Newest replies first; at most 20 replies per page.</p>${value.replies.items.length ? `<ul aria-label="Replies visible to you">${value.replies.items.map((reply) => `<li id="reply-${escape(reply.id)}"><p>${escape(reply.attribution)} · ${time(reply.createdAt)}</p><pre class="content-text" data-support-reply>${escape(reply.body)}</pre></li>`).join("")}</ul><p class="support-answer">Each request is one question and its answer. To reply or ask something else: ${NEW_REQUEST}</p>` : "<p>No member-visible reply on this page.</p>"}${pages(base, value.replies.nextCursor)}<form method="post" action="${base}/withdraw">${hidden(csrf)}<label class="check"><input type="checkbox" name="confirm" value="yes" required><span>Withdraw this request and remove its subject, body and all associated messages. Keep a content-free receipt.</span></label><button class="secondary" type="submit">Withdraw request text</button></form>`}<p><a href="/member/export">${privateRecordsLabel()}</a></p><p>Withdrawal cannot recall downloaded copies or establish erasure from hosted backups.</p></section>`,
   );
 }
 function operatorContext(value: SupportOperatorSummary) {

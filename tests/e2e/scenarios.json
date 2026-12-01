@@ -3063,6 +3063,15 @@
       "expected": "Awaiting review says how to fix a mistake and recalling reopens the draft; the stale recall is refused in plain words with a link back to the same month and no operation page; the header Coaching link carries a count and Coaching lists the returned month with its reason first; the issued invoice is listed as due; after the void the month reads Invoice void, never issued, and is flagged again; no sideways scroll",
       "issues": [865],
       "critical": false
+    },
+    {
+      "id": "L347",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff and support assignment, invented request and reply, port0 server; desktop/mobile Chromium",
+      "steps": "SUPREPLY-01/02/03: the student opens Support from the footer and sends a private request; the administrator answers it themselves and sends a member-visible reply; the student reloads the receipt and opens a new request",
+      "expected": "The open request says it is waiting for staff; after the reply the student reads it, is told each request has one answer and is offered Open a new request, with no reply box; the link opens the new request form; no sideways scroll",
+      "issues": [866],
+      "critical": false
     }
   ],
   "fullMvp": [
