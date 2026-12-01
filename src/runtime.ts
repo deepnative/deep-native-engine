@@ -49,6 +49,7 @@ import { memberEmailAccess, signOutMember } from "./member-email-access.ts";
 import { memberPasswordAccess } from "./member-password-access.ts";
 import { azureEmailSender, azureInvoiceSender } from "./azure-email-sender.ts";
 import { azureObjectStorage } from "./azure-object-storage.ts";
+import { launchCleanupAtStart } from "./launch-cleanup.ts";
 import { migrate, store } from "./store.ts";
 import { app } from "./app.ts";
 import { authorizationStore } from "./authorization.ts";
@@ -147,6 +148,8 @@ export async function start(env: NodeJS.ProcessEnv) {
           : fileObjectStorage(settings.privateStorageRoot),
       ),
     );
+    // #892 LAUNCH-12: the launch release removes demo-era data once.
+    if (settings.launchCleanup) await launchCleanupAtStart(pool, objects);
     const eventReader = eventCatalogReader();
     const invoiceSettings = simpleInvoiceSettings(
       env,

@@ -1,6 +1,6 @@
 import { portalActions } from "./backend-portal-presentation.ts";
 import { readableTime } from "./display-time.ts";
-import { hostingText } from "./hosting-presentation.ts";
+import { staffRecordsLabel } from "./hosting-presentation.ts";
 import type { MyRosterRecord, MyStaffTimeSnapshot } from "./my-staff-time.ts";
 import { escape, page } from "./views.ts";
 
@@ -68,7 +68,7 @@ export function myStaffTimePage(snapshot: MyStaffTimeSnapshot) {
     : "";
   return page(
     "My booked time",
-    `<article class="reading"><p class="eyebrow">STAFF · ${hostingText("PREVIEW RECORDS", "TEST DATA")} · ONLY YOUR RECORDS</p><h1>My booked time</h1><p>Your own roster records in the expert registry: the time members hold with you and the room left in each accepted window. Records where you are only the backup aren't shown.</p><p>As of <time datetime="${escape(snapshot.asOf.toISOString())}">${readableTime(snapshot.asOf)}</time>. A later read may differ.</p>${portalActions(
+    `<article class="reading"><p class="eyebrow">STAFF · ${staffRecordsLabel()} · ONLY YOUR RECORDS</p><h1>My booked time</h1><p>Your own roster records in the expert registry: the time members hold with you and the room left in each accepted window. Records where you are only the backup aren't shown.</p><p>As of <time datetime="${escape(snapshot.asOf.toISOString())}">${readableTime(snapshot.asOf)}</time>. A later read may differ.</p>${portalActions(
       [
         [path, "Read a fresh snapshot"],
         ["/staff", "Your staff tools"],

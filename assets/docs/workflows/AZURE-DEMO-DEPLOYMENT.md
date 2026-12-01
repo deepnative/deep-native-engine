@@ -46,6 +46,15 @@ The workflow runs on a push to current main only when `DNE_DURABLE_RELEASE_ENABL
 
 An ordinary Container App revision restart reconnects to the same managed PostgreSQL and Blob container; it must not recreate empty data. Existing member cookies remain on their original hostname. Finite staff credentials/grants still expire; do not renew them silently. The explicit support administration command uses the same database identity boundary and writes private credentials only to its guarded private operator directory. Local `make preview` is a separate temporary rehearsal and is never a recovery substitute for hosted data.
 
+## Launch cleanup (#892)
+
+At the launch the owner decided (30 November 2026) to delete every member account without the Admin role, and every sample invoice, without confirming counts first ("just go ahead"). The launch release sets `DNE_LAUNCH_CLEANUP=892`, and the app runs `src/launch-cleanup.ts` once at start-up, after migrations and before it listens. Nobody runs it by hand.
+
+- The app refuses to start with that setting unless it is hosted with `DNE_DEMO_SITE=disabled`, so it never runs locally, in tests or on the demo site.
+- One run per database: an advisory lock serializes replicas and restarts, and a `launch_cleanup_runs` row, written in the same transaction as the account marking, makes every later start skip it.
+- If no administrator account would be left, it deletes nothing and records no run.
+- Accounts go the way an administrator deletes a student (#881): marked, recorded in staff change history with the reason, then removed by the member deletion path. Their private files go, their sample invoices are erased and any real invoice is kept, unlinked, for the six-year billing retention. An interrupted removal is finished by the deletion recovery sweep. Sample invoices on kept administrator accounts are deleted too (migration 145 allows only the cleanup to), and their open sample plans are cancelled.
+- It writes one JSON line to the container log, `{"event":"launch-cleanup-892",...}`, with counts only (no names, emails or ids). A failure is logged as `"status":"failed"` and the site still starts; the next start tries again.
 
 ## Deployment outcome report
 
