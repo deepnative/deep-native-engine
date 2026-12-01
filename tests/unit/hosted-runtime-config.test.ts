@@ -218,3 +218,28 @@ it("DEMOSITE-01 reads the demo-site switch and refuses anything but enabled or d
     "DNE_DEMO_SITE must be enabled or disabled.",
   );
 });
+
+// #892 LAUNCH-12: the launch cleanup deletes accounts, so only the hosted
+// launch release (demo site explicitly off) may ask for it.
+it("LAUNCH-12 the launch cleanup is accepted only on the hosted site with the demo site off", () => {
+  expect(config(hosted).launchCleanup).toBe(false);
+  expect(
+    config({ ...hosted, DNE_DEMO_SITE: "disabled", DNE_LAUNCH_CLEANUP: "892" })
+      .launchCleanup,
+  ).toBe(true);
+  const refusal =
+    "DNE_LAUNCH_CLEANUP=892 runs only on the hosted site with DNE_DEMO_SITE=disabled.";
+  for (const env of [
+    { ...hosted, DNE_LAUNCH_CLEANUP: "892" },
+    { ...hosted, DNE_DEMO_SITE: "enabled", DNE_LAUNCH_CLEANUP: "892" },
+    { ...hosted, DNE_DEMO_SITE: "disabled", DNE_LAUNCH_CLEANUP: "yes" },
+    { ...hosted, DNE_DEMO_SITE: "disabled", DNE_LAUNCH_CLEANUP: "" },
+    {
+      DNE_DATABASE_URL: "postgresql://127.0.0.1/dne_dev",
+      DNE_APP_MODE: "demo",
+      DNE_DEMO_SITE: "disabled",
+      DNE_LAUNCH_CLEANUP: "892",
+    },
+  ])
+    expect(() => config(env)).toThrow(refusal);
+});

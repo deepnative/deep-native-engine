@@ -188,7 +188,7 @@ const issuedDay = (on: string) =>
  */
 export function whatsNext(
   i: StoredInvoice,
-  opts: { canEmail: boolean; emailOff?: boolean },
+  opts: { canEmail: boolean; emailOff?: boolean; otherMode?: boolean },
 ): { text: string; open: "send" | "payment" | null } {
   const due = i.totalCents - i.paidCents,
     refunded = i.refundedCents ?? 0;
@@ -228,7 +228,7 @@ export function whatsNext(
     };
   if (i.delivery === "not_sent")
     return {
-      text: `${opts.emailOff ? "Invoice email is not set up on this service" : "No email on file"}; the student sees it under Invoices. ${pay}`,
+      text: `${opts.otherMode ? `${i.document.sample ? "Sample invoices" : "Real invoices"} are not emailed on this service` : opts.emailOff ? "Invoice email is not set up on this service" : "No email on file"}; the student sees it under Invoices. ${pay}`,
       open: "payment",
     };
   return { text: pay, open: "payment" };
@@ -433,10 +433,16 @@ export function mountSimpleInvoiceRoutes(
         due = i.totalCents - i.paidCents,
         live = i.voidReason === null,
         emailOff = !options.invoiceSender,
+        // #892 LAUNCH-07: a sample from the demo site is never offered to a
+        // real sender, nor a real invoice to the simulated one.
+        otherMode =
+          typeof store.sample === "boolean" &&
+          store.sample !== Boolean(i.document.sample),
         canEmail =
           !emailOff &&
+          !otherMode &&
           Boolean((i.document as { recipientEmail?: string }).recipientEmail),
-        next = whatsNext(i, { canEmail, emailOff }),
+        next = whatsNext(i, { canEmail, emailOff, otherMode }),
         fields = `${hidden("csrf", anti)}${hidden("revision", i.revision)}${hidden("operationId", randomUUID())}`,
         // #854 PAGE854-02: the bar is one row of links; each opens its panel
         // below the bar (CSS :target). The panel What's next suggests shows

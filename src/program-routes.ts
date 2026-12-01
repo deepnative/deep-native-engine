@@ -2,7 +2,6 @@ import {
   courseTermsSection,
   type CoachingTermsStore,
 } from "./coaching-terms.ts";
-import { hostingText } from "./hosting-presentation.ts";
 import type { Express, Request, Response } from "express";
 import type { Store } from "./store.ts";
 import { COOKIE, cookieOptions, csrf } from "./session.ts";
@@ -23,7 +22,6 @@ import {
 import {
   myCoursesPage,
   programAccountPage,
-  programAdminPage,
   programConfirmPage,
   programOverviewPage,
   programProblemPage,
@@ -338,57 +336,4 @@ export function mountProgramRoutes(
       enrollment: publicProgramReceipt(result.value),
     });
   });
-  application.get("/operator/programs", async (req, res) => {
-    if (!valid(req, res)) return;
-    const result = await programs.admin(token(res));
-    return result.kind === "ready"
-      ? res.send(programAdminPage(result.value, csrf(token(res), secret)))
-      : res
-          .status(result.kind === "denied" ? 403 : 503)
-          .send(
-            programProblemPage(
-              hostingText(
-                "Current local program administration is unavailable.",
-                "Current program administration is unavailable.",
-              ),
-            ),
-          );
-  });
-  for (const action of ["open", "close"] as const)
-    application.post(`/operator/programs/${action}`, async (req, res) => {
-      if (!valid(req, res, ["revision", "digest", "confirm"])) return;
-      if (
-        req.body.confirm !== "yes" ||
-        !/^[1-3]$/.test(String(req.body.revision ?? "")) ||
-        typeof req.body.digest !== "string"
-      )
-        return res
-          .status(422)
-          .send(
-            programProblemPage(
-              "Inspect current inventory and confirm its exact revision.",
-            ),
-          );
-      const result = await programs.change(
-        token(res),
-        action,
-        Number(req.body.revision),
-        req.body.digest,
-      );
-      return result.kind === "ready"
-        ? res.redirect(303, "/operator/programs")
-        : res
-            .status(
-              result.kind === "denied"
-                ? 403
-                : result.kind === "unavailable"
-                  ? 503
-                  : 409,
-            )
-            .send(
-              programProblemPage(
-                "Inventory change is unconfirmed or unavailable. Inspect /operator/programs before another explicit command; no command is replayed automatically.",
-              ),
-            );
-    });
 }

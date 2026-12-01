@@ -6,8 +6,31 @@ const hosting = new AsyncLocalStorage<boolean>();
 export function withHosting<T>(hosted: boolean, render: () => T): T {
   return hosting.run(hosted, render);
 }
+/** True while rendering for the hosted site. */
+export function hostedSite(): boolean {
+  return hosting.getStore() === true;
+}
 export function hostingText(local: string, hosted: string): string {
   return hosting.getStore() === true ? hosted : local;
+}
+/**
+ * LAUNCH-02..05 (#892): only a site that runs as the demo site (DNE_DEMO_SITE)
+ * says it is a demo or holds test data. The owner launched the hosted site on
+ * 30 Nov 2026, so any other site reads as the real service.
+ */
+const demoSite = new AsyncLocalStorage<boolean>();
+export function withDemoSite<T>(enabled: boolean, render: () => T): T {
+  return demoSite.run(enabled, render);
+}
+export function demoSiteOn(): boolean {
+  return demoSite.getStore() === true;
+}
+/** Staff snapshot eyebrows: local preview, the demo site, or the real site. */
+export function staffRecordsLabel(): string {
+  return hostingText(
+    "PREVIEW RECORDS",
+    demoSiteOn() ? "TEST DATA" : "SITE RECORDS",
+  );
 }
 /**
  * #717 Event text is versioned content, and titles are also stored in saved

@@ -67,6 +67,23 @@ function contributions(v: SharingSummary, enabled: boolean) {
     : "";
 }
 
+/** #862: name each coach; a coach with no display name yet is still counted. */
+function coachList(coaches: (string | null)[]) {
+  const named = coaches.filter((c): c is string => c !== null).map(escape);
+  const unnamed = coaches.length - named.length;
+  if (!named.length)
+    return `You have ${plural(unnamed, "coach", "coaches")}, who ${unnamed === 1 ? "hasn't chosen a display name" : "haven't chosen display names"} yet.`;
+  if (unnamed)
+    named.push(
+      `${unnamed === 1 ? "1 other" : `${unnamed} others`} who ${unnamed === 1 ? "hasn't" : "haven't"} chosen a display name yet`,
+    );
+  const list =
+    named.length === 1
+      ? named[0]!
+      : `${named.slice(0, -1).join(", ")} and ${named.at(-1)!}`;
+  return `Your ${coaches.length === 1 ? "coach is" : "coaches are"} ${list}.`;
+}
+
 function sharingPage(v: SharingSummary, contributionsOn: boolean) {
   const reviews = reviewItems(v);
   return `<section class="reading"><p class="eyebrow">My account</p><h1>Who can see my work</h1><p class="lead">Your work is private unless you choose to share it. This is what you're sharing right now and where to change it.</p></section>
@@ -81,8 +98,8 @@ function sharingPage(v: SharingSummary, contributionsOn: boolean) {
       : `<p>You haven't sent anything for review. ${link("/support", "Private support")} · ${link("/evidence", "Private evidence")}</p>`
   }</section>
 <section class="reading" aria-labelledby="sharing-staff"><h2 id="sharing-staff">Coaches and administrators</h2><p>${
-    v.coaches
-      ? `You have ${plural(v.coaches, "coach", "coaches")}. A coach sees your display name, coaching hours and their status.`
+    v.coaches.length
+      ? `${coachList(v.coaches)} A coach sees your display name, coaching hours and their status.`
       : "No coach is assigned to you."
   }</p><p>Account administrators see your display name, starting point, goal, coaching summary, and enrollment and billing summaries. They can also check whether an email address belongs to an account.</p><p>These pages don't show your private writing or files.</p><p>${
     v.staffWithAccess

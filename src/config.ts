@@ -62,6 +62,17 @@ export function config(env: NodeJS.ProcessEnv) {
   const demoSite = env.DNE_DEMO_SITE ?? "disabled";
   if (!["enabled", "disabled"].includes(demoSite))
     throw new Error("DNE_DEMO_SITE must be enabled or disabled.");
+  // #892 LAUNCH-12: only the launch release sets this, and the launch
+  // cleanup it starts deletes accounts, so it never runs locally, in tests
+  // or on the demo site.
+  const launchCleanup = env.DNE_LAUNCH_CLEANUP;
+  if (
+    launchCleanup !== undefined &&
+    (launchCleanup !== "892" || !hosted || env.DNE_DEMO_SITE !== "disabled")
+  )
+    throw new Error(
+      "DNE_LAUNCH_CLEANUP=892 runs only on the hosted site with DNE_DEMO_SITE=disabled.",
+    );
   const port = Number(env.DNE_PORT ?? 3000);
   const ephemeralTestPort = mode === "test" && env.DNE_PORT === "0";
   if (
@@ -205,6 +216,7 @@ export function config(env: NodeJS.ProcessEnv) {
     adapters: adapterReadiness(env, mode),
     demoImpersonation: demoImpersonation(env.DNE_DEMO_IMPERSONATION, mode),
     demoSite: demoSite === "enabled",
+    launchCleanup: launchCleanup === "892",
     privateStorageRoot,
   };
 }

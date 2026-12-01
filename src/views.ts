@@ -1,4 +1,5 @@
 import { SERVICE_CONTACT } from "./demo-terms.ts";
+import { coachingAttention } from "./coaching-attention.ts";
 import {
   databaseMoment,
   readableText,
@@ -15,6 +16,7 @@ import {
 import { isReviewedAssignment } from "./reviewed-assignments.ts";
 import { isReviewedFoundation } from "./foundation-pack.ts";
 import {
+  demoSiteOn,
   eventText,
   hostingText,
   memberContributionsOn,
@@ -151,6 +153,14 @@ function landingNotice(notice?: LandingNotice) {
     return `<p class="notice" role="status">Sign in or create an account to open that page.${signInAvailable() ? ' <a href="/email/sign-in">Sign in</a>' : ""}</p>`;
   return "";
 }
+/** #865 STUNOTE-01: a marker on the student's Coaching link, with its count
+ * in words for assistive technology. */
+function coachingLabel() {
+  const n = coachingAttention();
+  return n
+    ? `Coaching<span class="nav-marker" aria-hidden="true">${n}</span><span class="visually-hidden"> (${n === 1 ? "1 period needs" : `${n} periods need`} your attention)</span>`
+    : "Coaching";
+}
 // HEADER-01 (#846): every role reads the same labels in the same order. The
 // coaching link follows the view: a coach's students, else the member's hours.
 const VIEW_NAMES = { student: "Student", coach: "Coach", admin: "Admin" };
@@ -160,7 +170,7 @@ function memberLinks(account: string) {
   const coaching =
     view === "coach" || (view === "admin" && current!.roles.includes("coach"))
       ? navigationLink("/coach", "Coaching")
-      : navigationLink("/account/coaching", "Coaching");
+      : navigationLink("/account/coaching", coachingLabel());
   // One closed control holds the unchanged switch form, so the header keeps
   // its height however many views the account has.
   const forms = viewSwitch();
@@ -186,7 +196,7 @@ function inputConfirmation(local: string) {
 }
 
 export function page(title: string, body: string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} · Deep Native Engine</title><link rel="stylesheet" href="/assets/style.css"></head><body><a class="skip" href="#main">Skip to content</a><header class="site-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">d/n</span> deep native<span class="brand-light">engine</span></a><nav class="main-navigation" aria-label="Main navigation">${signedIn() ? `${navigationLink("/learn", "Learning")}${memberLinks(navigationLink("/account", "Account"))}` : accountActionLinks()}</nav></header><main id="main">${body}</main><footer><strong>Learn something. Make something. Share what works.</strong><nav class="footer-links" aria-label="Site links"><a href="/programs">Explore programs</a>${signedIn() ? '<a href="/my-courses">My courses</a>' : ""}<a href="/circles">${hostingText("Local circles", "Learning circles")}</a><a href="/workflows">Workflow demonstrations</a><a href="/readiness">Service status</a><a href="/terms">Terms and privacy</a></nav></footer></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} · Deep Native Engine</title><link rel="stylesheet" href="/assets/style.css"></head><body><a class="skip" href="#main">Skip to content</a><header class="site-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">d/n</span> deep native<span class="brand-light">engine</span></a><nav class="main-navigation" aria-label="Main navigation">${signedIn() ? `${navigationLink("/learn", "Learning")}${memberLinks(navigationLink("/account", "Account"))}` : accountActionLinks()}</nav></header><main id="main">${body}</main><footer><strong>Learn something. Make something. Share what works.</strong><nav class="footer-links" aria-label="Site links"><a href="/programs">Explore programs</a>${signedIn() ? '<a href="/my-courses">My courses</a><a href="/support">Support</a>' : ""}<a href="/circles">${hostingText("Local circles", "Learning circles")}</a><a href="/workflows">Workflow demonstrations</a><a href="/readiness">Service status</a><a href="/terms">Terms and privacy</a></nav></footer></body></html>`;
 }
 export function memberExportPage(
   payload: MemberExportPayload,
@@ -365,13 +375,21 @@ function serviceStatusText({ kind, state }: AdapterReadiness) {
     ? "Settings are in place. The provider connection has not been verified."
     : "Turned off. This service is not connected here.";
 }
+/**
+ * LAUNCH-04 (#892): demo application mode means simulated services, not a demo
+ * site. Only the demo site says DEMO SITE.
+ */
+function siteLabel(mode: ApplicationMode): string {
+  if (mode === "demo" && !demoSiteOn()) return "SIMULATED SERVICES";
+  return `${escape(mode.toUpperCase())} SITE`;
+}
 export function readinessPage(
   mode: ApplicationMode,
   adapters: AdapterReadiness[],
 ) {
   return page(
     "Service status",
-    `<section class="error-page"><p class="eyebrow">${escape(mode.toUpperCase())} SITE</p><h1>Service status</h1><p class="lead">This page shows how this site connects to outside services. A simulated result never means a message was sent, a payment was taken, a file was uploaded or an outside provider was contacted.</p><ul>${adapters
+    `<section class="error-page"><p class="eyebrow">${siteLabel(mode)}</p><h1>Service status</h1><p class="lead">This page shows how this site connects to outside services. A simulated result never means a message was sent, a payment was taken, a file was uploaded or an outside provider was contacted.</p><ul>${adapters
       .map(
         (adapter) =>
           `<li><strong>${SERVICE_NAMES[adapter.kind]}</strong> · ${SERVICE_STATES[adapter.state]}<br><span>${escape(serviceStatusText(adapter))}</span></li>`,
@@ -1024,7 +1042,7 @@ function signupFields(
   const option = (value: string, label: string) =>
     `<option value="${value}"${country === value ? " selected" : ""}>${label}</option>`;
   // #12 D02: asked first, and checked before anything is looked up or saved.
-  const countries = `<label for="signup_country">Country where you live</label><select id="signup_country" name="signup_country" required aria-describedby="signup_country_rule"${invalid("signup_country")}>${option("", "Choose a country")}${CUSTOMER_COUNTRIES.map((item) => option(item.code, item.name)).join("")}${option("other", "Another country")}</select><p id="signup_country_rule" class="small">${escape(OPERATOR_STATEMENT)} <a href="/terms">Terms and privacy for this demo</a> (not legally reviewed).</p>`;
+  const countries = `<label for="signup_country">Country where you live</label><select id="signup_country" name="signup_country" required aria-describedby="signup_country_rule"${invalid("signup_country")}>${option("", "Choose a country")}${CUSTOMER_COUNTRIES.map((item) => option(item.code, item.name)).join("")}${option("other", "Another country")}</select><p id="signup_country_rule" class="small">${escape(OPERATOR_STATEMENT)} ${demoSiteOn() ? '<a href="/terms">Terms and privacy for this demo</a> (not legally reviewed).' : '<a href="/terms">Terms and privacy</a>.'}</p>`;
   return `<fieldset class="signup-fields"><legend>Create your account</legend><p class="small">Your email is your username. You are signed in as soon as you press Start my learning path, and you can sign in with your password from then on. We send a link to verify the email in the background.</p>${countries}<label for="signup_email">Email address</label><input id="signup_email" name="signup_email" type="email" autocomplete="username" maxlength="254" required value="${escape(email)}"${invalid("signup_email")}><label for="signup_password">Password</label><input id="signup_password" name="signup_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="signup_password_rule"${invalid("signup_password")}><p id="signup_password_rule" class="small">12 to 128 characters. A short phrase is easiest to remember.</p></fieldset>`;
 }
 export function welcome(

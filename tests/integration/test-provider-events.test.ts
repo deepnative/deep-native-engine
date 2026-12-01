@@ -55,7 +55,7 @@ const ready = <T>(r: InvoiceResult<T>): T => {
   if (r.kind !== "ready") throw Error("Expected invoice result");
   return r.value;
 };
-let admin: string, today: string;
+let admin: string, today: string, startsOn: string, thisMonth: string;
 async function member() {
   const token = randomBytes(32).toString("hex");
   await members.create(token, { background: "explorer", goal: "everyday" });
@@ -74,7 +74,7 @@ async function issued(source = invoices) {
           { id: "FND-002", version: 2, amountCents: 2000 },
         ],
         cadence: "one_time",
-        startsOn: today,
+        startsOn,
         taxCents: 0,
       }),
     ),
@@ -155,11 +155,17 @@ beforeAll(async () => {
     );
     expect(await catalog.publish(editor, item.id, item.version)).toBe(true);
   }
-  today = (
-    await pool.query<{ today: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
+  // Dates the way the product reads them (#871): a proposal can be accepted
+  // until its start date in UTC, an offline payment can't be dated after
+  // today in Toronto, and a payment is late when it is recorded in a later
+  // UTC month than the one it is dated in.
+  ({ today, startsOn, thisMonth } = (
+    await pool.query<{ today: string; startsOn: string; thisMonth: string }>(
+      `SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today,
+              to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS "startsOn",
+              to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC'),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "thisMonth"`,
     )
-  ).rows[0]!.today;
+  ).rows[0]!);
 });
 afterAll(() => pool.end());
 
@@ -599,7 +605,13 @@ it("TESTPAY-13 reports only applied test events as simulated, never failed or he
   for (const change of [
     { type: "payment.failed", amountCents: 500, occurredAt: lastYear },
     { type: "refund.succeeded", amountCents: 100, occurredAt: lastYear },
-    { type: "payment.succeeded", amountCents: 900, paymentRef: "pay-paid" },
+    // Applied on time: dated in the month it is recorded.
+    {
+      type: "payment.succeeded",
+      amountCents: 900,
+      paymentRef: "pay-paid",
+      occurredAt: thisMonth,
+    },
   ])
     await deliver(event(invoiceId, change));
   const row = (await readInvoiceReconciliation(pool)).groups[1];

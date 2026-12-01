@@ -3,7 +3,7 @@ import request from "supertest";
 import { app } from "../../src/app.ts";
 import { termsPage } from "../../src/demo-terms.ts";
 import { deletionKept } from "../../src/views.ts";
-import { withHosting } from "../../src/hosting-presentation.ts";
+import { withDemoSite, withHosting } from "../../src/hosting-presentation.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #12 owner decisions of 9 November 2026: the drafted terms are accepted for
@@ -29,10 +29,13 @@ async function visit(path: string) {
   );
 }
 
+// #892: the demo site keeps this wording; LAUNCH-02 covers every other site.
 it.each([true, false])(
-  "TERMS-01 the terms page (hosted %s) is accepted for the demo only, not legally reviewed, and says the service has not launched",
+  "TERMS-01 the demo site's terms page (hosted %s) is accepted for the demo only, not legally reviewed, and says the service has not launched",
   (hosted) => {
-    const page = text(withHosting(hosted, () => termsPage()));
+    const page = text(
+      withDemoSite(true, () => withHosting(hosted, () => termsPage())),
+    );
     expect(page).toContain("Terms and privacy for this demo");
     expect(page).toContain(
       "Accepted by Deep Native Inc. for this demo only. Not legally reviewed.",
@@ -73,7 +76,7 @@ it("TERMS-03 the terms page says nothing is recorded, how long backups last, and
 it("TERMS-01/04 /terms is public, and every page's footer links to it", async () => {
   const terms = await visit("/terms");
   expect(terms.status).toBe(200);
-  expect(terms.text).toContain("<h1>Terms and privacy for this demo</h1>");
+  expect(terms.text).toContain("<h1>Terms and privacy</h1>");
   const footer =
     (await visit("/readiness")).text.match(
       /<footer[^>]*>([\s\S]*?)<\/footer>/,
@@ -110,7 +113,6 @@ it("RETAIN-01/02 /terms names the billing exception with its expiry and the back
   ])
     expect(page).toContain(sentence);
   expect(html).toContain(withHosting(true, () => deletionKept()));
-  expect(page).toContain("Not legally reviewed.");
   expect(page).not.toMatch(
     /all (of )?your data|everything is (deleted|erased)|permanently erased/i,
   );

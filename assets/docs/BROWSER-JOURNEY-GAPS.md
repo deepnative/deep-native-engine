@@ -5,10 +5,10 @@
 | State | Browser journey, or reason |
 | --- | --- |
 | A student saves hours in the UI and their coach then sees them | L350 ([#862](https://github.com/deepnative/deep-native-engine/issues/862)) |
-| A coach-only account signs in and lands on `/coach` | L348 |
+| A coach-only account signs in and lands on `/coach` | L353 |
 | The student's view of a returned month, and of a void invoice not yet returned | L351 ([#865](https://github.com/deepnative/deep-native-engine/issues/865)) |
 | A student reads a staff support reply | L352 ([#866](https://github.com/deepnative/deep-native-engine/issues/866)) |
-| "Link unavailable" (used and malformed links), `/home` after sign-in | L348 |
+| "Link unavailable" (used and malformed links), `/home` after sign-in | L353 |
 | "Session expired" while linking an email | Unit test only (`member-email-access-http`, #867 WORDING-01): it needs the session to end between opening the form and posting it, which a browser can't arrange without editing the database mid-journey. |
 | Reviewer and operator accounts created through the UI | Left to [#860](https://github.com/deepnative/deep-native-engine/issues/860), which changes how staff accounts are made. |
 | An administrator session expiring before a form post | Left to [#861](https://github.com/deepnative/deep-native-engine/issues/861). |

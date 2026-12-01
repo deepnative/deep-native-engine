@@ -90,7 +90,6 @@ import { COACHING_OFFERS, FOUNDATION_ACCESS } from "../../src/offers.ts";
 import {
   myCoursesPage,
   programAccountPage,
-  programAdminPage,
   programConfirmPage,
   programOverviewPage,
   programProblemPage,
@@ -232,7 +231,8 @@ it("READABLE-01 the service status page names services plainly", () => {
     expect(html).toContain(`<strong>${name}</strong>`);
   expect(html).not.toMatch(/adapter|deterministic|side effect|integration/i);
   expect(html).not.toContain("<strong>ai</strong>");
-  expect(html).toContain("DEMO SITE");
+  // #892 LAUNCH-04: demo mode means simulated services, not a demo site.
+  expect(html).toContain("SIMULATED SERVICES");
   expect(html).not.toContain("ENVIRONMENT");
 });
 
@@ -898,11 +898,6 @@ const staffReference = {
   role: "moderator",
   expiresAt: new Date("2026-09-24T00:30:00Z"),
 } as never;
-const inventory = {
-  ...(program as object),
-  state: "closed",
-  availability: "unavailable",
-} as unknown as ProgramOverview;
 const hold = {
   jobId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   status: "running",
@@ -928,8 +923,6 @@ const staffPages = {
   aiControlPaused: () => localAiControlPage(true, "csrf"),
   manualObservations: () => manualObservationPage([], "csrf", "key"),
   staffLibrary: () => staffLibraryPage([], "csrf"),
-  programs: () => programAdminPage({ ...program, state: "not_open" }, "csrf"),
-  closedProgram: () => programAdminPage(inventory, "csrf"),
   holds: () => localAiHoldListPage([hold], null),
   hold: () => localAiHoldDetailPage(hold),
   holdsLive: () => localAiHoldUnavailablePage("live"),
@@ -962,7 +955,6 @@ it("READABLE-19 hosted staff pages drop local wording and the local preview keep
     expect(visibleText(hosted(render)), name).not.toMatch(LOCAL_WORD);
   for (const [render, heading] of [
     [staffPages.aiControl, "AI simulation control"],
-    [staffPages.programs, "Program inventory"],
     [staffPages.holds, "Assigned test request holds"],
     [staffPages.hold, "Assigned test request snapshot"],
     [staffPages.holdsLive, "Test request inspection unavailable"],
@@ -973,7 +965,6 @@ it("READABLE-19 hosted staff pages drop local wording and the local preview keep
   }
   for (const [render, heading] of [
     [staffPages.aiControl, "Local AI simulation control"],
-    [staffPages.programs, "Local program inventory"],
     [staffPages.holds, "Assigned local request holds"],
     [staffPages.holdsLive, "Local request inspection unavailable"],
     [staffPages.supportReference, "My local assignment ID"],
@@ -1006,9 +997,6 @@ it("READABLE-19 hosted staff pages keep every statement about simulation, invent
   expect(observations).toContain("NO LIVE PAYMENT");
   expect(observations).toContain(
     "These invented records are not provider verification, a paid invoice, a charge, service delivery or a grant of access.",
-  );
-  expect(hosted(staffPages.programs)).toContain(
-    "This operation does not publish content or provision teaching staff.",
   );
   expect(hosted(staffPages.rehearsal)).toContain(
     "This is not a real clinic, expert service, recording, attendance record or paid booking.",
@@ -1191,8 +1179,9 @@ it("READABLE-22 hosted staff sign-in and tools drop local wording, and the local
     }));
   };
   const online = await read(true);
-  expect(online.signIn.text).toContain("<h1>Sign in to staff tools</h1>");
-  expect(online.signIn.text).toContain("Trusted staff credential");
+  // #860: the hosted site offers no staff credential sign-in.
+  expect(online.signIn.status).toBe(404);
+  expect(online.signIn.text).toContain("<h1>Not offered on this site</h1>");
   expect(visibleText(online.signIn.text)).not.toMatch(/\blocal\b/i);
   expect(online.tools.text).toContain("<h1>Your staff tools</h1>");
   expect(online.tools.text).toContain("Current role: Operator.");

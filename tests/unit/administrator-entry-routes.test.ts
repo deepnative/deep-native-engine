@@ -1023,6 +1023,7 @@ it("ADMINSTUDENT-01/DEFCOACH-04/ROLEADMIN-01 keeps the coaches control on the st
         roles: vi.fn(),
         grant: vi.fn(),
         remove: vi.fn(),
+        lookup: vi.fn(),
         setCoaches: vi.fn(),
         changes: vi.fn(),
       },

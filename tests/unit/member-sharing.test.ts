@@ -22,7 +22,7 @@ const empty: SharingSummary = {
   eventPermissions: 0,
   openSupport: 0,
   publishedContributions: 0,
-  coaches: 0,
+  coaches: [],
   staffWithAccess: 0,
 };
 
@@ -69,7 +69,7 @@ it("WHOSEES-02/08 the store names known circles and reports a failed read as una
           eventPermissions: 3,
           openSupport: 4,
           publishedContributions: 5,
-          coaches: 6,
+          coaches: ["Ada", null],
         },
       ],
     })
@@ -92,7 +92,7 @@ it("WHOSEES-02/08 the store names known circles and reports a failed read as una
       eventPermissions: 3,
       openSupport: 4,
       publishedContributions: 5,
-      coaches: 6,
+      coaches: ["Ada", null],
     },
   });
   query.mockRejectedValueOnce(Error("invented outage"));
@@ -196,15 +196,40 @@ it("WHOSEES-05 contributions appear when the feature is on or something is publi
   ).toContain("1 contribution is published to signed-in members");
 });
 
-it("WHOSEES-06 coach and administrator access is stated without naming anyone", async () => {
-  const two = text((await open(server(ready({ coaches: 2 })))).text);
-  expect(two).toContain("You have 2 coaches");
+it("WHOSEES-06 / #862 COACHVIEW the student sees their coaches' names, and administrators unnamed", async () => {
+  const two = text(
+    (await open(server(ready({ coaches: ["Ada <A>", "Bo"] })))).text,
+  );
+  expect(two).toContain("Your coaches are Ada &lt;A&gt; and Bo.");
   expect(two).toContain("display name, coaching hours and their status");
   expect(two).toContain("Account administrators");
   expect(two).toContain("enrollment and billing summaries");
   expect(two).toContain("don't show your private writing or files");
-  expect(text((await open(server(ready({ coaches: 1 })))).text)).toContain(
-    "You have 1 coach.",
+  expect(text((await open(server(ready({ coaches: ["Cy"] })))).text)).toContain(
+    "Your coach is Cy.",
+  );
+  // A coach who has not chosen a display name is still counted.
+  expect(text((await open(server(ready({ coaches: [null] })))).text)).toContain(
+    "You have 1 coach, who hasn't chosen a display name yet.",
+  );
+  expect(
+    text((await open(server(ready({ coaches: [null, null] })))).text),
+  ).toContain("You have 2 coaches, who haven't chosen display names yet.");
+  expect(
+    text((await open(server(ready({ coaches: ["Ada", null] })))).text),
+  ).toContain(
+    "Your coaches are Ada and 1 other who hasn't chosen a display name yet.",
+  );
+  expect(
+    text(
+      (await open(server(ready({ coaches: ["Ada", "Bo", null, null] })))).text,
+    ),
+  ).toContain(
+    "Your coaches are Ada, Bo and 2 others who haven't chosen a display name yet.",
+  );
+  // The name is escaped.
+  expect((await open(server(ready({ coaches: ["<b>x</b>"] })))).text).toContain(
+    "&lt;b&gt;x&lt;/b&gt;",
   );
   const learner = {
     displayName: "Ada",
@@ -234,7 +259,7 @@ it("WHOSEES-07/08 denial, stray queries and failures never look like nothing sha
   expect(denied.headers.location).toBe("/");
 
   const stray = await open(
-    server(ready({ coaches: 1 })),
+    server(ready({ coaches: ["Ada"] })),
     "/account/sharing?x=1",
   );
   expect(stray.status).toBe(400);

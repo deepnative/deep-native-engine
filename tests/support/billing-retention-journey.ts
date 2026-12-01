@@ -159,6 +159,13 @@ export async function expectBackupExpiryNamed(
   const kept = member.locator("#deletion-kept");
   await expect(kept).toContainText(BILLING_EXPIRY);
   await expect(kept).toContainText(BACKUP_EXPIRY);
-  await expect(member.locator("main")).toContainText("Not legally reviewed.");
+  // #892 LAUNCH-02: the browser site is not the demo site, so the terms
+  // read as the real service's, with no demo or not-reviewed wording.
+  await expect(
+    member.getByRole("heading", { name: "Terms and privacy", exact: true }),
+  ).toBeVisible();
+  await expect(member.locator("main")).not.toContainText(
+    "Not legally reviewed.",
+  );
   expect(await member.locator("main").textContent()).not.toMatch(TOTAL_ERASURE);
 }

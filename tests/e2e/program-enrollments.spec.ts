@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { programEnrollmentFixture } from "../support/program-enrollment-recovery-server.ts";
 import { COOKIE } from "../../src/session.ts";
 import { reviewedFoundation } from "../../src/foundation-pack.ts";
-import { PROGRAM_PATH } from "../../src/program-values.ts";
+import { PROGRAM_DIGEST, PROGRAM_PATH } from "../../src/program-values.ts";
 
 // Finite staff entry and one-use email capabilities never enter saved traces.
 test.use({ trace: "off" });
@@ -66,22 +66,11 @@ for (const [index, [background, goal]] of audiences.entries()) {
     try {
       const editorial = await f.publish();
       const admin = await f.staff("platform_admin");
-      const operator = await otherPage();
-      await operator.goto(f.origin + "/staff/sign-in");
-      await operator
-        .getByLabel("Trusted local staff credential")
-        .fill(admin.token);
-      await operator
-        .getByRole("button", { name: "Sign in to staff tools", exact: true })
-        .click();
-      await operator.goto(f.origin + "/operator/programs");
-      await operator
-        .getByLabel("Open this exact local inventory only.")
-        .check();
-      await operator
-        .getByRole("button", { name: "Open local term", exact: true })
-        .click();
-      await expect(operator.getByText(/State: open/)).toBeVisible();
+      // #872: the inventory page was removed; an administrator's store
+      // command opens the exact term.
+      expect(
+        (await f.programs.change(admin.token, "open", 1, PROGRAM_DIGEST)).kind,
+      ).toBe("ready");
 
       await choose(page, f.origin);
       await expect(
@@ -278,14 +267,9 @@ for (const [index, [background, goal]] of audiences.entries()) {
         .click();
       await account(stale, background, goal);
       const staleToken = await bearer(stale);
-      await operator.reload();
-      await operator
-        .getByLabel("Close this exact local inventory only.")
-        .check();
-      await operator
-        .getByRole("button", { name: "Close local term", exact: true })
-        .click();
-      await expect(operator.getByText(/State: closed/)).toBeVisible();
+      expect(
+        (await f.programs.change(admin.token, "close", 2, PROGRAM_DIGEST)).kind,
+      ).toBe("ready");
       await confirm(stale);
       await expect(stale.getByRole("alert")).toContainText(
         "Enrollment was not accepted",

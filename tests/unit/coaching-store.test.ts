@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import {
+  needsAttention,
   shiftMonth,
   simpleInvoiceStore,
   type InvoiceSettings,
@@ -10,6 +11,7 @@ import {
   type PracticeTransaction,
 } from "../../src/practice-session-lifetime.ts";
 import { invoiceDigest } from "../../src/simple-invoice-values.ts";
+import { hash } from "../../src/store.ts";
 import type {
   CoachingMonth,
   CoachingRate,
@@ -1809,9 +1811,7 @@ it("TERMS856-45 the overview carries the draft-issue reason of the current submi
     value: { adminIssue: null },
   });
   expect(
-    f.query.mock.calls.find(([sql]) =>
-      sql.includes("FROM coaching_admin_issues"),
-    )![0],
+    f.query.mock.calls.find(([sql]) => sql.includes("SELECT a.reason"))![0],
   ).toContain("m.submitted_revision=a.revision");
 });
 
@@ -1867,4 +1867,115 @@ it("ARCH881-02 nothing new is written for an archived student: hours, rates, bil
   // The overview says so, for both pages.
   const r = await fixture({ archived: true }).service.coachingOverview(token);
   expect(r.kind === "ready" && r.value.archived).toBe(true);
+});
+
+it("#865 STUNOTE-04 the student recalls only a current request awaiting review", async () => {
+  const recall = { month, expectedRevision: 2, operationId: key };
+  const f = fixture({ entry: submitted });
+  expect(await f.service.recallCoaching(token, recall)).toEqual({
+    kind: "ready",
+    value: { month, revision: 3 },
+  });
+  const update = f.query.mock.calls.find(([sql]) =>
+    sql.startsWith("UPDATE coaching_months"),
+  )!;
+  expect(update[0]).toBe(
+    "UPDATE coaching_months SET state='draft',revision=$3 WHERE owner_id=$1 AND month=$2",
+  );
+  expect(update[1]).toEqual([id, month, 3]);
+  // Reviewed (invoiced), still a draft or out of date: nothing changes.
+  for (const entry of [
+    draft,
+    { ...submitted, revision: 3 },
+    { ...submitted, state: "invoiced" as const, invoiceId: id },
+  ])
+    expect(
+      (await fixture({ entry }).service.recallCoaching(token, recall)).kind,
+    ).toBe("conflict");
+  expect(
+    (await fixture({ entry: null }).service.recallCoaching(token, recall)).kind,
+  ).toBe("not-found");
+  const receipt = {
+    digest: invoiceDigest({ action: "coaching-recall", input: recall }),
+    result: { month, revision: 3 },
+  };
+  expect(
+    await fixture({ receipt }).service.recallCoaching(token, recall),
+  ).toEqual({ kind: "ready", value: receipt.result });
+  for (const change of [
+    null,
+    { month: "bad" },
+    { expectedRevision: -1 },
+    { operationId: "bad" },
+  ])
+    expect(
+      (
+        await fixture().service.recallCoaching(
+          token,
+          change === null ? (null as never) : { ...recall, ...change },
+        )
+      ).kind,
+    ).toBe("invalid");
+  // An administrator is not the student.
+  expect(
+    (
+      await fixture({ admin: true, entry: submitted }).service.recallCoaching(
+        token,
+        recall,
+      )
+    ).kind,
+  ).toBe("denied");
+});
+
+it("#865 STUNOTE-01 the header count reads the student's own periods and fails quiet", async () => {
+  const query = vi.fn().mockResolvedValueOnce({ rows: [{ count: 2 }] });
+  const service = simpleInvoiceStore({ query } as unknown as Pool, {
+    sample: true,
+    issuer: "Invented",
+    instructions: "Sample only",
+  });
+  expect(await service.coachingAttention(token)).toBe(2);
+  const [sql, args] = query.mock.calls[0]!;
+  expect(sql).toContain("p.token_hash=$1 AND p.kind='member'");
+  expect(sql).toContain("m.state='draft' AND m.return_reason IS NOT NULL");
+  expect(sql).toContain(
+    "i.voided_at IS NOT NULL OR i.paid_cents<i.total_cents",
+  );
+  expect(sql).toContain("FROM coaching_hours_overrides o");
+  expect(args).toEqual([hash(token)]);
+  query.mockResolvedValueOnce({ rows: [] });
+  expect(await service.coachingAttention(token)).toBe(0);
+  query.mockRejectedValueOnce(new Error("invented outage"));
+  expect(await service.coachingAttention(token)).toBe(0);
+  expect(await service.coachingAttention("not-a-token")).toBe(0);
+  expect(query).toHaveBeenCalledTimes(3);
+});
+
+it("#865 STUNOTE-01 a period needs attention when returned, changed, void or with an amount due", () => {
+  const base = { month, minutes: 60 };
+  expect(needsAttention({ ...base, state: "draft", returned: true })).toBe(
+    true,
+  );
+  expect(
+    needsAttention({ ...base, state: "submitted", overridden: true }),
+  ).toBe(true);
+  expect(needsAttention({ ...base, state: "draft", entered: true })).toBe(true);
+  const invoiced = { ...base, state: "invoiced", totalCents: "100" };
+  expect(needsAttention({ ...invoiced, paidCents: "40" })).toBe(true);
+  expect(needsAttention({ ...invoiced })).toBe(true);
+  expect(needsAttention({ ...invoiced, paidCents: "100", voided: true })).toBe(
+    true,
+  );
+  expect(needsAttention({ ...invoiced, paidCents: "100" })).toBe(false);
+  // A changed period that was invoiced and paid needs nothing more.
+  expect(
+    needsAttention({ ...invoiced, paidCents: "100", overridden: true }),
+  ).toBe(false);
+  expect(needsAttention({ ...base, state: "invoiced", totalCents: null })).toBe(
+    false,
+  );
+  expect(needsAttention({ ...base, state: "submitted", returned: true })).toBe(
+    false,
+  );
+  expect(needsAttention({ ...base, state: "draft" })).toBe(false);
 });

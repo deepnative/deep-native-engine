@@ -1533,6 +1533,20 @@ footer {
   color: var(--accent);
   background: #eaf0ff;
 }
+/* #865 STUNOTE-01: how many coaching periods need the student. */
+.nav-marker {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4em;
+  height: 1.4em;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: #b42318;
+  font-size: 0.75rem;
+  line-height: 1;
+}
 /* CREATEACCT-01: the one filled header action for signed-out visitors. */
 .main-navigation a.nav-create {
   color: #fff;
@@ -1604,6 +1618,14 @@ footer {
 }
 .coach-hours td:last-child {
   white-space: normal;
+}
+/* #862: the period, assignment date and administrator notes each sit on
+   their own line under the name or status. */
+.coach-hours td > span {
+  display: block;
+}
+.coach-hours .coach-note {
+  margin: 4px 0 0;
 }
 @media (max-width: 480px) {
   .coach-hours th,
@@ -3097,7 +3119,8 @@ main > .admin-menu + .invoice-document {
   line-height: 1.4;
   white-space: nowrap;
 }
-.badge-unpaid {
+.badge-unpaid,
+.badge-pending {
   background: #fff1d6;
   color: #7a4100;
 }
@@ -3411,4 +3434,11 @@ main:has(:is(#refund, #void):target) .action-menu > summary {
 /* #877: Download PDF sits under the status, before the action bar. */
 .invoice-download {
   margin: 12px 0 0;
+}
+/* #865 STUNOTE-01: the periods that need the student, above the period. */
+.portal-card.attention {
+  border-left: 4px solid #b42318;
+}
+.recall-form {
+  margin-top: 8px;
 }

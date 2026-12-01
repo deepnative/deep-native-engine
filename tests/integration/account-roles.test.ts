@@ -38,8 +38,13 @@ async function fixture(address = "shi@deepnative.io", verify = true) {
 }
 
 it("ROLES-01/06 stores coach and admin for the two owners only; everyone else is a student", async () => {
+  // The seeded owner roles. Earlier files in the same integration lane may
+  // grant roles to invented addresses, so count only the two owners.
   const seeded = await pool.query<{ role: string; count: number }>(
-    "SELECT role,count(*)::integer AS count FROM account_roles GROUP BY role ORDER BY role",
+    `SELECT role,count(*)::integer AS count FROM account_roles
+      WHERE email_hash IN (SELECT encode(sha256(convert_to(a,'UTF8')),'hex')
+        FROM unnest(ARRAY['shi@deepnative.io','tom@deepnative.io']) AS a)
+      GROUP BY role ORDER BY role`,
   );
   expect(seeded.rows).toEqual([
     { role: "admin", count: 2 },
@@ -129,12 +134,19 @@ it("ROLES-03/04 a coach reads each person's saved hours for a month; a student i
     learner.id,
   ]);
   const unassigned = await coach.summary(owner.token);
+  // #862 COACHVIEW-04: still not listed, now the roster lists every assigned
+  // student; and a coach is not listed as their own student.
   expect(unassigned.kind === "ready" && unassigned.value.rows).toEqual([]);
   // #696 ROLE-LABEL-03: the summary knows nobody else is assigned to this coach.
   const own = await pool.query<{ count: number }>(
-    "SELECT count(*)::integer AS count FROM coach_assignments WHERE coach_email_hash=$1",
-    [hash("tom@deepnative.io")],
+    "SELECT count(*)::integer AS count FROM coach_assignments WHERE coach_email_hash=$1 AND learner_id<>$2",
+    [hash("tom@deepnative.io"), owner.id],
   );
+  const assignedOn = (
+    await pool.query<{ day: string }>(
+      "SELECT to_char(clock_timestamp() AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS day",
+    )
+  ).rows[0]!.day;
   expect(unassigned.kind === "ready" && unassigned.value.assigned).toBe(
     own.rows[0]!.count,
   );
@@ -149,7 +161,15 @@ it("ROLES-03/04 a coach reads each person's saved hours for a month; a student i
       month: today,
       today,
       assigned: own.rows[0]!.count + 1,
-      rows: [{ name: "Invented Ada", minutes: 90, status: "Submitted" }],
+      rows: [
+        {
+          name: "Invented Ada",
+          assignedOn,
+          minutes: 90,
+          status: "Submitted",
+          notes: [],
+        },
+      ],
     },
   });
   expect(await coach.summary(learner.token)).toEqual({ kind: "denied" });
@@ -163,7 +183,99 @@ it("ROLES-03/04 a coach reads each person's saved hours for a month; a student i
       month: "2020-01",
       today,
       assigned: own.rows[0]!.count + 1,
-      rows: [],
+      // #862 COACHVIEW-02: an assigned student with nothing saved is listed.
+      rows: [
+        {
+          name: "Invented Ada",
+          assignedOn,
+          minutes: null,
+          status: "No hours saved",
+          notes: [],
+        },
+      ],
     },
+  });
+});
+
+it("#862 COACHVIEW-02/03/04 a coach sees every assigned student and each administrator change with its reason", async () => {
+  const owner = await fixture("tom@deepnative.io");
+  const ada = await fixture("ada@example.test");
+  const twin = await fixture("twin@example.test");
+  const other = await fixture("other@example.test");
+  const today = (
+    await pool.query<{ month: string }>(
+      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+    )
+  ).rows[0]!.month;
+  // Only Ada and her same-named twin are this coach's students.
+  await pool.query("DELETE FROM coach_assignments WHERE coach_email_hash=$1", [
+    hash("tom@deepnative.io"),
+  ]);
+  for (const [learner, at] of [
+    [ada, "2026-10-01T12:00:00Z"],
+    [twin, "2026-10-20T12:00:00Z"],
+  ] as const) {
+    await pool.query(
+      "UPDATE learners SET display_name='Invented Ada' WHERE id=$1",
+      [learner.id],
+    );
+    await pool.query(
+      "INSERT INTO coach_assignments(learner_id,coach_email_hash,assigned_by,assigned_at) VALUES($1,$2,$1,$3)",
+      [learner.id, hash("tom@deepnative.io"), at],
+    );
+  }
+  // Ada's hours were returned for changes; the other student's were changed
+  // by an administrator but she is not assigned to this coach.
+  await pool.query(
+    `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,return_reason)
+     VALUES($1,$2,60,'Invented Ada','ada@example.test','draft',2,'Split the two sessions')`,
+    [ada.id, today],
+  );
+  await pool.query(
+    `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision)
+     VALUES($1,$2,90,'Invented Other','other@example.test','submitted',1,1)`,
+    [other.id, today],
+  );
+  await pool.query(
+    `INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id)
+     VALUES(gen_random_uuid(),$1,$2,90,60,'Invented other reason','submitted',2,$1)`,
+    [other.id, today],
+  );
+  const ready = await coach.summary(owner.token);
+  if (ready.kind !== "ready") throw Error(ready.kind);
+  expect(ready.value.assigned).toBe(2);
+  expect(ready.value.rows).toEqual([
+    {
+      name: "Invented Ada",
+      assignedOn: "2026-10-01",
+      minutes: 60,
+      status: "Returned for changes",
+      notes: [{ kind: "returned", reason: "Split the two sessions" }],
+    },
+    {
+      name: "Invented Ada",
+      assignedOn: "2026-10-20",
+      minutes: null,
+      status: "No hours saved",
+      notes: [],
+    },
+  ]);
+  // Once assigned, the other student's change shows with its latest reason.
+  await pool.query(
+    "INSERT INTO coach_assignments(learner_id,coach_email_hash,assigned_by,assigned_at) VALUES($1,$2,$1,'2026-10-25T12:00:00Z')",
+    [other.id, hash("tom@deepnative.io")],
+  );
+  await pool.query(
+    `INSERT INTO coaching_hours_overrides(id,owner_id,month,previous_minutes,minutes,reason,state,revision,actor_id)
+     VALUES(gen_random_uuid(),$1,$2,60,45,'Invented later reason','submitted',3,$1)`,
+    [other.id, today],
+  );
+  const later = await coach.summary(owner.token);
+  expect(later.kind === "ready" && later.value.rows.at(-1)).toEqual({
+    name: null,
+    assignedOn: "2026-10-25",
+    minutes: 90,
+    status: "Submitted",
+    notes: [{ kind: "changed", reason: "Invented later reason" }],
   });
 });
