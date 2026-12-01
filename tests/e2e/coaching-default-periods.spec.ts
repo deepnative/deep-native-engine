@@ -37,7 +37,11 @@ test("[L358] WEEK-01/02/03/05 a new student picks a year and a started two-week 
     await saveBillingDetails(s, f.origin);
     await s.goto(f.origin + "/account/coaching");
     await expect(s.getByRole("navigation", { name: "Months" })).toHaveCount(0);
-    await expect(s.locator('select[name="year"]')).toHaveValue(year);
+    // #909 PICKROW-01: one dropdown grouped by year, newest year first.
+    await expect(s.locator('select[name="year"]')).toHaveCount(0);
+    await expect(
+      s.locator('select[name="month"] optgroup').first(),
+    ).toHaveAttribute("label", year);
     const periods = s.locator('select[name="month"] option');
     await expect(periods.first()).toHaveText(
       `${rangeLabel(current, addDays(current, 13))} (current)`,
@@ -64,9 +68,21 @@ test("[L358] WEEK-01/02/03/05 a new student picks a year and a started two-week 
     await expect(
       s.locator(`select[name="month"] option[value="${next}"]`),
     ).toHaveCount(0);
-    await s.locator('select[name="year"]').selectOption("2026");
-    await s.getByRole("button", { name: "Show periods" }).click();
-    await expect(s.locator('select[name="year"]')).toHaveValue("2026");
+    await expect(
+      s.locator('select[name="month"] optgroup[label="2026"] option').last(),
+    ).toHaveText("1 – 14 Nov 2026");
+    await expect(s.getByRole("button", { name: "Show periods" })).toHaveCount(
+      0,
+    );
+    // PICKROW-03: the dropdown and its one button share a row and fit.
+    const row = s.locator("form.period-row");
+    const [select, button] = await Promise.all([
+      row.locator("select").boundingBox(),
+      row.getByRole("button", { name: "Open period" }).boundingBox(),
+    ]);
+    expect(
+      Math.abs(select!.y + select!.height - (button!.y + button!.height)),
+    ).toBeLessThan(4);
     expect(await noSidewaysScroll(s)).toBe(true);
     await s.screenshot({
       path: info.outputPath("student-two-week-periods.png"),

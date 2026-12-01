@@ -1139,6 +1139,13 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             current,
             /** Years with started periods, oldest first. */
             years: periodYears(schedules, clock.date),
+            /** #909 PICKROW-01: every year's started periods, newest year first. */
+            periodGroups: periodYears(schedules, clock.date)
+              .reverse()
+              .map((y) => ({
+                year: y,
+                periods: periodsInYear(schedules, y, clock.date),
+              })),
             year: shownYear,
             billing: {
               /** Settings that take effect, oldest first. */
