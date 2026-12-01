@@ -1,4 +1,5 @@
 import { SERVICE_CONTACT } from "./demo-terms.ts";
+import { coachingAttention } from "./coaching-attention.ts";
 import {
   databaseMoment,
   readableText,
@@ -151,6 +152,14 @@ function landingNotice(notice?: LandingNotice) {
     return `<p class="notice" role="status">Sign in or create an account to open that page.${signInAvailable() ? ' <a href="/email/sign-in">Sign in</a>' : ""}</p>`;
   return "";
 }
+/** #865 STUNOTE-01: a marker on the student's Coaching link, with its count
+ * in words for assistive technology. */
+function coachingLabel() {
+  const n = coachingAttention();
+  return n
+    ? `Coaching<span class="nav-marker" aria-hidden="true">${n}</span><span class="visually-hidden"> (${n === 1 ? "1 period needs" : `${n} periods need`} your attention)</span>`
+    : "Coaching";
+}
 // HEADER-01 (#846): every role reads the same labels in the same order. The
 // coaching link follows the view: a coach's students, else the member's hours.
 const VIEW_NAMES = { student: "Student", coach: "Coach", admin: "Admin" };
@@ -160,7 +169,7 @@ function memberLinks(account: string) {
   const coaching =
     view === "coach" || (view === "admin" && current!.roles.includes("coach"))
       ? navigationLink("/coach", "Coaching")
-      : navigationLink("/account/coaching", "Coaching");
+      : navigationLink("/account/coaching", coachingLabel());
   // One closed control holds the unchanged switch form, so the header keeps
   // its height however many views the account has.
   const forms = viewSwitch();
