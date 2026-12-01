@@ -38,7 +38,7 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     const id = await s.locator("code").first().innerText();
     await s.goto(f.origin + "/account/coaching");
     await expect(s.getByRole("navigation", { name: "Months" })).toHaveCount(0);
-    await expect(s.locator('select[name="year"]')).toBeVisible();
+    await expect(s.locator('select[name="year"]')).toHaveCount(0);
     await expect(s.locator('select[name="month"]')).toBeVisible();
     await expect(
       s.getByRole("region", { name: "Your billing period" }),

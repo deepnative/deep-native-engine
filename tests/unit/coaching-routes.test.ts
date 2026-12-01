@@ -52,6 +52,7 @@ const value = {
   // #902: a calendar month opens only for a student whose periods have not
   // started; years and current are empty then.
   years: [],
+  periodGroups: [],
   year: 2026,
   current: null,
   // #904: no billing item set.
@@ -1768,6 +1769,7 @@ const twoWeeks = {
     period: current,
     periods: [current, first],
     years: [2026],
+    periodGroups: [{ year: 2026, periods: [current, first] }],
     current,
     date: "2026-10-20",
     billing: { schedules: [twoWeeks], version: 1, nextStart: "2026-11-02" },
@@ -1869,7 +1871,7 @@ it("PERIOD832-02 a student on defined periods picks a started period, saves with
   f.service.coachingOverview.mockResolvedValue(ready(periodic));
   const page = (await f.get("/account/coaching")).text;
   expect(page).toContain(
-    '<label>Year<select name="year"><option value="2026" selected>2026</option></select></label><button class="secondary">Show periods</button></form><form class="period-picker" method="get" action="/account/coaching"><label>Billing period<select name="month"><option value="2026-10-19" selected>19 Oct – 1 Nov 2026 (current)</option><option value="2026-10-05">5 – 18 Oct 2026</option></select></label><button class="secondary">Open period</button>',
+    '<form class="period-picker period-row" method="get" action="/account/coaching"><label>Billing period<select name="month"><optgroup label="2026"><option value="2026-10-19" selected>19 Oct – 1 Nov 2026 (current)</option><option value="2026-10-05">5 – 18 Oct 2026</option></optgroup></select></label><button class="secondary">Open period</button></form>',
   );
   expect(page).not.toContain("Calendar month (UTC)");
   expect(page).toContain("<h2>19 Oct 2026 to 1 Nov 2026</h2>");
@@ -1904,7 +1906,7 @@ it("PERIOD832-02 a student on defined periods picks a started period, saves with
   );
   const earlier = (await f.get("/account/coaching?month=2026-10")).text;
   expect(earlier).toContain(
-    '<option value="2026-10" selected>October 2026</option><option value="2026-10-19">19 Oct – 1 Nov 2026 (current)</option>',
+    '<option value="2026-10" selected>October 2026</option><optgroup label="2026"><option value="2026-10-19">19 Oct – 1 Nov 2026 (current)</option>',
   );
   expect(earlier).toContain('max="744"');
   expect(earlier).toContain(
@@ -4110,6 +4112,16 @@ const twoWeek = (start: string, end: string) => ({
       twoWeek("2026-11-01", "2026-11-14"),
     ],
     years: [2026],
+    periodGroups: [
+      {
+        year: 2026,
+        periods: [
+          thisPeriod,
+          twoWeek("2026-11-15", "2026-11-28"),
+          twoWeek("2026-11-01", "2026-11-14"),
+        ],
+      },
+    ],
     year: 2026,
     date: "2026-12-01",
     toronto: "2026-12-01",
@@ -4133,7 +4145,7 @@ it("WEEK-01 a student with no setting picks a year, then a started two-week peri
   f.service.coachingOverview.mockResolvedValue(ready(defaulted));
   const page = mainHtml((await f.get("/account/coaching")).text);
   expect(page).toContain(
-    '<div class="period-pickers"><form class="period-picker" method="get" action="/account/coaching"><label>Year<select name="year"><option value="2026" selected>2026</option></select></label><button class="secondary">Show periods</button></form><form class="period-picker" method="get" action="/account/coaching"><label>Billing period<select name="month"><option value="2026-11-29" selected>29 Nov – 12 Dec 2026 (current)</option><option value="2026-11-15">15 – 28 Nov 2026</option><option value="2026-11-01">1 – 14 Nov 2026</option></select></label><button class="secondary">Open period</button></form></div>',
+    '<form class="period-picker period-row" method="get" action="/account/coaching"><label>Billing period<select name="month"><optgroup label="2026"><option value="2026-11-29" selected>29 Nov – 12 Dec 2026 (current)</option><option value="2026-11-15">15 – 28 Nov 2026</option><option value="2026-11-01">1 – 14 Nov 2026</option></optgroup></select></label><button class="secondary">Open period</button></form>',
   );
   expect(page).not.toContain('class="month-nav"');
   expect(page).toContain('name="hours" type="number" min="0" max="336"');
@@ -4160,6 +4172,12 @@ it("WEEK-01 a student with no setting picks a year, then a started two-week peri
       ...defaulted,
       period: { ...thisPeriod, end: "2026-12-05", days: 7 },
       periods: [{ ...thisPeriod, end: "2026-12-05", days: 7 }],
+      periodGroups: [
+        {
+          year: 2026,
+          periods: [{ ...thisPeriod, end: "2026-12-05", days: 7 }],
+        },
+      ],
       current: { ...thisPeriod, end: "2026-12-05", days: 7 },
     }),
   );
@@ -4170,7 +4188,14 @@ it("WEEK-01 a student with no setting picks a year, then a started two-week peri
 it("WEEK-02 choosing a year asks for its latest started period; a malformed year is refused", async () => {
   const f = fixture();
   f.service.coachingOverview.mockResolvedValue(
-    ready({ ...defaulted, years: [2026, 2027] }),
+    ready({
+      ...defaulted,
+      years: [2026, 2027],
+      periodGroups: [
+        { year: 2027, periods: [twoWeek("2027-01-10", "2027-01-23")] },
+        ...defaulted.periodGroups,
+      ],
+    }),
   );
   const page = (await f.get("/account/coaching?year=2027")).text;
   expect(f.service.coachingOverview).toHaveBeenLastCalledWith(
@@ -4179,9 +4204,15 @@ it("WEEK-02 choosing a year asks for its latest started period; a malformed year
     undefined,
     2027,
   );
+  // #909 PICKROW-01: one dropdown, the newest year's group first, one button.
   expect(page).toContain(
-    '<option value="2026" selected>2026</option><option value="2027">2027</option>',
+    '<optgroup label="2027"><option value="2027-01-10">10 – 23 Jan 2027</option></optgroup><optgroup label="2026"><option value="2026-11-29" selected>29 Nov – 12 Dec 2026 (current)</option>',
   );
+  expect(page).not.toContain('name="year"');
+  expect(page).not.toContain("Show periods");
+  expect(
+    page.match(/<button class="secondary">Open period<\/button>/g),
+  ).toHaveLength(1);
   await f.get(`/operator/coaching/${id}?year=2026`);
   expect(f.service.coachingOverview).toHaveBeenLastCalledWith(
     token,

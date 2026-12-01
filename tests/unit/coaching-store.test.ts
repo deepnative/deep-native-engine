@@ -2035,6 +2035,17 @@ it("WEEK-01 a student with no setting opens the current company-wide two-week pe
     period: { start: "2026-11-29", end: "2026-12-12", days: 14 },
     current: { key: "2026-11-29" },
     years: [2026],
+    // #909 PICKROW-01: every started period, grouped by year.
+    periodGroups: [
+      {
+        year: 2026,
+        periods: [
+          { key: "2026-11-29" },
+          { key: "2026-11-15" },
+          { key: "2026-11-01" },
+        ],
+      },
+    ],
     year: 2026,
     billing: {
       defaulted: true,
