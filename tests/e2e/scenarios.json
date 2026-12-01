@@ -3083,7 +3083,7 @@
       "critical": false
     },
     {
-      "id": "L348",
+      "id": "L350",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, an invented student's accepted sample invoice and 104 copies of it, port0 server; desktop/mobile Chromium",
       "steps": "INVLIST-01 INVAGE-01: the student accepts a one-time course invoice; the administrator opens Invoices, then Older invoices, then Newer invoices",
@@ -3092,7 +3092,7 @@
       "critical": false
     },
     {
-      "id": "L349",
+      "id": "L351",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, an invented student's accepted sample invoice and a sent real copy of it past its due date, port0 server; desktop/mobile Chromium",
       "steps": "STUDUE-01/03/04: the student accepts a one-time course invoice and opens Invoices; the administrator simulates its email; the student opens Invoices again; a sent real invoice five days past its due date is added and the student reloads",
