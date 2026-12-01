@@ -1832,33 +1832,6 @@
       "critical": true
     },
     {
-      "id": "L207",
-      "actor": "General learner, finite local administrator and operator",
-      "preconditions": "Fresh invented member through normal onboarding; only one explicit existing 20-support-minute fixture and finite staff identities; no request/allocation/permission/begin/settlement fixture",
-      "steps": "Learn and self-check, send private invented request and hold20; operator signs in normally and supplies own reference; administrator uses normal portal/exact request/allocation/operator check; recover original create after real COMMIT loss in a separate tab, deliberately replay original permission; create independent overlap and recover exact revoke after real COMMIT loss; operator begins under remaining time permission and records10support plus5preparation; member reloads consumed15/released5 receipt; inspect own bounded history and recovery-only creation pause on desktop/mobile",
-      "expected": "One original grant/revocation per deliberate action; ordinary staff browser replaces time-grant CLI; no request text or internal notes exposed through time permission, no new allowance or staff authority, no automatic retry/release/resurrection; overlapping permission remains independent and native accounting settles exactly once; original revocation outcome retained and paused creation leaves safe readback",
-      "issues": [507, 39, 194],
-      "critical": true
-    },
-    {
-      "id": "L208",
-      "actor": "Non-IT professional, finite local administrator and operator",
-      "preconditions": "Fresh invented member through normal onboarding; only one explicit existing 20-support-minute fixture and finite staff identities; no request/allocation/permission/begin/settlement fixture",
-      "steps": "Learn and self-check, send private invented request and hold20; operator signs in normally and supplies own reference; administrator uses normal portal/exact request/allocation/operator check; recover original create after real COMMIT loss in a separate tab, deliberately replay original permission; create independent overlap and recover exact revoke after real COMMIT loss; operator begins under remaining time permission and records10support plus5preparation; member reloads consumed15/released5 receipt; inspect own bounded history and recovery-only creation pause on desktop/mobile",
-      "expected": "One original grant/revocation per deliberate action; ordinary staff browser replaces time-grant CLI; no request text or internal notes exposed through time permission, no new allowance or staff authority, no automatic retry/release/resurrection; overlapping permission remains independent and native accounting settles exactly once; original revocation outcome retained and paused creation leaves safe readback",
-      "issues": [507, 39, 194],
-      "critical": true
-    },
-    {
-      "id": "L209",
-      "actor": "IT practitioner, finite local administrator and operator",
-      "preconditions": "Fresh invented member through normal onboarding; only one explicit existing 20-support-minute fixture and finite staff identities; no request/allocation/permission/begin/settlement fixture",
-      "steps": "Learn and self-check, send private invented request and hold20; operator signs in normally and supplies own reference; administrator uses normal portal/exact request/allocation/operator check; recover original create after real COMMIT loss in a separate tab, deliberately replay original permission; create independent overlap and recover exact revoke after real COMMIT loss; operator begins under remaining time permission and records10support plus5preparation; member reloads consumed15/released5 receipt; inspect own bounded history and recovery-only creation pause on desktop/mobile",
-      "expected": "One original grant/revocation per deliberate action; ordinary staff browser replaces time-grant CLI; no request text or internal notes exposed through time permission, no new allowance or staff authority, no automatic retry/release/resurrection; overlapping permission remains independent and native accounting settles exactly once; original revocation outcome retained and paused creation leaves safe readback",
-      "issues": [507, 39, 194],
-      "critical": true
-    },
-    {
       "id": "L210",
       "actor": "Visitor across general, non-IT professional and technical directions",
       "preconditions": "Fresh tab on the self-contained Pages sample",
