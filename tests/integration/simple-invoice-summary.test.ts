@@ -321,3 +321,40 @@ it("TERMS856-22 an unsent invoice is never overdue, and stays in Not sent", asyn
     null,
   );
 });
+// #910 (owner, 1 December 2026): while invoice email is not set up, the
+// student sees each invoice from issue, so an unpaid real invoice is overdue
+// once its due date passes, whatever its delivery state.
+it("NOEMAILUI-05/06 with no sender an unsent past-due invoice is overdue; with a sender it is not", async () => {
+  const m = await aging();
+  const off = simpleInvoiceStore(pool, { ...settings, emailOff: true });
+  const value = ready(await off.adminOverview(admin, m.id));
+  const row = (id: string) => value.invoices.find((i) => i.id === id)!;
+  expect(row(m.unsent)).toMatchObject({ dueOn: daysAgo(20), overdueDays: 20 });
+  expect(row(m.uncertain).overdueDays).toBe(20);
+  // Due today, no due date, sample, void and paid are still never overdue.
+  for (const id of [m.dueToday, m.old, m.sample, m.voided, m.paid])
+    expect(row(id).overdueDays).toBeNull();
+  expect(value.summary).toMatchObject({
+    overdue: 5,
+    notYetDueCents: 10000 * 2,
+    overdue1to30Cents: 7500 + 1000 + 10000 * 2,
+    overdueOver30Cents: 4000,
+  });
+  const overdue = ready(await off.adminOverview(admin, m.id, "overdue"));
+  expect(overdue.invoices.map((i) => i.id).sort()).toEqual(
+    [m.ten, m.thirty, m.forty, m.unsent, m.uncertain].sort(),
+  );
+  expect(ready(await off.invoice(admin, m.unsent, true)).overdueDays).toBe(20);
+  // The student's own list reads the same rule.
+  const mine = ready(await off.overview(m.token));
+  expect(mine.invoices.find((i) => i.id === m.unsent)!.overdueDays).toBe(20);
+  // NOEMAILUI-06: with a sender configured, #856 is unchanged.
+  const on = ready(await invoices.adminOverview(admin, m.id));
+  expect(on.invoices.find((i) => i.id === m.unsent)!.overdueDays).toBeNull();
+  expect(on.summary.overdue).toBe(3);
+  expect(
+    ready(await invoices.overview(m.token)).invoices.find(
+      (i) => i.id === m.unsent,
+    )!.overdueDays,
+  ).toBeNull();
+});

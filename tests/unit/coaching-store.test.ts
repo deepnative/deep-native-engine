@@ -2389,3 +2389,26 @@ it("ITEM-05 an edited item and description are that invoice's line only; a malfo
     ).kind,
   ).toBe("ready");
 });
+// #910: with no invoice email a coaching month's due date shows from issue.
+it("NOEMAILUI-05/06 a coaching month's due date and overdue follow whether invoice email is set up", async () => {
+  const months = (f: ReturnType<typeof fixture>) =>
+    f.query.mock.calls
+      .map(([text]) => String(text))
+      .filter((text) => text.includes('AS "dueOn"'))
+      .join("\n");
+  const settings = { sample: false, issuer: "Invented", instructions: "Pay" };
+  // Each fixture replaces the shared transaction mock, so one at a time.
+  const run = async (f: ReturnType<typeof fixture>) => {
+    expect((await f.service.coachingOverview(token)).kind).toBe("ready");
+    return f;
+  };
+  const off = await run(fixture({ settings: { ...settings, emailOff: true } })),
+    on = await run(fixture({ settings }));
+  expect(months(off)).toContain(
+    "CASE WHEN true THEN i.document->>'dueOn' END AS \"dueOn\"",
+  );
+  expect(months(off)).not.toContain("delivery='sent'");
+  expect(months(on)).toContain(
+    "CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS \"dueOn\"",
+  );
+});

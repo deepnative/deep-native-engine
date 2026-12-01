@@ -155,8 +155,23 @@ export async function start(env: NodeJS.ProcessEnv) {
       env,
       Boolean(settings.hosted),
     );
+    const invoiceSender = !invoiceSettings
+      ? undefined
+      : invoiceSettings.sample
+        ? { send: async () => {} }
+        : settings.emailEndpoint && settings.emailSender && settings.hosted
+          ? azureInvoiceSender(
+              settings.emailEndpoint,
+              settings.emailSender,
+              settings.hosted.managedIdentityClientId,
+            )
+          : undefined;
+    // #910: with no invoice email, overdue counts from the due date alone.
     const invoices = invoiceSettings
-      ? simpleInvoiceStore(pool, invoiceSettings)
+      ? simpleInvoiceStore(pool, {
+          ...invoiceSettings,
+          emailOff: !invoiceSender,
+        })
       : undefined;
     const testEventKey = testProviderEventKey(
       env,
@@ -174,17 +189,7 @@ export async function start(env: NodeJS.ProcessEnv) {
         ? { key: testEventKey, store: testProviderEventStore(pool) }
         : undefined,
       billingProfiles: billingProfileStore(pool),
-      invoiceSender: !invoiceSettings
-        ? undefined
-        : invoiceSettings.sample
-          ? { send: async () => {} }
-          : settings.emailEndpoint && settings.emailSender && settings.hosted
-            ? azureInvoiceSender(
-                settings.emailEndpoint,
-                settings.emailSender,
-                settings.hosted.managedIdentityClientId,
-              )
-            : undefined,
+      invoiceSender,
       ...settings,
       workflowRoot: workflowTestRoot(settings.mode, env.DNE_WORKFLOW_ROOT),
       assignmentEvidence: assignmentEvidenceStore(pool, {
