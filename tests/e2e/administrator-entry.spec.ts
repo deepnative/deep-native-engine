@@ -70,6 +70,8 @@ test.afterEach(async () => {
   expect(await parentCounts()).toEqual(parent);
 });
 test.afterAll(() => control.end());
+const noSideways = (p: Page) =>
+  p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 async function fixture(
   page: Page,
   address = "shi@deepnative.io",
@@ -1389,6 +1391,85 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await coachContext.close();
   }
 });
+test("[L345] ADMINEXP-03/04/05/06 a form left open after the administrator session ended says so, changes nothing, and Enter administration works straight away", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    const expire = () =>
+      pool.query(
+        `WITH a AS (UPDATE administrator_sessions SET created_at=clock_timestamp()-INTERVAL '9 hours',expires_at=clock_timestamp()-INTERVAL '1 minute'
+           WHERE member_id=$1 AND revoked_at IS NULL RETURNING staff_id)
+         UPDATE principals SET expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE id IN (SELECT staff_id FROM a)`,
+        [owner.id],
+      );
+    const giveCoach = async () => {
+      await page.getByLabel("Verified email").fill("coach@example.test");
+      await page.getByLabel("Coach", { exact: true }).check();
+      await page.getByRole("button", { name: "Give role" }).click();
+    };
+    const ended = async () => {
+      await expect(
+        page.getByRole("heading", {
+          name: "Your administrator session has ended",
+          level: 1,
+        }),
+      ).toBeVisible();
+      await expect(page.getByText(/Nothing was changed\./)).toBeVisible();
+      await expect(page.getByText("Your form needs a refresh")).toHaveCount(0);
+    };
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+
+    // ADMINEXP-04: the session expires while Roles is open; the cookie stays.
+    await expire();
+    await giveCoach();
+    await ended();
+    expect(await noSideways(page)).toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath("session-ended.png"),
+      fullPage: true,
+    });
+
+    // ADMINEXP-06: Enter administration ends the expired session itself.
+    await page.getByRole("link", { name: "Open Administration" }).click();
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+
+    // ADMINEXP-03: it expires again and the browser drops its cookie, as at
+    // a natural end; the open form still names the cause.
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+    await expire();
+    await page.context().clearCookies({ name: "dne_staff" });
+    await giveCoach();
+    await ended();
+    expect(
+      (await pool.query("SELECT 1 FROM account_role_events")).rowCount,
+    ).toBe(0);
+
+    // ADMINEXP-05: a student's own form left stale keeps the refresh message.
+    await page.goto(owner.origin + "/account/billing");
+    await page.evaluate(() => {
+      for (const input of document.querySelectorAll<HTMLInputElement>(
+        'input[name="csrf"]',
+      ))
+        input.value = "0".repeat(64);
+    });
+    await page.getByLabel("Invoice recipient name").fill("Invented recipient");
+    await page.getByRole("button", { name: "Save billing details" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Your form needs a refresh" }),
+    ).toBeVisible();
+    await expect(page.getByText("administrator session")).toHaveCount(0);
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
 test("[L282] required names identify learners while legacy work and administrator boundaries stay intact", async ({
   page,
   browser,

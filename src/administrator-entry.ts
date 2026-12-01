@@ -137,7 +137,17 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
           );
           return { kind: "ready" };
         }
-        // Expired sessions require deliberate ending, never silent replacement.
+        // #861 ADMINEXP-06 (owner, 30 November 2026): an expired session for
+        // this sign-in is ended here, so Enter works again. A running one
+        // still has to be ended deliberately, never silently replaced.
+        await tx.query(
+          `UPDATE administrator_sessions a SET revoked_at=clock_timestamp()
+             FROM principals s
+            WHERE s.id=a.staff_id AND a.member_id=$1 AND a.member_token_hash=$2
+              AND a.revoked_at IS NULL
+              AND (a.expires_at<=clock_timestamp() OR s.expires_at<=clock_timestamp())`,
+          [owner.id, cookieHash(memberToken)],
+        );
         const previous = await tx.query(
           "SELECT 1 FROM administrator_sessions WHERE member_id=$1 AND member_token_hash=$2 AND revoked_at IS NULL",
           [owner.id, cookieHash(memberToken)],

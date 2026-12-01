@@ -682,3 +682,43 @@ it("CONSOLEMONTHS-01..03 lists this month, last month and the latest earlier mon
   });
   expect(periods.members[0]!.lastMonth).toBeNull();
 });
+// #861 (owner, 30 November 2026): Enter administration ends an expired
+// session for this sign-in by itself; a running one must still be ended.
+it("ADMINEXP-06 Enter ends this sign-in's expired administrator session and enters again", async () => {
+  const f = await fixture();
+  const first = await entry.enter(f.token);
+  if (first.kind !== "ready" || !first.credential) throw Error("No entry");
+  // A running session is still named and kept.
+  expect(await entry.enter(f.token)).toEqual({ kind: "unended" });
+  expect((await staffEntryStore(pool).admit(first.credential)).kind).toBe(
+    "ready",
+  );
+  // It expires: both the binding and its staff credential reach their end.
+  await pool.query(
+    "UPDATE administrator_sessions SET created_at=clock_timestamp()-INTERVAL '9 hours',expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE member_id=$1",
+    [f.id],
+  );
+  await pool.query(
+    "UPDATE principals SET expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE kind='staff' AND token_hash=$1",
+    [hash(first.credential)],
+  );
+  const second = await entry.enter(f.token);
+  expect(second.kind).toBe("ready");
+  if (second.kind !== "ready" || !second.credential) throw Error("No entry");
+  expect(second.credential).not.toBe(first.credential);
+  expect((await staffEntryStore(pool).admit(second.credential)).kind).toBe(
+    "ready",
+  );
+  expect((await staffEntryStore(pool).admit(first.credential)).kind).toBe(
+    "denied",
+  );
+  // The expired binding is ended, not deleted; one current binding remains.
+  expect(
+    (
+      await pool.query<{ ended: boolean }>(
+        "SELECT revoked_at IS NOT NULL AS ended FROM administrator_sessions WHERE member_id=$1 ORDER BY created_at",
+        [f.id],
+      )
+    ).rows,
+  ).toEqual([{ ended: true }, { ended: false }]);
+});

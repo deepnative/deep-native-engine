@@ -98,6 +98,7 @@ import {
 } from "./hosting-presentation.ts";
 import {
   adminMenuOnEveryPage,
+  administrationEndedBody,
   withAdministration,
 } from "./administration-presentation.ts";
 import { withCurrentPath } from "./navigation-presentation.ts";
@@ -187,6 +188,7 @@ import {
   milestonesPage,
   careerPage,
   errorPage,
+  page,
   localAiLimitPage,
   localAiCeilingPage,
   circleMembershipRecoveryPage,
@@ -395,6 +397,12 @@ const attemptReflectionWritePath =
   /^\/assignments\/attempts\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/reflections\/(?:[1-9]|10)\/(save|delete)$/i;
 const proposalEditPath = /^\/contribute\/([^/]+)\/edit$/;
 const proposalChangesPath = /^\/moderate\/proposals\/([^/]+)\/request-changes$/;
+/** #861: a form posted to administration (`/operator`). */
+const administrationForm = (req: { method: string; path: string }) =>
+  req.method === "POST" && /^\/operator(?:\/|$)/i.test(req.path);
+/** #861 ADMINEXP-03/04: the session ended; nothing was changed. */
+const administrationEnded = () =>
+  page("Administrator session ended", administrationEndedBody);
 function proposalFeedback(body: unknown) {
   const value = (body as Fields | undefined)?.feedback;
   return typeof value === "string" ? value.slice(0, 1000) : "";
@@ -875,12 +883,14 @@ export function app(
     localAi: Boolean(options.localAiControl),
     receipts: Boolean(options.manualObservations),
   });
+  // The staff cookie selects staff pages' credential only here.
+  const staffSelection = options.localStaffEntry === true && mode !== "live";
   app.use((req, res, next) => {
     const session = selectedStaffToken(
       req.path,
       req.headers.cookie,
       token(req.cookies[COOKIE]),
-      options.localStaffEntry === true && mode !== "live",
+      staffSelection,
     );
     if (session === null) {
       res
@@ -1006,6 +1016,17 @@ export function app(
           );
         return;
       }
+      // #861 ADMINEXP-03: an administration form posted after the session
+      // ended; its cookie expired with it, so no administration token is here.
+      if (
+        req.get("origin") === options.origin &&
+        staffSelection &&
+        administrationForm(req) &&
+        staffCookie(req.headers.cookie).kind === "absent"
+      ) {
+        res.status(403).send(administrationEnded());
+        return;
+      }
       res
         .status(403)
         .send(
@@ -1017,6 +1038,24 @@ export function app(
       return;
     }
     next();
+  });
+  // #861 ADMINEXP-04: the cookie is still here but the session it names was
+  // ended or has expired. Say so before any form checks its own fields.
+  app.use((req, res, next) => {
+    if (
+      !options.staffEntry ||
+      !staffSelection ||
+      !administrationForm(req) ||
+      staffCookie(req.headers.cookie).kind !== "value"
+    )
+      return next();
+    options.staffEntry.admit(res.locals.token as string).then(
+      (admitted) =>
+        admitted.kind === "denied"
+          ? void res.status(403).send(administrationEnded())
+          : next(),
+      () => next(),
+    );
   });
   app.get("/readiness", (_req, res) => res.send(readinessPage(mode, adapters)));
   app.get("/terms", (_req, res) => res.send(termsPage()));

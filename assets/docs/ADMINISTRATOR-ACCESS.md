@@ -9,7 +9,9 @@ Only verified member identities holding the stored **admin** role may enter admi
 3. Use **Courses and invoices** to compose the already-supported course bundle proposals. Member acceptance, invoice state and access remain distinct; entering administration creates no proposal, enrollment, invoice or charge.
 4. **End administration for this sign-in** revokes its bindings. Signing out of the member account also makes its old administrator credentials unusable, including copied old cookies. A new email sign-in requires deliberate new administrator entry; authority is never silently renewed.
 
-If entry cannot be confirmed, no credential is returned and no operation is automatically replayed. Inspect the current administration page. End the uncertain session deliberately before entering again. Database/network failure is not proof of rollback. Real owner inbox verification and hosted acceptance must be observed separately from invented local tests.
+If entry cannot be confirmed, no credential is returned and no operation is automatically replayed. Inspect the current administration page. End the uncertain session deliberately before entering again.
+
+**When the session has ended ([#861](https://github.com/deepnative/deep-native-engine/issues/861), owner decision of 30 November 2026).** A form on an administration page (`/operator`) submitted after the session ended, whether the browser has dropped the staff cookie at the natural end or the cookie is still there but its session expired or was ended, gets one page: **Your administrator session has ended**, nothing was changed, with **Open Administration**. It comes before any form's own checks, so coaching, invoice and role forms all say the same; a still-current session goes through, and a session check that can't be read leaves the form to answer. A student's own stale form keeps the existing refresh message. **Enter administration** now ends this sign-in's expired session by itself and enters, so there is no Enter, refusal, End, Enter loop; a session that is still running (for example, an entry whose confirmation was lost) must still be ended deliberately first. Database/network failure is not proof of rollback. Real owner inbox verification and hosted acceptance must be observed separately from invented local tests.
 
 ## Enforcement and preservation
 
@@ -28,5 +30,9 @@ Local test/rehearsal setup explicitly models verified synthetic authority in new
 | ADMINONLY03 legacy/revoked/expired denial and serialization     | staff-entry unit, native administrator-entry, shared authorization regressions, browsers L270–L271 |
 | ADMINONLY04 retained learner identity/work and signout          | native administrator-entry, browsers L269/L271                                                     |
 | ADMINONLY05 unknown transaction outcome and deliberate recovery | entry/route unit tests, native administrator-entry, browser L272                                   |
+| ADMINEXP-03 stale form after the cookie expired names the cause | `tests/unit/app.test.ts`, browser L345                                                             |
+| ADMINEXP-04 the same on coaching, invoice and role forms        | `tests/unit/app.test.ts`, `tests/unit/coaching-routes.test.ts`, browser L345                       |
+| ADMINEXP-05 a student's stale form keeps the refresh message    | `tests/unit/app.test.ts`, browser L345                                                             |
+| ADMINEXP-06 Enter ends an expired session by itself             | `tests/unit/administrator-entry.test.ts`, native administrator-entry, browser L345                 |
 
 These are executable scenario mappings, not a claim that a particular revision has passed or deployed. Consult issue565's original verification and release evidence. Console570 and billing profiles571 are separate dependent features. Payable invoices, invoice email, payments, new providers and qualified/full-MVP acceptance remain outside this slice.

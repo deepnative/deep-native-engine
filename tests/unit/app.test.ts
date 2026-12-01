@@ -8335,3 +8335,99 @@ it("MARKET-04 a local preview without signup asks nothing about country", async 
   expect(home.text).not.toContain("signup_country");
   expect(home.text).not.toContain("Country where you live");
 });
+// #861 (owner, 30 November 2026): a form left open on an administration page
+// after the administrator session ended names the cause and changes nothing.
+it("ADMINEXP-03/04/05 a stale administration form says the session ended; a student's stale form keeps the refresh message", async () => {
+  const member = "a".repeat(64),
+    staffToken = "b".repeat(64),
+    secret = "stale-admin-secret";
+  const admit = vi.fn(async () => ({ kind: "denied" as const }));
+  const grant = vi.fn(async () => ({ kind: "ready" as const }));
+  const agent = await managedAgent(
+    app(storage(), {
+      origin,
+      secret,
+      localStaffEntry: true,
+      staffEntry: { admit } as never,
+      roleAdmin: {
+        roles: vi.fn(),
+        grant,
+        remove: vi.fn(),
+        lookup: vi.fn(),
+        learnerCoaches: vi.fn(),
+        setCoaches: vi.fn(),
+        changes: vi.fn(),
+      } as never,
+    }),
+  );
+  const post = (path: string, cookie: string, csrfFor: string) =>
+    agent
+      .post(path)
+      .set("Host", host)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .type("form")
+      .send({
+        csrf: csrf(csrfFor, secret),
+        email: "x@example.test",
+        coach: "yes",
+      });
+  const ended = (text: string) => {
+    expect(text).toContain("<h1>Your administrator session has ended</h1>");
+    expect(text).toContain("Nothing was changed.");
+    expect(text).toContain(
+      '<a class="button" href="/admin">Open Administration</a>',
+    );
+    expect(text).not.toContain("Your form needs a refresh");
+  };
+  // ADMINEXP-03: the administration cookie expired with the session, so the
+  // form's token no longer matches anything this browser holds.
+  for (const path of [
+    "/operator/roles/grant",
+    "/operator/coaching/11111111-1111-4111-8111-111111111111/rate",
+    "/operator/invoices/11111111-1111-4111-8111-111111111111/payment",
+  ]) {
+    const res = await post(path, `${COOKIE}=${member}`, staffToken).expect(403);
+    ended(res.text);
+  }
+  // ADMINEXP-04: the cookie is still here but its session was ended.
+  for (const path of [
+    "/operator/roles/grant",
+    "/operator/coaching/11111111-1111-4111-8111-111111111111/rate",
+    "/operator/invoices/11111111-1111-4111-8111-111111111111/payment",
+  ]) {
+    const res = await post(
+      path,
+      `${COOKIE}=${member}; dne_staff=${staffToken}`,
+      staffToken,
+    ).expect(403);
+    ended(res.text);
+  }
+  expect(admit).toHaveBeenCalledWith(staffToken);
+  expect(grant).not.toHaveBeenCalled();
+  // A current session goes through; an unreadable check leaves it to the form.
+  for (const kind of ["ready", "unavailable"] as const) {
+    admit.mockResolvedValueOnce({ kind } as never);
+    await post(
+      "/operator/roles/grant",
+      `${COOKIE}=${member}; dne_staff=${staffToken}`,
+      staffToken,
+    ).expect(303);
+  }
+  expect(grant).toHaveBeenCalledTimes(2);
+  // A staff cookie with a stale form token is not an ended session.
+  const stale = await post(
+    "/operator/roles/grant",
+    `${COOKIE}=${member}; dne_staff=${staffToken}`,
+    "c".repeat(64),
+  ).expect(403);
+  expect(stale.text).toContain("Your form needs a refresh");
+  // ADMINEXP-05: a student's own stale form keeps the refresh message.
+  const own = await post(
+    "/account/billing",
+    `${COOKIE}=${member}`,
+    staffToken,
+  ).expect(403);
+  expect(own.text).toContain("Your form needs a refresh");
+  expect(own.text).not.toContain("administrator session");
+});

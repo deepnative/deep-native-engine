@@ -125,3 +125,14 @@ export function adminMenuOnEveryPage(
   }
   next();
 }
+
+/**
+ * #861 ADMINEXP-02..04 (owner, 30 November 2026): what an administration form
+ * posted after the administrator session ended says. Nothing was changed.
+ */
+export const ADMINISTRATION_ENDED_TITLE =
+  "Your administrator session has ended";
+export const administrationEndedText =
+  'Nothing was changed. An administrator session lasts up to eight hours, or until it is ended. Open <a href="/admin">Administration</a>, choose Enter administration, then open the page again and resubmit.';
+/** ADMINEXP-03/04: the whole page, for `/operator` forms refused before any route. */
+export const administrationEndedBody = `<section class="error-page"><h1>${ADMINISTRATION_ENDED_TITLE}</h1><p class="lead">${administrationEndedText}</p><a class="button" href="/admin">Open Administration</a></section>`;

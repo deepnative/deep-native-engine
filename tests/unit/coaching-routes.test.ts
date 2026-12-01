@@ -2338,7 +2338,7 @@ it("ADMINEXP-02 says the administrator session ended when a coaching action is r
   });
   expect(r.status).toBe(403);
   expect(r.text).toContain(
-    'Your administrator session has ended or was not entered. Open <a href="/admin">Administration</a>, end the earlier session if it asks you to, then enter administration and try again.',
+    'Your administrator session has ended. Nothing was changed. An administrator session lasts up to eight hours, or until it is ended. Open <a href="/admin">Administration</a>, choose Enter administration, then open the page again and resubmit.',
   );
   expect(r.text).not.toContain("Check the period");
 });
