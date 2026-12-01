@@ -699,16 +699,21 @@ export function mountCoachingRoutes(
       // PERIOD832-02: once periods have started, the student picks one of
       // them; before that, a calendar month as before. #902 WEEK-01/02: a
       // year first, then one of its started weeks or periods.
-      const choices = [
-        ...(period && !v.periods.some((p) => p.key === period.key)
-          ? [period]
-          : []),
-        ...v.periods,
-      ];
-      const weekly = choices.every((p) => p.days === 7),
+      // #909 PICKROW-01: one dropdown, its periods grouped by year (newest
+      // first), and one button, on a single row.
+      const listed = v.periodGroups.flatMap((g) => g.periods),
+        all = [
+          ...(period && !listed.some((p) => p.key === period.key)
+            ? [period]
+            : []),
+          ...listed,
+        ];
+      const weekly = all.every((p) => p.days === 7),
         noun = weekly ? "week" : "period";
+      const option = (p: (typeof all)[number]) =>
+        `<option value="${p.key}"${p.key === v.month ? " selected" : ""}>${p.key.length === 10 ? rangeLabel(p.start, p.end) : periodLabel(p)}${p.key === v.current?.key ? " (current)" : ""}</option>`;
       const picker = periodic
-        ? `<div class="period-pickers"><form class="period-picker" method="get" action="${base}"><label>Year<select name="year">${v.years.map((y) => `<option value="${y}"${y === v.year ? " selected" : ""}>${y}</option>`).join("")}</select></label><button class="secondary">Show ${noun}s</button></form><form class="period-picker" method="get" action="${base}"><label>${weekly ? "Week" : "Billing period"}<select name="month">${choices.map((p) => `<option value="${p.key}"${p.key === v.month ? " selected" : ""}>${p.key.length === 10 ? rangeLabel(p.start, p.end) : periodLabel(p)}${p.key === v.current?.key ? " (current)" : ""}</option>`).join("")}</select></label><button class="secondary">Open ${noun}</button></form></div>`
+        ? `<form class="period-picker period-row" method="get" action="${base}"><label>${weekly ? "Week" : "Billing period"}<select name="month">${all.length > listed.length ? option(all[0]!) : ""}${v.periodGroups.map((g) => `<optgroup label="${g.year}">${g.periods.map(option).join("")}</optgroup>`).join("")}</select></label><button class="secondary">Open ${noun}</button></form>`
         : monthNav(base, v.month.slice(0, 7), v.today);
       // #844 STUDENT-01/PLAIN-01: the rate is stated once, in Next step for
       // the student and in the Hourly rate card for the administrator.

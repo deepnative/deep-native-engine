@@ -386,6 +386,7 @@ const overview = {
   billing: { schedules: [], version: 0, nextStart: null },
   // #902/#904: no started periods and no billing item set.
   years: [],
+  periodGroups: [],
   year: 2026,
   current: null,
   billingItem: { item: "Coaching services", revision: 0 },

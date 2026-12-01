@@ -2469,19 +2469,24 @@ td code {
 .period-picker + h2 {
   margin-top: 32px;
 }
-/* #902 WEEK-01: the year, then one of its weeks, side by side when they fit. */
-.period-pickers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-}
-.period-pickers .period-picker {
+/* #909 PICKROW-01: one dropdown and its button on one row; the button sits
+   on the dropdown's line and wraps under it only when the row is too narrow. */
+.period-row {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 12px;
+  margin-block: 20px 8px;
 }
-.period-pickers + h2 {
+.period-row label {
+  flex: 1 1 180px;
+  max-width: 360px;
+  min-width: 0;
+}
+.period-row select {
+  width: 100%;
+}
+.period-row + h2 {
   margin-top: 32px;
 }
 /* #903 REQBILL-03: what My account still needs before a request. */

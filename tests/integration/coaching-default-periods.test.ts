@@ -106,12 +106,12 @@ it("WEEK-01 a new student with no setting opens Coaching on the current company-
   const years = Array.from({ length: year - 2025 }, (_, i) => 2026 + i);
   expect(own.years).toEqual(years);
   const page = (await get("/account/coaching", m.token)).text;
+  // #909 PICKROW-01: one dropdown, grouped by year with the newest first.
   expect(page).toContain(
-    `<label>Year<select name="year">${years.map((y) => `<option value="${y}"${y === year ? " selected" : ""}>${y}</option>`).join("")}</select></label><button class="secondary">Show periods</button>`,
+    `<label>Billing period<select name="month"><optgroup label="${year}"><option value="${current}" selected>${rangeLabel(current, addDays(current, 13))} (current)</option>`,
   );
-  expect(page).toContain(
-    `<label>Billing period<select name="month"><option value="${current}" selected>${rangeLabel(current, addDays(current, 13))} (current)</option>`,
-  );
+  for (const y of years) expect(page).toContain(`<optgroup label="${y}">`);
+  expect(page).not.toContain('name="year"');
   expect(page).toContain(
     "You report your hours for each two weeks, Sunday to Saturday",
   );
@@ -159,7 +159,11 @@ it("WEEK-02 picking a year lists only that year's started periods; a year with n
   expect(shown.month).toBe(shown.periods[0]!.key);
   const page = await get("/account/coaching?year=2026", m.token);
   expect(page.status).toBe(200);
-  expect(page.text).toContain('<option value="2026" selected>2026</option>');
+  // #909: old ?year= links still open that year's latest started period,
+  // selected inside its year group.
+  expect(page.text).toMatch(
+    /<optgroup label="2026"><option value="2026-\d\d-\d\d" selected>/,
+  );
   for (const refused of [String(year + 1), "2025", "26"])
     expect(
       (await get(`/account/coaching?year=${refused}`, m.token)).status,
