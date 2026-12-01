@@ -111,6 +111,8 @@ function studentPage(
   chosen: NonNullable<AdministratorConsole["selected"]>,
   coachCard: string,
   menu: string,
+  /** #910: invoice email is set up; otherwise invoices carry no Sent word. */
+  email = true,
 ) {
   const group = (title: string, items: string[]) =>
     items.length
@@ -129,7 +131,7 @@ function studentPage(
       "Invoices",
       chosen.invoices.map(
         (i) =>
-          `<a href="/operator/invoices/${escape(i.id)}">${escape(shortInvoiceNumber(i.number))}</a> · ${cad(Number(i.totalCents))} · ${i.delivery === "sent" ? "Sent" : "Not sent"}`,
+          `<a href="/operator/invoices/${escape(i.id)}">${escape(shortInvoiceNumber(i.number))}</a> · ${cad(Number(i.totalCents))}${email ? ` · ${i.delivery === "sent" ? "Sent" : "Not sent"}` : ""}`,
       ),
     );
   return `<div class="portal-page student-page">${menu}<h1>${named(chosen.member.displayName)}</h1><p class="page-kind">Student</p>${coachCard}<section class="portal-card" aria-labelledby="student-courses"><h2 id="student-courses">Courses</h2>${records ? `<div class="portal-columns">${records}</div>` : "<p>No course enrollment, bundle or course invoice yet.</p>"}<p>Billing is switched off on this site.</p></section><p class="back-link"><a href="/operator">All students</a></p></div>`;
@@ -153,6 +155,8 @@ export function mountAdministratorEntry(
     simpleInvoices?: unknown;
     roleAdmin?: AccountRoleAdmin;
     administratorDiagnostics?: Pick<AdministratorDiagnostics, "work">;
+    /** #910: whether invoice email is set up; only its presence is read. */
+    invoiceSender?: unknown;
   },
   workQueues?: WorkQueueTools,
 ) {
@@ -250,7 +254,7 @@ export function mountAdministratorEntry(
       return res.send(
         page(
           chosen.member.displayName ?? "Student",
-          studentPage(chosen, coachCard, menu),
+          studentPage(chosen, coachCard, menu, Boolean(options.invoiceSender)),
         ),
       );
     // WAITWORK-08: a failed read says so, never shows zero, and keeps the page.

@@ -177,7 +177,14 @@ function fixture(
   mountCoachingRoutes(
     app,
     disabled ? undefined : (service as unknown as SimpleInvoiceStore),
-    { origin, secret, billingProfiles: profiles, ...extra },
+    // #910: invoice email is set up unless a test says otherwise.
+    {
+      origin,
+      secret,
+      billingProfiles: profiles,
+      invoiceSender: { send: async () => {} },
+      ...extra,
+    },
     student,
   );
   const get = (path: string) => withLoopback(app, (s) => request(s).get(path));
@@ -4356,4 +4363,45 @@ it("ITEM-05 the issue forms prefill the student's billing item and the line desc
     ).status,
   ).toBe(422);
   expect(draft).toHaveBeenCalledTimes(1);
+});
+// #910 NOEMAILUI-03: while invoice email is not set up, the dashboard and the
+// student's page say nothing about sending invoices.
+it("NOEMAILUI-03 with no sender the coaching dashboard and student page show no delivery wording", async () => {
+  const consoleRead = vi.fn().mockResolvedValue(
+    ready({
+      selected: {
+        member: { id },
+        enrollments: [],
+        plans: [],
+        invoices: [
+          {
+            id,
+            number: "DN-2026-0007",
+            totalCents: "100",
+            delivery: "not_sent",
+          },
+        ],
+      },
+    }),
+  );
+  const f = fixture(
+    false,
+    { administratorEntry: { console: consoleRead } },
+    { invoiceSender: undefined },
+  );
+  f.service.adminOverview.mockResolvedValue(noMembers());
+  const board = (await f.get("/operator/coaching?month=2026-09")).text;
+  expect(board).toContain(
+    "<div><dt>Invoiced</dt><dd>CAD 1,234.56</dd><p>on this month’s invoices</p></div>",
+  );
+  expect(board).toContain(
+    '<td role="cell" data-label="Status">Invoiced</td><td role="cell" data-label="Balance">CAD 110.00</td>',
+  );
+  for (const word of ["Invoice email", "not yet sent", "All sent", "Not sent"])
+    expect(board).not.toContain(word);
+  const page = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(page).toContain(
+    `<a href="/operator/invoices/${id}">DN-2026-0007</a> · CAD 1.00</li>`,
+  );
+  expect(page).not.toContain("Not sent");
 });

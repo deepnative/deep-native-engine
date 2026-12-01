@@ -100,14 +100,15 @@ export const INVOICE_VIEWS: readonly InvoiceView[] = [
 /**
  * #856: a sent, unpaid, real invoice past its due date (Toronto). An invoice
  * with no due date, a sample, or one not yet sent is never overdue.
+ * #910 (owner, 1 December 2026): while invoice email is not set up
+ * (`unsent`), the student sees the invoice from issue, so it is overdue from
+ * its due date whatever its delivery state.
  */
-const overdueSql = (t: string) =>
-  `(${t}voided_at IS NULL AND NOT ${t}sample AND ${t}total_cents-${t}paid_cents>0 AND ${t}delivery='sent' AND COALESCE((${t}document->>'dueOn')::date<toronto_today(),false))`;
-const overdueDaysSql = (t: string) =>
-  `CASE WHEN ${overdueSql(t)} THEN toronto_today()-(${t}document->>'dueOn')::date END`;
+const overdueSql = (t: string, unsent = false) =>
+  `(${t}voided_at IS NULL AND NOT ${t}sample AND ${t}total_cents-${t}paid_cents>0 AND ${unsent ? "" : `${t}delivery='sent' AND `}COALESCE((${t}document->>'dueOn')::date<toronto_today(),false))`;
+const overdueDaysSql = (t: string, unsent = false) =>
+  `CASE WHEN ${overdueSql(t, unsent)} THEN toronto_today()-(${t}document->>'dueOn')::date END`;
 // Fixed SQL conditions per view; request input only chooses among them.
-const OVERDUE_SQL = overdueSql("i."),
-  OVERDUE_DAYS_SQL = overdueDaysSql("i.");
 const UNPAID_SQL = "i.voided_at IS NULL AND i.total_cents-i.paid_cents>0",
   NOT_SENT_SQL =
     "i.voided_at IS NULL AND i.delivery IN ('not_sent','sending','unconfirmed')",
@@ -116,7 +117,7 @@ const UNPAID_SQL = "i.voided_at IS NULL AND i.total_cents-i.paid_cents>0",
 const VIEW_SQL: Record<InvoiceView, string> = {
   all: "true",
   unpaid: UNPAID_SQL,
-  overdue: OVERDUE_SQL,
+  overdue: overdueSql("i."),
   "not-sent": NOT_SENT_SQL,
   paid: PAID_SQL,
   void: VOID_SQL,
@@ -212,6 +213,8 @@ export interface InvoiceSettings {
   instructions: string;
   /** ISSUER-02: configured invoices only; samples keep an invented typed tax. */
   tax?: InvoiceTax;
+  /** #910: no invoice sender, so overdue counts from the due date alone. */
+  emailOff?: boolean;
 }
 const fail = (kind: InvoiceFailure["kind"]): InvoiceFailure => ({ kind });
 async function utcToday(tx: PracticeTransaction) {
@@ -379,6 +382,12 @@ function withoutDefaultTerms<T extends { terms?: PaymentTerms }>(input: T) {
 }
 
 export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
+  // #910: the overdue rule for this service, fixed when the store starts.
+  const unsent = settings.emailOff === true,
+    OVERDUE_SQL = overdueSql("i.", unsent),
+    OVERDUE_DAYS_SQL = overdueDaysSql("i.", unsent),
+    viewSql = (view: InvoiceView) =>
+      view === "overdue" ? OVERDUE_SQL : VIEW_SQL[view];
   async function run<T>(
     token: string,
     admin: boolean,
@@ -1058,8 +1067,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                      WHERE s.owner_id=m.owner_id AND s.month=m.month AND s.revision=m.submitted_revision) AS "submittedCents",
                     m.invoice_id AS "invoiceId",i.total_cents::text AS "totalCents",
                     i.paid_cents::text AS "paidCents",i.refunded_cents::text AS "refundedCents",i.voided_at IS NOT NULL AS voided,
-                    CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS "dueOn",
-                    COALESCE(${overdueSql("i.")},false) AS overdue,
+                    CASE WHEN ${unsent ? "true" : "i.delivery='sent'"} THEN i.document->>'dueOn' END AS "dueOn",
+                    COALESCE(${OVERDUE_SQL},false) AS overdue,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered,
                     m.return_reason AS "returnReason",
@@ -2194,7 +2203,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         const invoices = (
           await tx.query<StoredInvoice>(
             // #863 STUDUE-03: overdue as staff see it, without the day count.
-            `SELECT ${invoiceColumns},${overdueDaysSql("")} AS "overdueDays" FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
+            `SELECT ${invoiceColumns},${overdueDaysSql("", unsent)} AS "overdueDays" FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
             [actor],
           )
         ).rows.map(decodeInvoice);
@@ -2257,7 +2266,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                COALESCE((i.document->>'sample')::boolean,false) AS sample,
                i.document->>'dueOn' AS "dueOn",${OVERDUE_DAYS_SQL} AS "overdueDays"
              FROM simple_invoices i LEFT JOIN learners l ON l.id=i.owner_id
-             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${VIEW_SQL[view]} ORDER BY i.created_at DESC,i.id DESC LIMIT ${INVOICE_PAGE} OFFSET $2`,
+             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${viewSql(view)} ORDER BY i.created_at DESC,i.id DESC LIMIT ${INVOICE_PAGE} OFFSET $2`,
             [ownerId ?? null, (page - 1) * INVOICE_PAGE],
           )
         ).rows;
@@ -2741,7 +2750,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (!admin) await owner(tx, actor);
         const row = (
           await tx.query<StoredInvoice>(
-            `SELECT ${invoiceColumns},owner_id AS "ownerId",${overdueDaysSql("")} AS "overdueDays" FROM simple_invoices WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR SHARE`,
+            `SELECT ${invoiceColumns},owner_id AS "ownerId",${overdueDaysSql("", unsent)} AS "overdueDays" FROM simple_invoices WHERE id=$1 AND ($2::boolean OR owner_id=$3) FOR SHARE`,
             [id, admin, actor],
           )
         ).rows[0];
