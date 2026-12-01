@@ -412,3 +412,36 @@ it("FRICTION-06 staff sign-in shows member tools only to an active member", asyn
     "/account/sign-out",
   );
 });
+// #872 ADMINNAV-02 (owner, 30 November 2026): "Sign out of staff tools" ends
+// an administrator's session on the server and returns to Administration.
+it("ADMINNAV-02 signing out of staff tools ends this sign-in's administrator session", async () => {
+  const end = vi.fn(async () => ({ kind: "ready" as const }));
+  await fixture({
+    administratorEntry: { end, status: vi.fn(), enter: vi.fn() } as never,
+  });
+  const signOut = () => {
+    const nonce = entryNonce(secret);
+    return request(server)
+      .post("/staff/sign-out")
+      .set("Host", host)
+      .set("Origin", origin)
+      .set(
+        "Cookie",
+        `${COOKIE}=${legacy}; dne_staff=${credential}; dne_staff_entry=${nonce}`,
+      )
+      .type("form")
+      .send({ csrf: entryCsrf(nonce, secret) });
+  };
+  const out = await signOut().expect(303);
+  expect(out.headers.location).toBe("/admin");
+  expect(end).toHaveBeenCalledWith(legacy);
+  expect(String(out.headers["set-cookie"])).toContain("dne_staff=signed-out");
+  // Not an administrator: the local sign-out, as before.
+  end.mockResolvedValueOnce({ kind: "denied" } as never);
+  const local = await signOut().expect(303);
+  expect(local.headers.location).toBe("/staff/sign-in");
+  // An unconfirmed end keeps the cookie and says access is unavailable.
+  end.mockRejectedValueOnce(Error("private database failure"));
+  const failed = await signOut().expect(503);
+  expect(failed.headers["set-cookie"]).toBeUndefined();
+});

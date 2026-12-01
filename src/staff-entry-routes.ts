@@ -1,9 +1,11 @@
-import { hostingText } from "./hosting-presentation.ts";
+import { hostedSite, hostingText } from "./hosting-presentation.ts";
+import { hiddenOnHostedSite } from "./hosted-staff-flows.ts";
 import type { Express, Request, Response } from "express";
 import type { ApplicationMode } from "./adapters.ts";
 import type { StaffRole } from "./authorization.ts";
 import type { StaffEntryStore } from "./staff-entry.ts";
-import { COOKIE, COOKIE_OPTIONS } from "./session.ts";
+import { COOKIE, COOKIE_OPTIONS, token } from "./session.ts";
+import type { AdministratorEntry } from "./administrator-entry.ts";
 import {
   STAFF_COOKIE,
   ENTRY_COOKIE,
@@ -222,7 +224,11 @@ function moreTools(tools: StaffTools) {
   return (
     groups
       .map(([title, choices]) => {
-        const available = choices.filter(([enabled]) => enabled);
+        // #860 STAFFHIDE-02: the hosted site links none of the hidden flows.
+        const available = choices.filter(
+          ([enabled, url]) =>
+            enabled && !(hostedSite() && hiddenOnHostedSite(url)),
+        );
         return available.length
           ? `<section class="admin-section"><h2>${title}</h2><ul class="more-tools">${available.map(([, url, label]) => `<li><a href="${escape(url)}">${escape(label)}</a></li>`).join("")}</ul></section>`
           : "";
@@ -356,21 +362,27 @@ export function mountStaffEntryRoutes(
     secret: string;
     mode?: ApplicationMode;
     localStaffEntry?: boolean;
+    /** #872 ADMINNAV-02: signing out of staff tools ends administration too. */
+    administratorEntry?: Pick<AdministratorEntry, "end">;
   },
   tools: StaffTools,
 ) {
   const fail = (res: Response, status: number) =>
-    res.status(status).send(
-      page(
-        "Staff access unavailable",
-        `<section class="reading"><h1>Staff access unavailable</h1><p>This request could not establish current ${hostingText("local staff", "staff")} access. Open a fresh sign-in form. Nothing was renewed or replayed.</p>${portalActions(
-          [
-            ["/staff/sign-in", "Open staff sign-in"],
-            ["/learn", "Your learning space"],
-          ],
-        )}</section>`,
-      ),
-    );
+    res
+      .status(status)
+      .send(
+        page(
+          "Staff access unavailable",
+          `<section class="reading"><h1>Staff access unavailable</h1><p>This request could not establish current ${hostingText("local staff", "staff")} access. Open a fresh sign-in form. Nothing was renewed or replayed.</p>${portalActions(
+            [
+              hostedSite()
+                ? ["/admin", "Administration"]
+                : ["/staff/sign-in", "Open staff sign-in"],
+              ["/learn", "Your learning space"],
+            ],
+          )}</section>`,
+        ),
+      );
   const cookies = (req: Request) => ({
     staff: staffCookie(req.headers.cookie),
     nonce: uniqueCookie(req.headers.cookie, ENTRY_COOKIE),
@@ -440,8 +452,17 @@ export function mountStaffEntryRoutes(
       return fail(res, 503);
     }
   });
-  app.post("/staff/sign-out", (req, res) => {
+  app.post("/staff/sign-out", async (req, res) => {
     if (!integrity(req, ["csrf"])) return fail(res, 403);
+    // #872 ADMINNAV-02: an administrator's sign-out ends this sign-in's
+    // administrator session on the server, then returns to Administration.
+    // An account that isn't an administrator keeps the local sign-out.
+    const ended = options.administratorEntry
+      ? await options.administratorEntry
+          .end(token(req.cookies[COOKIE]))
+          .catch(() => ({ kind: "unavailable" as const }))
+      : undefined;
+    if (ended?.kind === "unavailable") return fail(res, 503);
     res.cookie(STAFF_COOKIE, SIGNED_OUT, {
       ...COOKIE_OPTIONS,
       secure: new URL(options.origin).protocol === "https:",
@@ -452,7 +473,10 @@ export function mountStaffEntryRoutes(
       sameSite: "strict",
       secure: new URL(options.origin).protocol === "https:",
     });
-    return res.redirect(303, "/staff/sign-in");
+    return res.redirect(
+      303,
+      ended?.kind === "ready" || hostedSite() ? "/admin" : "/staff/sign-in",
+    );
   });
   app.get("/staff", async (req, res) => {
     const selected = cookies(req).staff;
@@ -463,11 +487,14 @@ export function mountStaffEntryRoutes(
       const result = await store?.admit(credential);
       if (!result || result.kind !== "ready")
         return fail(res, result?.kind === "denied" ? 403 : 503);
+      // #860: the hosted site has no staff credential sign-in to offer.
       const session = `${signout(issueNonce(res))}<p>Staff signout affects this browser only. Your learning account and saved progress remain.</p>${portalActions(
-        [
-          ["/learn", "Your learning space"],
-          ["/staff/sign-in", "Use another staff credential"],
-        ],
+        hostedSite()
+          ? [["/learn", "Your learning space"]]
+          : [
+              ["/learn", "Your learning space"],
+              ["/staff/sign-in", "Use another staff credential"],
+            ],
       )}`;
       const body =
         result.role === "platform_admin"

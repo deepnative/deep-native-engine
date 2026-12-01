@@ -87,6 +87,7 @@ import {
 } from "../support/loopback-server.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import type { MemberEmailAccess } from "../../src/member-email-access.ts";
+import { entryNonce, entryCsrf } from "../../src/staff-entry-integrity.ts";
 import type { LearningWorkspaceStore } from "../../src/learning-workspace-store.ts";
 import { contributionMetrics } from "../../src/contribution-metrics.ts";
 import type { LearningWorkspacePublicationStore } from "../../src/learning-workspace-publication.ts";
@@ -4157,13 +4158,21 @@ it("requires confirmation and deletes only the current learner before clearing i
   const files = evidenceStorage(),
     { agent, csrf } = await client(files);
   active();
-  await agent
+  const unconfirmed = await agent
     .post("/delete")
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
     .send({ csrf })
     .expect(422);
+  // #867 WORDING-02: the refusal names where the confirmation box is now
+  // and returns there.
+  expect(unconfirmed.text).toContain(
+    "Check the confirmation box under Your data on My account before deleting this preview.",
+  );
+  expect(unconfirmed.text).toContain(
+    '<a class="button" href="/account#your-data">Return to My account</a>',
+  );
   expect(db.remove).not.toHaveBeenCalled();
   const deleted = await agent
     .post("/delete")
@@ -8335,4 +8344,336 @@ it("MARKET-04 a local preview without signup asks nothing about country", async 
   const home = await agent.get("/").set("Host", host).expect(200);
   expect(home.text).not.toContain("signup_country");
   expect(home.text).not.toContain("Country where you live");
+});
+// #861 (owner, 30 November 2026): a form left open on an administration page
+// after the administrator session ended names the cause and changes nothing.
+it("ADMINEXP-03/04/05 a stale administration form says the session ended; a student's stale form keeps the refresh message", async () => {
+  const member = "a".repeat(64),
+    staffToken = "b".repeat(64),
+    secret = "stale-admin-secret";
+  const admit = vi.fn(async () => ({ kind: "denied" as const }));
+  const grant = vi.fn(async () => ({ kind: "ready" as const }));
+  const server = await listenLoopback(
+    app(storage(), {
+      origin,
+      secret,
+      localStaffEntry: true,
+      staffEntry: { admit } as never,
+      roleAdmin: {
+        roles: vi.fn(),
+        grant,
+        remove: vi.fn(),
+        lookup: vi.fn(),
+        learnerCoaches: vi.fn(),
+        setCoaches: vi.fn(),
+        changes: vi.fn(),
+      } as never,
+    }),
+  );
+  managedServers.push(server);
+  const post = (path: string, cookie: string, csrfFor: string) =>
+    request(server)
+      .post(path)
+      .set("Host", host)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .type("form")
+      .send({
+        csrf: csrf(csrfFor, secret),
+        email: "x@example.test",
+        coach: "yes",
+      });
+  const ended = (text: string) => {
+    expect(text).toContain("<h1>Your administrator session has ended</h1>");
+    expect(text).toContain("Nothing was changed.");
+    expect(text).toContain(
+      '<a class="button" href="/admin">Open Administration</a>',
+    );
+    expect(text).not.toContain("Your form needs a refresh");
+  };
+  // ADMINEXP-03: the administration cookie expired with the session, so the
+  // form's token no longer matches anything this browser holds.
+  for (const path of [
+    "/operator/roles/grant",
+    "/operator/coaching/11111111-1111-4111-8111-111111111111/rate",
+    "/operator/invoices/11111111-1111-4111-8111-111111111111/payment",
+  ]) {
+    const res = await post(path, `${COOKIE}=${member}`, staffToken).expect(403);
+    ended(res.text);
+    expect(res.headers["set-cookie"]).toBeUndefined();
+  }
+  // ADMINEXP-04: the cookie is still here but its session was ended.
+  for (const path of [
+    "/operator/roles/grant",
+    "/operator/coaching/11111111-1111-4111-8111-111111111111/rate",
+    "/operator/invoices/11111111-1111-4111-8111-111111111111/payment",
+  ]) {
+    const res = await post(
+      path,
+      `${COOKIE}=${member}; dne_staff=${staffToken}`,
+      staffToken,
+    ).expect(403);
+    ended(res.text);
+    // The dead cookie is replaced, so Administration offers Enter again.
+    expect(String(res.headers["set-cookie"])).toContain("dne_staff=signed-out");
+  }
+  expect(admit).toHaveBeenCalledWith(staffToken);
+  expect(grant).not.toHaveBeenCalled();
+  // A current session goes through; an unreadable check leaves it to the form.
+  for (const kind of ["ready", "unavailable"] as const) {
+    admit.mockResolvedValueOnce({ kind } as never);
+    await post(
+      "/operator/roles/grant",
+      `${COOKIE}=${member}; dne_staff=${staffToken}`,
+      staffToken,
+    ).expect(303);
+  }
+  expect(grant).toHaveBeenCalledTimes(2);
+  // A staff cookie with a stale form token is not an ended session.
+  const stale = await post(
+    "/operator/roles/grant",
+    `${COOKIE}=${member}; dne_staff=${staffToken}`,
+    "c".repeat(64),
+  ).expect(403);
+  expect(stale.text).toContain("Your form needs a refresh");
+  // ADMINEXP-05: a student's own stale form keeps the refresh message.
+  const own = await post(
+    "/account/billing",
+    `${COOKIE}=${member}`,
+    staffToken,
+  ).expect(403);
+  expect(own.text).toContain("Your form needs a refresh");
+  expect(own.text).not.toContain("administrator session");
+});
+// #872 ADMINNAV-03: after End administration the staff cookie says
+// signed-out; administration pages point to Enter administration.
+it("ADMINNAV-03 an administration page opened without a session points to Enter administration", async () => {
+  const member = "a".repeat(64),
+    secret = "closed-admin-secret";
+  const server = await listenLoopback(
+    app(storage(), { origin, secret, localStaffEntry: true }),
+  );
+  managedServers.push(server);
+  for (const cookie of [
+    `${COOKIE}=${member}; dne_staff=signed-out`,
+    `${COOKIE}=${member}; dne_staff=not-a-credential`,
+  ]) {
+    // Students (/operator) already says so on its own refusal page.
+    const students = await request(server)
+      .get("/operator")
+      .set("Host", host)
+      .set("Cookie", cookie)
+      .expect(403);
+    expect(students.text).toContain("choose Enter administration");
+    expect(students.text).toContain('href="/admin"');
+    for (const path of ["/operator/roles", "/OPERATOR/coaching"]) {
+      const res = await request(server)
+        .get(path)
+        .set("Host", host)
+        .set("Cookie", cookie)
+        .expect(403);
+      expect(res.text).toContain(
+        "<h1>Enter administration to open this page</h1>",
+      );
+      expect(res.text).toContain('<a class="button" href="/admin">');
+      expect(res.text).not.toContain("Open staff sign-in");
+    }
+    const posted = await request(server)
+      .post("/operator/roles/grant")
+      .set("Host", host)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .type("form")
+      .send({ csrf: csrf(member, secret) })
+      .expect(403);
+    expect(posted.text).toContain(
+      "<h1>Your administrator session has ended</h1>",
+    );
+  }
+  // Other staff tools keep the staff sign-in message.
+  const editor = await request(server)
+    .get("/editor/library")
+    .set("Host", host)
+    .set("Cookie", `${COOKIE}=${member}; dne_staff=signed-out`)
+    .expect(403);
+  expect(editor.text).toContain("Open staff sign-in");
+});
+// #860 option C (owner, 30 November 2026): with no experts yet, the hosted
+// site offers no reviewer, operator, moderator or editor flows.
+const HIDDEN_ON_HOSTED = [
+  "/staff/sign-in",
+  "/editor/library",
+  "/review/worklist",
+  "/REVIEW/worklist/",
+  "/moderate/proposals",
+  "/moderate/circle-reference",
+  "/operator/support-assignment/check",
+  "/operator/support-assignment/assign",
+  "/operator/sample-assignments",
+  "/operator/sample-assignments/pending",
+  "/operator/workflow-reviews",
+  "/operator/circle-grants",
+  "/operator/review-time-grants",
+  "/operator/support-time-grants",
+  "/operator/support-time",
+  "/operator/assignment-id",
+];
+it("STAFFHIDE-01/02 the hosted site offers no reviewer, operator, moderator or editor flows; the local preview keeps them", async () => {
+  const hostedOrigin = "https://engine.example.test",
+    hostedHost = "engine.example.test",
+    member = "a".repeat(64),
+    staffToken = "b".repeat(64);
+  const admit = vi.fn(async () => ({
+    kind: "ready" as const,
+    role: "platform_admin" as const,
+    deadline: performance.now() + 60000,
+  }));
+  const options = {
+    secret: "hosted-flows-secret",
+    localStaffEntry: true,
+    staffEntry: { admit },
+    supportRequests: disabledSupportRequestStore(),
+  };
+  const hosted = await listenLoopback(
+    app(storage(), {
+      ...options,
+      origin: hostedOrigin,
+      hostedOrigin,
+    } as never),
+  );
+  const local = await listenLoopback(
+    app(storage(), { ...options, origin } as never),
+  );
+  managedServers.push(hosted, local);
+  const cookie = `${COOKIE}=${member}; dne_staff=${staffToken}`;
+  // STAFFHIDE-01: each flow answers not found, before anything is read.
+  for (const path of HIDDEN_ON_HOSTED) {
+    const res = await request(hosted)
+      .get(path)
+      .set("Host", hostedHost)
+      .set("Cookie", cookie)
+      .expect(404);
+    expect(res.text, path).toContain("<h1>Not offered on this site</h1>");
+  }
+  const posted = await request(hosted)
+    .post("/staff/sign-in")
+    .set("Host", hostedHost)
+    .set("Origin", hostedOrigin)
+    .type("form")
+    .send({ credential: staffToken })
+    .expect(404);
+  expect(posted.text).toContain("Not offered on this site");
+  expect(admit).not.toHaveBeenCalled();
+  // Administration's own pages stay.
+  await request(hosted)
+    .get("/operator/supporting-not-a-flow")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect((r) => expect(r.text).not.toContain("Not offered on this site"));
+  // STAFFHIDE-02: More links none of them on the hosted site.
+  const more = await request(hosted)
+    .get("/staff")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect(200);
+  for (const path of HIDDEN_ON_HOSTED)
+    expect(more.text, path).not.toContain(`href="${path}"`);
+  expect(more.text).toContain("<h1>More tools</h1>");
+  // The local preview keeps every flow and its sign-in.
+  for (const path of ["/staff/sign-in", "/editor/library", "/review/worklist"])
+    await request(local)
+      .get(path)
+      .set("Host", host)
+      .set("Cookie", cookie)
+      .expect((r) => expect(r.text).not.toContain("Not offered on this site"));
+  const localMore = await request(local)
+    .get("/staff")
+    .set("Host", host)
+    .set("Cookie", cookie)
+    .expect(200);
+  expect(localMore.text).toContain('href="/operator/support"');
+  expect(localMore.text).toContain('href="/staff/sign-in"');
+  // A refused staff page points administrators to Administration when hosted.
+  admit.mockResolvedValueOnce({ kind: "denied" } as never);
+  const refused = await request(hosted)
+    .get("/staff")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect(403);
+  expect(refused.text).toContain('href="/admin"');
+  expect(refused.text).not.toContain('href="/staff/sign-in"');
+});
+
+// #860 follow-up (coordinator, 1 December 2026): hiding the reviewer,
+// operator, moderator and editor flows must leave every administrator page
+// and the administrator's own support desk (ADMSUP-01..04, #39) open.
+const ADMIN_ON_HOSTED: Array<["get" | "post", string]> = [
+  ["get", "/admin"],
+  ["post", "/admin/enter"],
+  ["post", "/admin/end"],
+  ["get", "/operator"],
+  ["get", "/operator/invoices"],
+  ["get", "/operator/roles"],
+  ["post", "/operator/roles/grant"],
+  ["get", "/operator/changes"],
+  ["get", "/operator/coaching/00000000-0000-4000-8000-000000000000"],
+  ["get", "/operator/support"],
+  ["get", "/operator/support/00000000-0000-4000-8000-000000000000"],
+  ["post", "/operator/support/00000000-0000-4000-8000-000000000000/reply"],
+  ["get", "/operator/support-assignment"],
+  ["get", "/operator/support-assignment/inbox"],
+  ["get", "/operator/support-assignment/history"],
+  ["post", "/operator/support-assignment/take"],
+  ["post", "/operator/support-assignment/revoke"],
+  ["get", "/staff"],
+  ["post", "/staff/sign-out"],
+];
+it("STAFFHIDE-03 the hosted site keeps every administrator page and the administrator's support desk", async () => {
+  const hostedOrigin = "https://engine.example.test",
+    hostedHost = "engine.example.test",
+    member = "a".repeat(64),
+    staffToken = "b".repeat(64);
+  const end = vi.fn(async () => ({ kind: "denied" as const }));
+  const hosted = await listenLoopback(
+    app(storage(), {
+      secret: "hosted-admin-secret",
+      localStaffEntry: true,
+      staffEntry: {
+        admit: vi.fn(async () => ({
+          kind: "ready" as const,
+          role: "platform_admin" as const,
+          deadline: performance.now() + 60000,
+        })),
+      },
+      supportRequests: disabledSupportRequestStore(),
+      administratorEntry: { end, status: vi.fn(), enter: vi.fn() },
+      origin: hostedOrigin,
+      hostedOrigin,
+    } as never),
+  );
+  managedServers.push(hosted);
+  const cookie = `${COOKIE}=${member}; dne_staff=${staffToken}`;
+  for (const [method, path] of ADMIN_ON_HOSTED) {
+    const agent = request(hosted);
+    const res = await (method === "get" ? agent.get(path) : agent.post(path))
+      .set("Host", hostedHost)
+      .set("Origin", hostedOrigin)
+      .set("Cookie", cookie);
+    expect(res.text, `${method} ${path}`).not.toContain(
+      "Not offered on this site",
+    );
+  }
+  // Staff sign-out without an administrator session returns to
+  // Administration, never to the hidden staff sign-in.
+  const nonce = entryNonce("hosted-admin-secret");
+  const out = await request(hosted)
+    .post("/staff/sign-out")
+    .set("Host", hostedHost)
+    .set("Origin", hostedOrigin)
+    .set("Cookie", `${cookie}; dne_staff_entry=${nonce}`)
+    .type("form")
+    .send({ csrf: entryCsrf(nonce, "hosted-admin-secret") })
+    .expect(303);
+  expect(out.headers.location).toBe("/admin");
+  expect(end).toHaveBeenCalledWith(member);
 });

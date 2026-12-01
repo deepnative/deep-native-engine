@@ -39,6 +39,11 @@ const REFUSALS = {
     "Your admin role stays",
     "You cannot remove your own admin role, so the site always keeps an administrator. Ask another administrator to remove it.",
   ],
+  "last-administrator": [
+    409,
+    "The last administrator stays",
+    "No other account holds the Admin role, so this one can’t be removed. Give another person the Admin role, and wait until they sign up, first. Nothing was changed.",
+  ],
   unavailable: [
     503,
     "Roles unavailable",
@@ -46,6 +51,23 @@ const REFUSALS = {
   ],
 } as const;
 type Kind = keyof typeof REFUSALS;
+const hidden = (name: string, value: string) =>
+  `<input type="hidden" name="${name}" value="${escape(value)}">`;
+/** LASTADMIN-03/05: a change waits on this page until it is confirmed. */
+const confirmPage = (
+  menu: string,
+  action: "grant" | "remove",
+  title: string,
+  text: string,
+  fields: string,
+  button: string,
+) =>
+  page(
+    title,
+    `${menu}<section class="reading role-confirm"><h1>${title}</h1>${text}<form method="post" action="/operator/roles/${action}">${fields}${hidden("confirm", "yes")}<div class="form-actions"><button type="submit">${button}</button><a class="button secondary" href="/operator/roles">Cancel</a></div></form></section>`,
+  );
+const roleNames = (roles: readonly (keyof typeof ROLE_LABEL)[]) =>
+  roles.map((role) => ROLE_LABEL[role]).join(" and ");
 
 function refuse(res: Response, kind: Kind) {
   const [status, title, text] = REFUSALS[kind];
@@ -134,8 +156,6 @@ export function mountAccountRoleAdmin(
     const result = await store.roles(token(res));
     if (result.kind !== "ready") return refuse(res, result.kind);
     const anti = csrf(token(res), options.secret);
-    const hidden = (name: string, value: string) =>
-      `<input type="hidden" name="${name}" value="${escape(value)}">`;
     const rows = result.value.holders
       .map((h) => {
         // ROLES-01 (#850): a name and the email hint, never an account id.
@@ -146,9 +166,12 @@ export function mountAccountRoleAdmin(
                   `${escape(p.name ?? "Name needed")}${h.hint ? ` <span class="small">· ${escape(h.hint)}</span>` : ""}`,
               )
               .join("<br>")
-          : h.hint
-            ? `${escape(h.hint)} <span class="small">· not signed up yet</span>`
-            : '<span class="small">Email not linked to an account yet</span>';
+          : // LASTADMIN-04: nobody has verified this email, so the role waits.
+            `<span class="badge badge-pending">Pending</span> ${
+              h.hint
+                ? `${escape(h.hint)} <span class="small">· not signed up yet</span>`
+                : '<span class="small">Email not linked to an account yet</span>'
+            }`;
         const granted = h.grantedAt
           ? `<br><span class="small">Granted ${dateLabel(h.grantedAt)}</span>`
           : "";
@@ -221,30 +244,82 @@ export function mountAccountRoleAdmin(
   });
 
   app.post("/operator/roles/grant", async (req, res) => {
-    if (!valid(req, res, ["email", ...GRANTED_ROLES]))
+    if (!valid(req, res, ["email", "confirm", ...GRANTED_ROLES]))
       return refuse(res, "denied");
     const body = req.body as Record<string, string>;
     if (
       GRANTED_ROLES.some(
         (role) => body[role] !== undefined && body[role] !== "yes",
-      )
+      ) ||
+      (body.confirm !== undefined && body.confirm !== "yes")
     )
       return refuse(res, "invalid");
-    const result = await store.grant(token(res), {
+    const input = {
       email: body.email ?? "",
       roles: GRANTED_ROLES.filter((role) => body[role] === "yes"),
-    });
-    return done(res, result, "/operator/roles");
+    };
+    // LASTADMIN-03: Admin is given only after the full typed address is seen.
+    if (input.roles.includes("admin") && body.confirm !== "yes") {
+      const found = await store.lookup(token(res), input.email);
+      if (found.kind !== "ready") return refuse(res, found.kind);
+      const { email, people } = found.value;
+      return res.send(
+        confirmPage(
+          adminMenuFor(res, "roles"),
+          "grant",
+          "Give the Admin role?",
+          `<p>Give ${roleNames(input.roles)} to this exact email:</p><p class="role-email"><strong>${escape(email)}</strong></p>${
+            people.length
+              ? `<p>Signed up with this email: ${people.map(escape).join(", ")}.</p>`
+              : '<p role="status">Nobody has signed up with this email yet. The role is pending until someone verifies it, so check the spelling.</p>'
+          }<p>An admin can enter administration, see every student and change anyone’s roles.</p>`,
+          `${hidden("csrf", body.csrf!)}${hidden("email", email)}${input.roles.map((role) => hidden(role, "yes")).join("")}`,
+          "Give role",
+        ),
+      );
+    }
+    return done(res, await store.grant(token(res), input), "/operator/roles");
   });
 
   app.post("/operator/roles/remove", async (req, res) => {
-    if (!valid(req, res, ["emailHash", "role"])) return refuse(res, "denied");
+    if (!valid(req, res, ["emailHash", "role", "confirm"]))
+      return refuse(res, "denied");
     const body = req.body as Record<string, string>;
-    const result = await store.remove(token(res), {
+    if (body.confirm !== undefined && body.confirm !== "yes")
+      return refuse(res, "invalid");
+    const input = {
       emailHash: body.emailHash ?? "",
       role: body.role as (typeof GRANTED_ROLES)[number],
-    });
-    return done(res, result, "/operator/roles");
+    };
+    // LASTADMIN-05: name the person and what they lose before removing.
+    if (body.confirm !== "yes") {
+      const listed = await store.roles(token(res));
+      if (listed.kind !== "ready") return refuse(res, listed.kind);
+      const holder = listed.value.holders.find(
+        (h) =>
+          h.emailHash === input.emailHash &&
+          (h.roles as string[]).includes(input.role),
+      );
+      if (!holder) return refuse(res, "not-found");
+      const who = holder.people.length
+        ? holder.people.map((p) => p.name ?? "Name needed").join(", ")
+        : (holder.hint ?? "this email");
+      return res.send(
+        confirmPage(
+          adminMenuFor(res, "roles"),
+          "remove",
+          `Remove the ${ROLE_LABEL[input.role]} role?`,
+          `<p>Remove the ${ROLE_LABEL[input.role]} role from <strong>${escape(who)}</strong>${holder.people.length && holder.hint ? ` <span class="small">· ${escape(holder.hint)}</span>` : ""}.</p><p>${
+            input.role === "coach"
+              ? "They stop seeing students’ hours, and they are taken off as a coach for every student they coach."
+              : "They can no longer enter administration."
+          } You can give the role again later.</p>`,
+          `${hidden("csrf", body.csrf!)}${hidden("emailHash", input.emailHash)}${hidden("role", input.role)}`,
+          "Remove role",
+        ),
+      );
+    }
+    return done(res, await store.remove(token(res), input), "/operator/roles");
   });
 
   app.post("/operator/coach-assignments", async (req, res) => {

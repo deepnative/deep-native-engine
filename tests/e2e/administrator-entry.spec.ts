@@ -70,6 +70,8 @@ test.afterEach(async () => {
   expect(await parentCounts()).toEqual(parent);
 });
 test.afterAll(() => control.end());
+const noSideways = (p: Page) =>
+  p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 async function fixture(
   page: Page,
   address = "shi@deepnative.io",
@@ -1007,14 +1009,23 @@ test("[L290] ROLES-01..05 each account type lands on its own view and an owner s
   const owner = await fixture(page);
   try {
     await owner.verify();
+    // #862: a coach is not their own student, so the coachee is another
+    // learner, assigned to Shi as a default coach.
+    const coachee = randomBytes(32).toString("hex");
+    await owner.members.create(coachee, {
+      background: "explorer",
+      goal: "everyday",
+    });
+    const coacheeSession = await owner.members.session(coachee);
+    if (coacheeSession.kind !== "active") throw Error("No invented learner");
     await pool.query(
       "UPDATE learners SET display_name='Invented Coachee' WHERE id=$1",
-      [owner.id],
+      [coacheeSession.learner.id],
     );
     await pool.query(
       `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision)
-       VALUES($1,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM'),90,'Invented Coachee','shi@deepnative.io','submitted',1,1)`,
-      [owner.id],
+       VALUES($1,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM'),90,'Invented Coachee','coachee@example.test','submitted',1,1)`,
+      [coacheeSession.learner.id],
     );
     // #684/#689: a coach sees only assigned learners; Shi is a default coach.
     // ROLES-02: an owner without a saved view lands on Administration.
@@ -1057,7 +1068,9 @@ test("[L290] ROLES-01..05 each account type lands on its own view and an owner s
       page.getByRole("heading", { name: "Coaching", level: 1 }),
     ).toBeVisible();
     await expect(
-      page.getByRole("row", { name: "Invented Coachee 1h 30m Submitted" }),
+      page.getByRole("row", {
+        name: /^Invented Coachee Assigned to you .+ 1h 30m Submitted$/,
+      }),
     ).toBeVisible();
     await expect(page.getByText(/CAD|\$/)).toHaveCount(0);
     await expect(
@@ -1245,18 +1258,29 @@ test("[L292] ROLEADMIN/COACHLINK/DEFCOACH an administrator grants a coach role, 
     // COACHLINK-02: the coach sees Ada; the owner, no longer her coach, sees nobody.
     await coachPage.goto(coach.origin + "/coach");
     await expect(
-      coachPage.getByRole("row", { name: "Invented Ada 1h 30m Draft" }),
+      coachPage.getByRole("row", {
+        name: /^Invented Ada Assigned to you .+ 1h 30m Draft$/,
+      }),
     ).toBeVisible();
     await page.goto(owner.origin + "/coach");
+    await expect(page.getByRole("row", { name: /Invented Ada/ })).toHaveCount(
+      0,
+    );
+    // #862 COACHVIEW-02: the owner's other default student is still listed.
     await expect(
-      page.getByText("No coaching hours saved for this month."),
-    ).toBeVisible();
+      page.getByRole("row", { name: /^Invented Coach Assigned to you/ }),
+    ).toContainText("No hours saved");
 
     // ROLEADMIN-03 / COACHLINK-03: removing the role ends the coach's access.
     await page.goto(owner.origin + "/operator/roles");
     await page
       .getByRole("button", { name: "Remove coach role from Invented Coach" })
       .click();
+    // LASTADMIN-05: the removal waits for a confirmation.
+    await expect(
+      page.getByRole("heading", { name: "Remove the Coach role?", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Remove role" }).click();
     await expect(
       page.getByRole("button", {
         name: "Remove coach role from Invented Coach",
@@ -1344,6 +1368,8 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await page
       .getByRole("button", { name: "Remove coach role from Invented Coach" })
       .click();
+    await page.getByRole("button", { name: "Remove role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
 
     await page.goto(owner.origin + "/operator/changes");
     const items = page
@@ -1389,6 +1415,287 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await coachContext.close();
   }
 });
+test("[L348] ADMINEXP-03/04/05/06 a form left open after the administrator session ended says so, changes nothing, and Enter administration works straight away", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    const expire = () =>
+      pool.query(
+        `WITH a AS (UPDATE administrator_sessions SET created_at=clock_timestamp()-INTERVAL '9 hours',expires_at=clock_timestamp()-INTERVAL '1 minute'
+           WHERE member_id=$1 AND revoked_at IS NULL RETURNING staff_id)
+         UPDATE principals SET expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE id IN (SELECT staff_id FROM a)`,
+        [owner.id],
+      );
+    const giveCoach = async () => {
+      await page.getByLabel("Verified email").fill("coach@example.test");
+      await page.getByLabel("Coach", { exact: true }).check();
+      await page.getByRole("button", { name: "Give role" }).click();
+    };
+    const ended = async () => {
+      await expect(
+        page.getByRole("heading", {
+          name: "Your administrator session has ended",
+          level: 1,
+        }),
+      ).toBeVisible();
+      await expect(page.getByText(/Nothing was changed\./)).toBeVisible();
+      await expect(page.getByText("Your form needs a refresh")).toHaveCount(0);
+    };
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+
+    // ADMINEXP-04: the session expires while Roles is open; the cookie stays.
+    await expire();
+    await giveCoach();
+    await ended();
+    expect(await noSideways(page)).toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath("session-ended.png"),
+      fullPage: true,
+    });
+
+    // ADMINEXP-06: Enter administration ends the expired session itself.
+    await page.getByRole("link", { name: "Open Administration" }).click();
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+
+    // ADMINEXP-03: it expires again and the browser drops its cookie, as at
+    // a natural end; the open form still names the cause.
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+    await expire();
+    await page.context().clearCookies({ name: "dne_staff" });
+    await giveCoach();
+    await ended();
+    expect(
+      (await pool.query("SELECT 1 FROM account_role_events")).rowCount,
+    ).toBe(0);
+
+    // ADMINEXP-05: a student's own form left stale keeps the refresh message.
+    await page.goto(owner.origin + "/account/billing");
+    await page.evaluate(() => {
+      for (const input of document.querySelectorAll<HTMLInputElement>(
+        'input[name="csrf"]',
+      ))
+        input.value = "0".repeat(64);
+    });
+    await page.getByLabel("Invoice recipient name").fill("Invented recipient");
+    await page.getByRole("button", { name: "Save billing details" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Your form needs a refresh" }),
+    ).toBeVisible();
+    await expect(page.getByText("administrator session")).toHaveCount(0);
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
+test("[L349] ADMINNAV-01/02/03 the menu reaches every administrator page, Sign out of staff tools ends the session, and a closed page points to Enter administration", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+
+    // ADMINNAV-01: the removed program inventory is gone and unlinked.
+    expect(
+      (await page.goto(owner.origin + "/operator/programs"))?.status(),
+    ).toBe(404);
+    await page.goto(owner.origin + "/staff");
+    await expect(page.locator('a[href^="/operator/programs"]')).toHaveCount(0);
+
+    // ADMINNAV-02: Sign out of staff tools ends the session on the server
+    // and returns to Administration, which offers Enter at once.
+    await page.getByRole("button", { name: "Sign out of staff tools" }).click();
+    await expect(page).toHaveURL(owner.origin + "/admin");
+    await expect(
+      page.getByRole("button", { name: "Enter administration" }),
+    ).toBeVisible();
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM administrator_sessions WHERE member_id=$1 AND revoked_at IS NULL",
+          [owner.id],
+        )
+      ).rowCount,
+    ).toBe(0);
+
+    // ADMINNAV-03: an administration page opened now points to Enter.
+    await page.goto(owner.origin + "/operator/roles");
+    await expect(
+      page.getByRole("heading", {
+        name: "Enter administration to open this page",
+      }),
+    ).toBeVisible();
+    await expect(page.getByText("Open staff sign-in")).toHaveCount(0);
+    expect(await noSideways(page)).toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath("enter-administration.png"),
+      fullPage: true,
+    });
+    await page.getByRole("link", { name: "Open Administration" }).click();
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
+test("[L342] LASTADMIN-01/03/04/05 an administrator checks the full address before giving Admin, removes a pending grant and can't remove the last administrator", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    await pool.query(
+      "UPDATE learners SET display_name='Invented Owner' WHERE id=$1",
+      [owner.id],
+    );
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+
+    // LASTADMIN-04: Tom's seeded roles wait for him to sign up.
+    await expect(
+      page.getByRole("row", {
+        name: /Pending to…@deepnative\.io · not signed up yet/,
+      }),
+    ).toBeVisible();
+
+    // LASTADMIN-03: Admin for a typed address shows it in full first.
+    await page.getByLabel("Verified email").fill(" New.Admin@Example.tset ");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Give the Admin role?", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("new.admin@example.tset", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(
+      "Nobody has signed up with this email yet. The role is pending until someone verifies it, so check the spelling.",
+    );
+    const roomy = page.viewportSize()!;
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.setViewportSize(roomy);
+    await page.screenshot({
+      path: test.info().outputPath("give-admin-confirm.png"),
+      fullPage: true,
+    });
+    // Cancel gives nothing.
+    await page.getByRole("link", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(page.getByText("ne…@example.tset")).toHaveCount(0);
+    // An address in use names its account.
+    await page.getByLabel("Verified email").fill("shi@deepnative.io");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(
+      page.getByText("Signed up with this email: Invented Owner."),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Cancel" }).click();
+    // Confirming gives the pending role.
+    await page.getByLabel("Verified email").fill(" New.Admin@Example.tset ");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(
+      page.getByRole("row", {
+        name: /Pending ne…@example\.tset · not signed up yet/,
+      }),
+    ).toBeVisible();
+
+    // LASTADMIN-05: removing it names the person and waits for a confirmation.
+    await page
+      .getByRole("button", { name: "Remove admin role from ne…@example.tset" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Remove the Admin role?", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("They can no longer enter administration."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Remove role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(page.getByText("ne…@example.tset")).toHaveCount(0);
+
+    // LASTADMIN-01: Tom hasn't signed up, so the owner is the last
+    // administrator. The page offers no button; a crafted removal is refused.
+    await expect(
+      page.getByRole("row", { name: /Invented Owner/ }).getByText("(you)"),
+    ).toBeVisible();
+    const refused = page.waitForResponse((r) =>
+      r.url().endsWith("/operator/roles/remove"),
+    );
+    await page.evaluate((emailHash) => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/operator/roles/remove";
+      const csrf = document.querySelector<HTMLInputElement>(
+        'form[action="/operator/roles/grant"] input[name="csrf"]',
+      )!.value;
+      for (const [name, value] of Object.entries({
+        csrf,
+        emailHash,
+        role: "admin",
+        confirm: "yes",
+      })) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.append(input);
+      }
+      document.body.append(form);
+      form.submit();
+    }, hash("shi@deepnative.io"));
+    expect((await refused).status()).toBe(409);
+    await expect(
+      page.getByRole("heading", {
+        name: "The last administrator stays",
+        level: 1,
+      }),
+    ).toBeVisible();
+    expect(
+      (
+        await pool.query<{ action: string; role: string }>(
+          "SELECT action,role FROM account_role_events ORDER BY id",
+        )
+      ).rows,
+    ).toEqual([
+      { action: "granted", role: "admin" },
+      { action: "removed", role: "admin" },
+    ]);
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM account_roles WHERE email_hash=$1 AND role='admin'",
+          [hash("shi@deepnative.io")],
+        )
+      ).rowCount,
+    ).toBe(1);
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
 test("[L282] required names identify learners while legacy work and administrator boundaries stay intact", async ({
   page,
   browser,

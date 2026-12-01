@@ -4,6 +4,7 @@ import {
   type WorkWaiting,
 } from "./administrator-work-waiting.ts";
 import { escape } from "./views.ts";
+import { hostedSite } from "./hosting-presentation.ts";
 
 /** Which queues exist on this site. A queue that's off gets no row. */
 export interface WorkQueueTools {
@@ -96,7 +97,11 @@ export function workWaitingUnavailable() {
 }
 
 export function workWaitingCard(value: WorkWaiting, tools: WorkQueueTools) {
-  const rows = QUEUES.filter(({ key }) => tools[key]).map(
+  // #860: the hosted site offers no reviewer, moderator or operator flows,
+  // so only the administrator's own support desk is listed there.
+  const shown = (key: keyof WorkQueueTools) =>
+    tools[key] && (key === "support" || !hostedSite());
+  const rows = QUEUES.filter(({ key }) => shown(key)).map(
     ({ key, label, href, role }) => {
       const queue = value[key];
       return `<tr data-work-queue="${key}"><th scope="row"><a href="${href}">${label}</a></th><td>${queue.waiting}</td><td>${waitedFor(queue.oldestWaitingMinutes)}</td><td>${assigned(queue)}</td><td>${people(queue, role)}</td></tr>`;
@@ -105,7 +110,7 @@ export function workWaitingCard(value: WorkWaiting, tools: WorkQueueTools) {
   if (!rows.length) return "";
   const { references, waiting } = value.workflow;
   const list =
-    tools.workflow && references.length
+    shown("workflow") && references.length
       ? `<details><summary>Workflow review references</summary><p>Assigning a workflow review needs its exact reference. ${waiting > WORKFLOW_REFERENCE_LIMIT ? `Showing the oldest ${WORKFLOW_REFERENCE_LIMIT} of ${waiting}.` : "Oldest first."}</p><ul>${references.map((reference) => `<li><code>${escape(reference)}</code></li>`).join("")}</ul></details>`
       : "";
   return wrapper(

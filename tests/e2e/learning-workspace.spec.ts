@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { catalogStore } from "../../src/catalog.ts";
 import { learningWorkspacePublicationStore } from "../../src/learning-workspace-publication.ts";
-import { PROGRAM_PATH } from "../../src/program-values.ts";
+import { PROGRAM_DIGEST, PROGRAM_PATH } from "../../src/program-values.ts";
+import { programEnrollmentStore } from "../../src/program-enrollments.ts";
 import { reviewedContentFixture as fixture } from "../support/reviewed-content-browser.ts";
 
 // The fixture's invented staff credentials must not appear in a browser trace.
@@ -231,13 +232,18 @@ for (const [background, goal, route, sourceFact, freshFact, correction] of [
       await f.publishFixture();
       await publishForMemberJourney(f);
       const admin = await f.staff("platform_admin");
-      await admin.page.goto(f.origin + "/operator/programs");
-      await admin.page
-        .getByLabel("Open this exact local inventory only.")
-        .check();
-      await admin.page
-        .getByRole("button", { name: "Open local term", exact: true })
-        .click();
+      // #872: the inventory page was removed; an administrator's store
+      // command opens the exact term.
+      expect(
+        (
+          await programEnrollmentStore(f.pool, "test").change(
+            admin.token,
+            "open",
+            1,
+            PROGRAM_DIGEST,
+          )
+        ).kind,
+      ).toBe("ready");
       const member = await f.member(background, goal);
       await expect(
         member.getByRole("heading", { name: "Your learning path" }),
@@ -247,7 +253,9 @@ for (const [background, goal, route, sourceFact, freshFact, correction] of [
         name: "Account and learning services",
       });
       for (const [label, path] of [
-        ["My account", "/account"],
+        // #867 WORDING-03: the standard header's names.
+        ["Account", "/account"],
+        ["Support", "/support"],
         ["Sign out", "/account/sign-out"],
         ["Coaching", "/account/coaching"],
       ] as const) {

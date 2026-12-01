@@ -12,6 +12,7 @@ import {
 } from "./invoice-selection.ts";
 import type { BillingProfileStore } from "./billing-profile.ts";
 import { mountCoachingRoutes } from "./coaching-routes.ts";
+import { mountCoachingAttention } from "./coaching-attention.ts";
 import { mountAccountViews } from "./account-view-routes.ts";
 import { mountCoachView } from "./coach-view-routes.ts";
 import type { MemberSharing } from "./member-sharing.ts";
@@ -70,6 +71,8 @@ import type { EventCancellationStore } from "./event-cancellation-values.ts";
 import { mountCircleGrantRoutes } from "./circle-grant-routes.ts";
 import type { CircleGrantAdminStore } from "./circle-grant-values.ts";
 import {
+  SIGNED_OUT,
+  STAFF_COOKIE,
   selectedStaffToken,
   staffCookie,
   staffFamily,
@@ -99,9 +102,12 @@ import {
 } from "./hosting-presentation.ts";
 import {
   adminMenuOnEveryPage,
+  administrationClosedBody,
+  administrationEndedBody,
   withAdministration,
 } from "./administration-presentation.ts";
 import { withCurrentPath } from "./navigation-presentation.ts";
+import { NOT_OFFERED_BODY, hiddenOnHostedSite } from "./hosted-staff-flows.ts";
 import {
   sharingHeaderSession,
   knownSignedIn,
@@ -188,6 +194,7 @@ import {
   milestonesPage,
   careerPage,
   errorPage,
+  page,
   localAiLimitPage,
   localAiCeilingPage,
   circleMembershipRecoveryPage,
@@ -396,6 +403,12 @@ const attemptReflectionWritePath =
   /^\/assignments\/attempts\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/reflections\/(?:[1-9]|10)\/(save|delete)$/i;
 const proposalEditPath = /^\/contribute\/([^/]+)\/edit$/;
 const proposalChangesPath = /^\/moderate\/proposals\/([^/]+)\/request-changes$/;
+/** #861: a form posted to administration (`/operator`). */
+const administrationForm = (req: { method: string; path: string }) =>
+  req.method === "POST" && /^\/operator(?:\/|$)/i.test(req.path);
+/** #861 ADMINEXP-03/04: the session ended; nothing was changed. */
+const administrationEnded = () =>
+  page("Administrator session ended", administrationEndedBody);
 function proposalFeedback(body: unknown) {
   const value = (body as Fields | undefined)?.feedback;
   return typeof value === "string" ? value.slice(0, 1000) : "";
@@ -624,14 +637,21 @@ export function app(
   app.use((_req, _res, next) =>
     withMemberContributions(options.memberContributions === true, next),
   );
+  const hosted =
+    options.hostedOrigin === options.origin &&
+    options.origin.startsWith("https://");
   app.use((_req, _res, next) => withDemoSite(options.demoSite === true, next));
-  app.use((_req, _res, next) =>
-    withHosting(
-      options.hostedOrigin === options.origin &&
-        options.origin.startsWith("https://"),
-      next,
-    ),
-  );
+  app.use((_req, _res, next) => withHosting(hosted, next));
+  // #860 STAFFHIDE-01: these flows answer not found on the hosted site,
+  // before anything is read.
+  if (hosted)
+    app.use((req, res, next) =>
+      hiddenOnHostedSite(req.path)
+        ? void res
+            .status(404)
+            .send(page("Not offered on this site", NOT_OFFERED_BODY))
+        : next(),
+    );
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -674,6 +694,8 @@ export function app(
     options,
     mode,
   );
+  // #865 STUNOTE-01: the student's Coaching link shows periods needing them.
+  mountCoachingAttention(app, options.simpleInvoices);
   // Signup and password sign-in spend scrypt and email for anyone; bound them
   // per visitor and for the whole service before doing that work (#728).
   const anonymousRefusal = async (
@@ -879,14 +901,28 @@ export function app(
     localAi: Boolean(options.localAiControl),
     receipts: Boolean(options.manualObservations),
   });
+  // The staff cookie selects staff pages' credential only here.
+  const staffSelection = options.localStaffEntry === true && mode !== "live";
   app.use((req, res, next) => {
     const session = selectedStaffToken(
       req.path,
       req.headers.cookie,
       token(req.cookies[COOKIE]),
-      options.localStaffEntry === true && mode !== "live",
+      staffSelection,
     );
     if (session === null) {
+      // #872 ADMINNAV-03: after End administration (or a broken cookie) an
+      // administration page points to Enter administration, not staff sign-in.
+      if (/^\/operator(?:\/|$)/i.test(req.path)) {
+        res
+          .status(403)
+          .send(
+            req.method === "POST"
+              ? administrationEnded()
+              : page("Enter administration", administrationClosedBody),
+          );
+        return;
+      }
       res
         .status(403)
         .send(
@@ -1010,6 +1046,17 @@ export function app(
           );
         return;
       }
+      // #861 ADMINEXP-03: an administration form posted after the session
+      // ended; its cookie expired with it, so no administration token is here.
+      if (
+        req.get("origin") === options.origin &&
+        staffSelection &&
+        administrationForm(req) &&
+        staffCookie(req.headers.cookie).kind === "absent"
+      ) {
+        res.status(403).send(administrationEnded());
+        return;
+      }
       res
         .status(403)
         .send(
@@ -1021,6 +1068,26 @@ export function app(
       return;
     }
     next();
+  });
+  // #861 ADMINEXP-04: the cookie is still here but the session it names was
+  // ended or has expired. Say so before any form checks its own fields.
+  app.use((req, res, next) => {
+    if (
+      !options.staffEntry ||
+      !staffSelection ||
+      !administrationForm(req) ||
+      staffCookie(req.headers.cookie).kind !== "value"
+    )
+      return next();
+    options.staffEntry.admit(res.locals.token as string).then(
+      (admitted) => {
+        if (admitted.kind !== "denied") return next();
+        // The dead cookie goes too, so Administration offers Enter again.
+        res.cookie(STAFF_COOKIE, SIGNED_OUT, cookieOptions(options.origin));
+        res.status(403).send(administrationEnded());
+      },
+      () => next(),
+    );
   });
   app.get("/readiness", (_req, res) => res.send(readinessPage(mode, adapters)));
   app.get("/terms", (_req, res) => res.send(termsPage()));
@@ -6162,9 +6229,10 @@ export function app(
           errorPage(
             "Confirm before deleting",
             hostingText(
-              "Check the confirmation box on your learning path before deleting this preview.",
-              "Check the confirmation box on your learning path before deleting your account.",
+              "Check the confirmation box under Your data on My account before deleting this preview.",
+              "Check the confirmation box under Your data on My account before deleting your account.",
             ),
+            { href: "/account#your-data", label: "Return to My account" },
           ),
         );
       return;

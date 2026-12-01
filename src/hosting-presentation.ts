@@ -6,6 +6,10 @@ const hosting = new AsyncLocalStorage<boolean>();
 export function withHosting<T>(hosted: boolean, render: () => T): T {
   return hosting.run(hosted, render);
 }
+/** True while rendering for the hosted site. */
+export function hostedSite(): boolean {
+  return hosting.getStore() === true;
+}
 export function hostingText(local: string, hosted: string): string {
   return hosting.getStore() === true ? hosted : local;
 }
