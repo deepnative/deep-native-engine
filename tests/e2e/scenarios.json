@@ -3047,7 +3047,7 @@
       "critical": false
     },
     {
-      "id": "L342",
+      "id": "L343",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, course plan, terms and reasons, port0 server; desktop/mobile Chromium",
       "steps": "HISTORY-01/02/03: the administrator offers a monthly course and the student accepts it; the administrator simulates the invoice email and voids the invoice with a reason; the student cancels future billing; the administrator saves coaching terms and records an agreed early release with a reason; the administrator opens Change history and follows the invoice number",

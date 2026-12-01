@@ -10,7 +10,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L342] HISTORY-01/02/03 change history names the invoice, shows the reason and lists sends, terms, agreed changes and a cancelled plan", async ({
+test("[L343] HISTORY-01/02/03 change history names the invoice, shows the reason and lists sends, terms, agreed changes and a cancelled plan", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

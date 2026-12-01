@@ -57,7 +57,7 @@ Owner direction of 30 November 2026. **History** (Change history) now also lists
 
 An entry about one invoice (issued, emailed, paid, refunded, voided, signed test events, issued from a draft) names the invoice number and links to the invoice. The number is kept on the entry, so it still reads after the invoice is removed under retention; the link goes with the invoice. An action that needed a reason (void, return, change or enter hours, issue from a draft, agreed change, archive, delete) shows it. A retried form adds no second entry. Entries made before this change keep no number or reason.
 
-Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L342 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 145.
+Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L343 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 145.
 
 ## Administration link — #656
 
