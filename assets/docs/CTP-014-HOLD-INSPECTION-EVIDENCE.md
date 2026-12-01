@@ -2,6 +2,8 @@
 
 Delivery scope: [#473](https://github.com/deepnative/deep-native-engine/issues/473), a distinct read-only private outcome under open [#189](https://github.com/deepnative/deep-native-engine/issues/189). This record describes the design and development evidence on 5 October2026 America/Toronto. Final exact-commit local/hook/PR/resulting-main acceptance and the dedicated demo are recorded on the live delivery issue; focused checks below alone do not establish delivery.
 
+> **30 November 2026 ([#874](https://github.com/deepnative/deep-native-engine/issues/874), owner decision):** local hold inspection is off on the hosted site, so it is now off in the browser tests too, and its browser journeys L166–L168, L305 and L312 were removed. The unit and PostgreSQL tests below still run.
+
 ## Acceptance mapping
 
 | Criterion | Implementation and behavioral evidence |

@@ -1490,33 +1490,6 @@
       "critical": true
     },
     {
-      "id": "L166",
-      "actor": "General learner",
-      "preconditions": "Dedicated local application and generated test database; invented member, private source, test unit and explicit durable expired claim; exact grant created by a distinct current platform administrator",
-      "steps": "Member sees held test receipt; operator denied before exact grant, then inspects safe worklist/detail; withdraw/remove source, reread retained metadata; deny member, other operator and administrator reads; revoke grant and deny fresh operator read; compare held accounting and durable job state",
-      "expected": "Read-only whitelist with no private source/authority identifiers, cache-safe denials, no dispatch or accounting mutation, mobile/desktop layout usable; elapsed lease does not prove execution or resolve the hold",
-      "issues": [473, 189, 42],
-      "critical": true
-    },
-    {
-      "id": "L167",
-      "actor": "Professional outside IT",
-      "preconditions": "Dedicated local application and generated test database; invented member, private source, test unit and explicit durable expired claim; exact grant created by a distinct current platform administrator",
-      "steps": "Member sees held test receipt; operator denied before exact grant, then inspects safe worklist/detail; withdraw/remove source, reread retained metadata; deny member, other operator and administrator reads; revoke grant and deny fresh operator read; compare held accounting and durable job state",
-      "expected": "Read-only whitelist with no private source/authority identifiers, cache-safe denials, no dispatch or accounting mutation, mobile/desktop layout usable; elapsed lease does not prove execution or resolve the hold",
-      "issues": [473, 189, 42],
-      "critical": true
-    },
-    {
-      "id": "L168",
-      "actor": "IT practitioner",
-      "preconditions": "Dedicated local application and generated test database; invented member, private source, test unit and explicit durable expired claim; exact grant created by a distinct current platform administrator",
-      "steps": "Member sees held test receipt; operator denied before exact grant, then inspects safe worklist/detail; withdraw/remove source, reread retained metadata; deny member, other operator and administrator reads; revoke grant and deny fresh operator read; compare held accounting and durable job state",
-      "expected": "Read-only whitelist with no private source/authority identifiers, cache-safe denials, no dispatch or accounting mutation, mobile/desktop layout usable; elapsed lease does not prove execution or resolve the hold",
-      "issues": [473, 189, 42],
-      "critical": true
-    },
-    {
       "id": "L169",
       "actor": "General learner",
       "preconditions": "Enabled local staff entry; saved invented learner progress; separate current staff credentials; exact support request and test-effort grants plus explicit sample review permission",
@@ -2714,15 +2687,6 @@
       "critical": true
     },
     {
-      "id": "L305",
-      "actor": "Member, assigned operator and refused staff around an unmetered held request",
-      "preconditions": "Dedicated synthetic PostgreSQL database, port0 server, inspection enabled, invented source with an explicit started-request fixture and no provider; desktop/mobile Chromium",
-      "steps": "STAFFHOLD-01, 02, 05, 08: an administrator assigns one operator to the exact held request; the member deletes the source and reads the permission page; the operator reads the assigned hold; the member, an unassigned operator and the administrator try to read it",
-      "expected": "The member still sees the hold and its reference with no run action or erasure claim; the operator sees it as not metered with no source, member, permission or grant details and no form; everyone else gets the same refusal",
-      "issues": [187],
-      "critical": true
-    },
-    {
       "id": "L306",
       "actor": "Member checking when a moderator read a workflow note they sent for private review",
       "preconditions": "Dedicated synthetic PostgreSQL database, local staff entry and workflow review requests enabled, invented staff provisioned through the authorization store, port0 server; desktop/mobile Chromium",
@@ -2774,15 +2738,6 @@
       "steps": "RECON-13/14/15/19: a member accepts one invented invoice; signed events arrive as a refund before its payment, the payment, and a second payment that is held; the administrator opens the invoice and cash reconciliation report; an operator requests it",
       "expected": "Test receipts, refunds and the held payment show as separate amounts; the early refund counts once as applied after a hold; net collected stays zero; the AI request section says there is nothing to compare and that points are not money; no event or member identifier appears; no sideways scrolling; the operator is refused",
       "issues": [123],
-      "critical": true
-    },
-    {
-      "id": "L312",
-      "actor": "Assigned operator and refused member and staff around a test outcome on an unmetered held request",
-      "preconditions": "Dedicated synthetic PostgreSQL database, port0 server, inspection enabled, invented source with an explicit started-request fixture and no provider; desktop/mobile Chromium",
-      "steps": "HOLDDEC-01, 05, 12: an administrator assigns one operator to the exact held request; the operator opens its snapshot, follows the test outcome link, records 'did not run' with a reason and a test- reference, reloads and reads it again; the member, an unassigned operator and the administrator try to read it",
-      "expected": "The page says the outcome is a test label no AI provider confirmed; it is recorded once and then shown with no form; the job's status and attempts are unchanged; no source, member, permission or grant details appear; everyone else is refused; no sideways scrolling",
-      "issues": [189],
       "critical": true
     },
     {
