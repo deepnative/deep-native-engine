@@ -168,7 +168,7 @@ export function testProviderEventStore(pool: Pool) {
     await tx.query(
       `INSERT INTO simple_invoice_payments(id,invoice_id,amount_cents,received_on,kind,verification,evidence_reference,
          provider_event_id,provider_payment_ref,provider_event_type,provider_event_digest,provider_occurred_at)
-       VALUES($1,$2,$3,($4::timestamptz AT TIME ZONE 'UTC')::date,$5,'signed_test_event',$6,$7,$8,$9,$10,$4::timestamptz)`,
+       VALUES($1,$2,$3,($4::timestamptz AT TIME ZONE 'America/Toronto')::date,$5,'signed_test_event',$6,$7,$8,$9,$10,$4::timestamptz)`,
       [
         randomUUID(),
         invoiceId,
