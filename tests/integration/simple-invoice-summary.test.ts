@@ -89,7 +89,8 @@ beforeAll(async () => {
   );
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
+      // #902: a student with no setting reports per company-wide two weeks.
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14)),'YYYY-MM-DD') AS month",
     )
   ).rows[0]!.month;
   today = (
@@ -120,7 +121,7 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
   const rate = ready(
     await invoices.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -134,6 +135,7 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
       operationId: randomUUID(),
       name: "Invented student",
       email: "invented.student@example.invalid",
+      company: "Invented Co",
     }),
   );
   ready(

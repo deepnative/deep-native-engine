@@ -49,6 +49,13 @@ const value = {
   overrides: [],
   period: { key: "2026-10", start: "2026-10-01", end: "2026-10-31", days: 31 },
   periods: [],
+  // #902: a calendar month opens only for a student whose periods have not
+  // started; years and current are empty then.
+  years: [],
+  year: 2026,
+  current: null,
+  // #904: no billing item set.
+  billingItem: { item: "Coaching services", revision: 0 },
   date: "2026-10-20",
   toronto: "2026-10-20",
   adminIssue: null,
@@ -141,6 +148,9 @@ function fixture(
       .fn()
       .mockResolvedValue(ready({ version: 1, startsOn: "2026-11-02" })),
     issueCoaching: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
+    setBillingItem: vi
+      .fn()
+      .mockResolvedValue(ready({ item: "Invented item", revision: 1 })),
   };
   const app = express();
   app.use(express.json());
@@ -150,7 +160,15 @@ function fixture(
     next();
   });
   const profiles = {
-    read: vi.fn(),
+    // #903: My account has the company name and invoice email a request needs.
+    read: vi.fn().mockResolvedValue(
+      ready({
+        name: "Invented member",
+        email: "recipient@example.invalid",
+        company: "Invented Co",
+        revision: 1,
+      }),
+    ),
     suggest: vi
       .fn()
       .mockResolvedValue(ready({ name: "", email: "", revision: 0 })),
@@ -1091,7 +1109,7 @@ it("WALK44-01 an administrator opening a student reference no account has is tol
   expect(own.status).toBe(404);
   expect(own.text).toContain("Coaching request not confirmed");
 });
-it("DRAFTEMAIL-01/03 lets a member save and request hours with no invoice email, never asking for one", async () => {
+it("DRAFTEMAIL-01/03 lets a member save hours with no invoice email; the hours form never asks for one", async () => {
   const f = fixture();
   f.service.coachingOverview.mockResolvedValue(
     ready({ ...value, entry: null }),
@@ -1324,7 +1342,63 @@ it("NOEMAIL-02 a month submitted without an email reads its recipient with no em
   ).toBe(403);
   expect(f.service.saveCoaching).not.toHaveBeenCalled();
 });
-it("NOEMAIL-02 a request with no invoice email is saved and submitted", async () => {
+// #903 REQBILL-03/04 (supersedes #842 NOEMAIL-02): a request needs the
+// company name and invoice email on My account; the hours stay a draft.
+it("REQBILL-03 a request without a company name or invoice email on My account is refused with a link; the hours stay a saved draft", async () => {
+  const f = fixture();
+  for (const missing of [
+    { company: null },
+    { company: "", email: "recipient@example.invalid" },
+    { company: "Invented Co", email: "" },
+  ]) {
+    f.profiles.read.mockResolvedValueOnce(
+      ready({ name: "Student", email: "", revision: 1, ...missing }),
+    );
+    f.service.submitCoaching.mockClear();
+    const r = await f.post("/account/coaching/request", {
+      ...requestFields,
+      company: "",
+    });
+    expect(r.status).toBe(422);
+    expect(r.text).toContain(
+      "Your hours were saved, but they are still a draft: the invoice was not requested. Add your company name and invoice email under Billing details on My account, then request the invoice.",
+    );
+    expect(r.text).toContain('<a href="/account#billing">My account</a>');
+    expect(f.service.saveCoaching).toHaveBeenLastCalledWith(
+      token,
+      expect.objectContaining({ minutes: 135 }),
+    );
+    expect(f.service.submitCoaching).not.toHaveBeenCalled();
+  }
+  // No billing details saved at all.
+  f.profiles.read.mockResolvedValueOnce(ready(null));
+  expect(
+    (await f.post("/account/coaching/request", requestFields)).status,
+  ).toBe(422);
+  // A failed read of My account requests nothing.
+  f.profiles.read.mockResolvedValueOnce({ kind: "unavailable" });
+  expect(
+    (await f.post("/account/coaching/request", requestFields)).status,
+  ).toBe(503);
+  expect(f.service.submitCoaching).not.toHaveBeenCalled();
+  // The form says so before the request.
+  const form = hoursForm(mainHtml((await f.get("/account/coaching")).text));
+  expect(form).toContain(
+    '<p class="request-needs" role="status">Add your company name and invoice email under Billing details on <a href="/account#billing">My account</a>, then request the invoice. You can save your hours as a draft now.</p>',
+  );
+  f.profiles.suggest.mockResolvedValueOnce(
+    ready({
+      name: "Invented",
+      email: "recipient@example.invalid",
+      company: "Invented Co",
+      revision: 1,
+    }),
+  );
+  expect(
+    hoursForm(mainHtml((await f.get("/account/coaching")).text)),
+  ).not.toContain("request-needs");
+});
+it("REQBILL-04 with both on My account, a request goes through as before", async () => {
   const f = fixture();
   const r = await f.post("/account/coaching/request", {
     action: "request",
@@ -1686,6 +1760,8 @@ const twoWeeks = {
     months: [],
     period: current,
     periods: [current, first],
+    years: [2026],
+    current,
     date: "2026-10-20",
     billing: { schedules: [twoWeeks], version: 1, nextStart: "2026-11-02" },
   },
@@ -1702,12 +1778,12 @@ it("PERIOD832-01/04 the administrator sees the billing period and a form that as
     '<details class="coaching-details" id="billing-period"><summary>Billing period: calendar month</summary>',
   );
   expect(none).toContain(
-    "No billing period is set, so this student reports hours by calendar month. Set one to have them report per period; 2 weeks is the usual choice.",
+    "No billing period is set, so this student reports hours by calendar month. Set one to have them report per period.",
   );
   expect(none).toContain(
     `<form method="post" action="/operator/coaching/${id}/billing-period">`,
   );
-  // Two weeks is the default; the others are offered.
+  // Two weeks is the default (#902 keeps it); the others are offered.
   expect(none).toContain(
     '<option value="14" selected>2 weeks</option><option value="7">1 week</option><option value="month">1 month</option><option value="custom">Custom number of days</option>',
   );
@@ -1786,7 +1862,7 @@ it("PERIOD832-02 a student on defined periods picks a started period, saves with
   f.service.coachingOverview.mockResolvedValue(ready(periodic));
   const page = (await f.get("/account/coaching")).text;
   expect(page).toContain(
-    '<label>Billing period<select name="month"><option value="2026-10-19" selected>19 Oct 2026 to 1 Nov 2026 (current)</option><option value="2026-10-05">5 Oct 2026 to 18 Oct 2026</option></select></label><button class="secondary">Open period</button>',
+    '<label>Year<select name="year"><option value="2026" selected>2026</option></select></label><button class="secondary">Show periods</button></form><form class="period-picker" method="get" action="/account/coaching"><label>Billing period<select name="month"><option value="2026-10-19" selected>19 Oct – 1 Nov 2026 (current)</option><option value="2026-10-05">5 – 18 Oct 2026</option></select></label><button class="secondary">Open period</button>',
   );
   expect(page).not.toContain("Calendar month (UTC)");
   expect(page).toContain("<h2>19 Oct 2026 to 1 Nov 2026</h2>");
@@ -1821,7 +1897,7 @@ it("PERIOD832-02 a student on defined periods picks a started period, saves with
   );
   const earlier = (await f.get("/account/coaching?month=2026-10")).text;
   expect(earlier).toContain(
-    '<option value="2026-10" selected>October 2026</option><option value="2026-10-19">19 Oct 2026 to 1 Nov 2026 (current)</option>',
+    '<option value="2026-10" selected>October 2026</option><option value="2026-10-19">19 Oct – 1 Nov 2026 (current)</option>',
   );
   expect(earlier).toContain('max="744"');
   expect(earlier).toContain(
@@ -4004,4 +4080,280 @@ it("#865 STUNOTE-05 a refusal without a usable period returns to Coaching", asyn
   expect(forged.text).toContain(
     `<a href="/account/coaching?month=${month}">Return to coaching hours</a>`,
   );
+});
+
+// #902 WEEK-01/02: the default two-week periods on both coaching pages.
+const twoWeek = (start: string, end: string) => ({
+    key: start,
+    start,
+    end,
+    days: 14,
+  }),
+  thisPeriod = twoWeek("2026-11-29", "2026-12-12"),
+  defaulted = {
+    ...value,
+    month: thisPeriod.key,
+    entry: null,
+    months: [],
+    period: thisPeriod,
+    current: thisPeriod,
+    periods: [
+      thisPeriod,
+      twoWeek("2026-11-15", "2026-11-28"),
+      twoWeek("2026-11-01", "2026-11-14"),
+    ],
+    years: [2026],
+    year: 2026,
+    date: "2026-12-01",
+    toronto: "2026-12-01",
+    billing: {
+      schedules: [
+        {
+          version: 0,
+          unit: "days",
+          days: 14,
+          startsOn: "2026-11-01",
+          setOn: "0001-01-01",
+        },
+      ],
+      defaulted: true,
+      version: 0,
+      nextStart: "2026-12-13",
+    },
+  };
+it("WEEK-01 a student with no setting picks a year, then a started two-week period, with the current one selected", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValue(ready(defaulted));
+  const page = mainHtml((await f.get("/account/coaching")).text);
+  expect(page).toContain(
+    '<div class="period-pickers"><form class="period-picker" method="get" action="/account/coaching"><label>Year<select name="year"><option value="2026" selected>2026</option></select></label><button class="secondary">Show periods</button></form><form class="period-picker" method="get" action="/account/coaching"><label>Billing period<select name="month"><option value="2026-11-29" selected>29 Nov – 12 Dec 2026 (current)</option><option value="2026-11-15">15 – 28 Nov 2026</option><option value="2026-11-01">1 – 14 Nov 2026</option></select></label><button class="secondary">Open period</button></form></div>',
+  );
+  expect(page).not.toContain('class="month-nav"');
+  expect(page).toContain('name="hours" type="number" min="0" max="336"');
+  expect(page).toContain(
+    "You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator can change the length; periods you already saved stay as they are.",
+  );
+  expect(page).not.toContain("Your administrator set your billing period");
+  // The administrator's form keeps 2 weeks, from the next period.
+  const admin = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(admin).toContain(
+    "<summary>Billing period: 2 weeks, Sunday to Saturday (default)</summary>",
+  );
+  expect(admin).toContain(
+    "No billing period is set, so this student reports hours per two weeks, Sunday to Saturday, on the company-wide periods (1–14 Nov 2026, 15–28 Nov and so on).",
+  );
+  expect(admin).toContain('<option value="14" selected>2 weeks</option>');
+  expect(admin).toContain(
+    '<label>First period starts on<input name="startsOn" type="date" value="2026-12-13" required></label>',
+  );
+  expect(admin).toContain("Periods before it stay as they are.");
+  // A one-week setting is named as weeks in the picker.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...defaulted,
+      period: { ...thisPeriod, end: "2026-12-05", days: 7 },
+      periods: [{ ...thisPeriod, end: "2026-12-05", days: 7 }],
+      current: { ...thisPeriod, end: "2026-12-05", days: 7 },
+    }),
+  );
+  const weekly = mainHtml((await f.get("/account/coaching")).text);
+  expect(weekly).toContain('<label>Week<select name="month">');
+  expect(weekly).toContain('<button class="secondary">Open week</button>');
+});
+it("WEEK-02 choosing a year asks for its latest started period; a malformed year is refused", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...defaulted, years: [2026, 2027] }),
+  );
+  const page = (await f.get("/account/coaching?year=2027")).text;
+  expect(f.service.coachingOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    undefined,
+    2027,
+  );
+  expect(page).toContain(
+    '<option value="2026" selected>2026</option><option value="2027">2027</option>',
+  );
+  await f.get(`/operator/coaching/${id}?year=2026`);
+  expect(f.service.coachingOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    id,
+    2026,
+  );
+  f.service.coachingOverview.mockClear();
+  for (const year of ["27", "abcd", "20270"])
+    expect((await f.get(`/account/coaching?year=${year}`)).status).toBe(422);
+  expect(f.service.coachingOverview).not.toHaveBeenCalled();
+});
+// #904 ITEM-02/04: the billing item on the administrator's student page.
+it("ITEM-02 the administrator's student page shows the billing item and a form to change it", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      billingItem: { item: "AI <engineering> coaching", revision: 2 },
+    }),
+  );
+  const admin = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(admin).toContain(
+    '<section class="portal-card" aria-labelledby="billing-item"><h2 id="billing-item">Billing item</h2><p>Each new coaching invoice line for this student reads <strong>AI &lt;engineering&gt; coaching · </strong>then the dates and hours. Issued invoices keep their line.</p>',
+  );
+  expect(admin).toContain(
+    `<form method="post" action="/operator/coaching/${id}/billing-item">`,
+  );
+  expect(admin).toContain('<input type="hidden" name="revision" value="2">');
+  expect(admin).toContain(
+    '<label>Billing item<input name="item" maxlength="100" value="AI &lt;engineering&gt; coaching" required></label><button>Save billing item</button>',
+  );
+  // The student never sees the setting.
+  expect((await f.get("/account/coaching")).text).not.toContain("billing-item");
+  // An archived student keeps the item and gets no form.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, archived: true }),
+  );
+  const archived = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(archived).toContain('<h2 id="billing-item">Billing item</h2>');
+  expect(archived).not.toContain("/billing-item");
+});
+it("ITEM-04 saving the billing item goes through the store and says what to fix when refused", async () => {
+  const f = fixture();
+  const ok = await f.post(`/operator/coaching/${id}/billing-item`, {
+    item: "AI engineering coaching",
+    revision: "2",
+  });
+  expect(ok.status).toBe(303);
+  expect(ok.headers.location).toBe(`/operator/coaching/${id}#billing-item`);
+  expect(f.service.setBillingItem).toHaveBeenLastCalledWith(token, {
+    ownerId: id,
+    item: "AI engineering coaching",
+    expectedRevision: 2,
+    operationId: id,
+  });
+  f.service.setBillingItem.mockResolvedValueOnce({ kind: "invalid" });
+  const refused = await f.post(`/operator/coaching/${id}/billing-item`, {
+    item: "",
+  });
+  expect(refused.status).toBe(422);
+  expect(refused.text).toContain(
+    "The billing item was not saved. Enter one line of 1 to 100 characters.",
+  );
+  f.service.setBillingItem.mockClear();
+  const stale = await f.post(`/operator/coaching/${id}/billing-item`, {
+    item: "AI",
+    revision: "x",
+  });
+  expect(stale.status).toBe(422);
+  expect(f.service.setBillingItem).not.toHaveBeenCalled();
+  // Unknown fields and a missing store are refused before the store.
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/billing-item`, {
+        item: "AI",
+        extra: "x",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await fixture(true).post(`/operator/coaching/${id}/billing-item`, {
+        item: "AI",
+      })
+    ).status,
+  ).toBe(503);
+});
+// #904 ITEM-05: the invoice line is edited on the issue forms, for that
+// invoice only, prefilled from the student's billing item.
+it("ITEM-05 the issue forms prefill the student's billing item and the line description, and post both to the store", async () => {
+  const f = fixture();
+  const lineFields = (item: string, description: string) =>
+    `<fieldset class="invoice-line-fields"><legend>Invoice line</legend><p class="small">The line reads the item, then the description. Changes apply to this invoice only; the student's billing item stays as it is.</p><label>Billing item<input name="item" maxlength="100" value="${item}" required></label><label>Line description<input name="description" maxlength="200" value="${description}" required></label></fieldset>`;
+  // The reviewed invoice of an ended calendar month.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      date: "2026-11-02",
+      billingItem: { item: "AI <coaching>", revision: 1 },
+      entry: {
+        ...entry,
+        state: "submitted",
+        revision: 2,
+        submittedRevision: 2,
+        snapshot,
+      },
+    }),
+  );
+  const reviewed = (await f.get(`/operator/coaching/${id}`)).text;
+  expect(reviewed).toContain(
+    lineFields("AI &lt;coaching&gt;", "October 2026 · 1 h 30 min"),
+  );
+  // The draft form, once the month has ended in Toronto.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, toronto: "2026-11-01" }),
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
+    lineFields("Coaching services", "October 2026 · 1 h 30 min"),
+  );
+  // The posted line reaches the store; a half-sent one is refused first.
+  const ok = await f.post(`/operator/coaching/${id}/issue`, {
+    month,
+    action: "issue",
+    confirm: "issue",
+    tax: "0.00",
+    item: "Mentoring",
+    description: "Two sessions",
+  });
+  expect(ok.status).toBe(303);
+  expect(f.service.issueCoaching).toHaveBeenLastCalledWith(
+    token,
+    expect.objectContaining({
+      line: { item: "Mentoring", description: "Two sessions" },
+    }),
+  );
+  f.service.issueCoaching.mockClear();
+  for (const half of [
+    { item: "Mentoring" },
+    { description: "Two sessions" },
+    { item: "", description: "Two sessions" },
+  ]) {
+    const refused = await f.post(`/operator/coaching/${id}/issue`, {
+      month,
+      action: "issue",
+      confirm: "issue",
+      tax: "0.00",
+      ...half,
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.text).toContain(
+      "The invoice was not issued. The billing item is one line of 1 to 100 characters and the line description one line of 1 to 200.",
+    );
+  }
+  expect(f.service.issueCoaching).not.toHaveBeenCalled();
+  const draft = vi.fn().mockResolvedValue(ready({ invoiceId: id }));
+  (f.service as Record<string, unknown>).issueCoachingFromDraft = draft;
+  const draftFields = {
+    month,
+    action: "issue-draft",
+    confirm: "issue-draft",
+    tax: "0.00",
+    reason: "Invented reason",
+  };
+  await f.post(`/operator/coaching/${id}/issue-draft`, {
+    ...draftFields,
+    item: "Mentoring",
+    description: "Two sessions",
+  });
+  expect(draft.mock.calls[0]![1]).toMatchObject({
+    line: { item: "Mentoring", description: "Two sessions" },
+  });
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/issue-draft`, {
+        ...draftFields,
+        item: "Mentoring",
+      })
+    ).status,
+  ).toBe(422);
+  expect(draft).toHaveBeenCalledTimes(1);
 });

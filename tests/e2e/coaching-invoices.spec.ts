@@ -10,7 +10,16 @@ import {
 import { Pool, type PoolClient } from "pg";
 import { randomBytes } from "node:crypto";
 import { app } from "../../src/app.ts";
-import { monthLabel } from "../../src/coaching-values.ts";
+import {
+  addDays,
+  monthLabel,
+  periodLabel,
+  rangeLabel,
+} from "../../src/coaching-values.ts";
+import {
+  defaultPeriods,
+  saveBillingDetails,
+} from "../support/billing-details-browser.ts";
 import { migrate, store } from "../../src/store.ts";
 import { simpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { coachingTermsStore } from "../../src/coaching-terms.ts";
@@ -99,9 +108,9 @@ async function fixture(
       invoiceSender: enabled ? { send: async () => {} } : undefined,
       // L284 only: verified owners enter administration through the menu.
       ...(ownerEntry ? { administratorEntry: administratorEntry(pool) } : {}),
-      // L284 only: #842 NOEMAIL-01 the month invoices the saved or verified
-      // sign-in recipient, as the runtime does.
-      ...(ownerEntry ? { billingProfiles: billingProfileStore(pool) } : {}),
+      // #842 NOEMAIL-01 the period invoices the saved or verified sign-in
+      // recipient, as the runtime does; #903 a request needs billing details.
+      billingProfiles: billingProfileStore(pool),
       // L330 only: per-student coaching terms and their allowance units.
       ...(terms ? { coachingTerms: coachingTermsStore(pool) } : {}),
     }),
@@ -119,13 +128,15 @@ async function fixture(
     contexts.push(c);
     return c.newPage();
   }
-  async function member(displayName = "Sample learner") {
+  async function member(displayName = "Sample learner", billing = true) {
     const p = await page();
     await p.goto(origin);
     await p.getByLabel("Display name").fill(displayName);
     await p.getByLabel("Your starting point").selectOption("explorer");
     await chooseLearningGoal(p, "everyday");
     await p.getByRole("button", { name: "Start my learning path" }).click();
+    // #903 REQBILL-04: billing details first, so a request can go through.
+    if (billing) await saveBillingDetails(p, origin);
     await p.goto(origin + "/account");
     const id = await p.locator("code").first().innerText();
     return { page: p, id };
@@ -166,11 +177,8 @@ async function fixture(
     await o.page.goto(origin + "/account");
     return o;
   }
-  const month = (
-    await pool.query<{ month: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
-    )
-  ).rows[0]!.month;
+  // #902: the previous company-wide two-week period, which has ended.
+  const month = (await defaultPeriods(pool)).previous;
   await info.attach("coaching-owned-resource", {
     body: JSON.stringify({ name, marker, oid, origin }),
     contentType: "application/json",
@@ -207,12 +215,13 @@ async function fixture(
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function setRate(f: Fixture, admin: Page, id: string, rate: string) {
-  await admin.goto(`${f.origin}/operator/coaching/${id}`);
+  // The rate applies from the month the shown period starts in.
+  await admin.goto(`${f.origin}/operator/coaching/${id}?month=${f.month}`);
   await admin.getByLabel("Hourly rate (CAD)").fill(rate);
   await admin.getByRole("button", { name: "Save hourly rate" }).click();
 }
 async function save(f: Fixture, p: Page, hours = "1", minutes = "30") {
-  await p.goto(f.origin + "/account/coaching");
+  await p.goto(`${f.origin}/account/coaching?month=${f.month}`);
   await p.getByLabel("Hours", { exact: true }).fill(hours);
   await p.getByLabel("Minutes", { exact: true }).fill(minutes);
   // Confirm the redirected document before callers reload or submit it.
@@ -235,7 +244,7 @@ async function submit(p: Page) {
   await p.getByRole("button", { name: "Save and request invoice" }).click();
 }
 async function issue(f: Fixture, p: Page, id: string) {
-  await p.goto(`${f.origin}/operator/coaching/${id}`);
+  await p.goto(`${f.origin}/operator/coaching/${id}?month=${f.month}`);
   await p.getByLabel("Invented sample tax (CAD)").fill("0.00");
   await p
     .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
@@ -312,7 +321,7 @@ test("[L273] HOUR01/02/03/04/09 recovered members submit their own rates and rec
       await p.locator(`a[href$="/invoices/${invoiceId}"]`).click();
       await expect(
         p.getByRole("table", { name: "Coaching charges" }),
-      ).toContainText(f.month);
+      ).toContainText(rangeLabel(f.month, addDays(f.month, 13)));
       await expect(
         p.getByText(new RegExp(`1 hour 30 minutes.*CAD ${rate} per hour`)),
       ).toBeVisible();
@@ -332,9 +341,13 @@ test("[L273] HOUR01/02/03/04/09 recovered members submit their own rates and rec
         fullPage: true,
       });
     }
-    const previous = new Date(`${f.month}-01T00:00:00Z`);
-    previous.setUTCMonth(previous.getUTCMonth() - 1);
-    const pastMonth = previous.toISOString().slice(0, 7);
+    // #902: the period before, reported and requested the same way.
+    const pastMonth = addDays(f.month, -14),
+      pastLabel = periodLabel({
+        key: pastMonth,
+        start: pastMonth,
+        end: addDays(pastMonth, 13),
+      });
     await admin.goto(
       `${f.origin}/operator/coaching/${a.id}?month=${pastMonth}`,
     );
@@ -343,7 +356,7 @@ test("[L273] HOUR01/02/03/04/09 recovered members submit their own rates and rec
     await recovered.goto(`${f.origin}/account/coaching?month=${pastMonth}`);
     await expect(
       recovered.getByRole("heading", {
-        name: monthLabel(pastMonth),
+        name: pastLabel,
         exact: true,
       }),
     ).toBeVisible();
@@ -368,9 +381,7 @@ test("[L273] HOUR01/02/03/04/09 recovered members submit their own rates and rec
       `h2:text-is("Awaiting review") + ul a[href="/operator/coaching/${a.id}?month=${pastMonth}"]`,
     );
     await expect(pending).toBeVisible();
-    await expect(pending).toHaveText(
-      `Sample learner · ${monthLabel(pastMonth)}`,
-    );
+    await expect(pending).toHaveText(`Sample learner · ${pastLabel}`);
   } finally {
     await f.close();
   }
@@ -406,14 +417,17 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
 }, info) => {
   const f = await fixture(browser, info, true, true);
   try {
-    const previous = new Date(`${f.month}-01T00:00:00Z`);
-    previous.setUTCMonth(previous.getUTCMonth() - 1);
-    const month = previous.toISOString().slice(0, 7);
+    // #902: the previous company-wide two-week period; the dashboard counts
+    // it in the month it ends.
+    const period = f.month,
+      end = addDays(period, 13),
+      heading = periodLabel({ key: period, start: period, end }),
+      month = end.slice(0, 7);
     const menu = (p: Page) =>
       p.getByRole("navigation", { name: "Main navigation" });
 
     // 1. Register and verify an email so the student can sign in again.
-    const student = await f.member("Coaching member"),
+    const student = await f.member("Coaching member", false),
       s = student.page;
     await friendly(s, "student-account");
     await s.getByRole("link", { name: "Link an email", exact: true }).click();
@@ -443,6 +457,17 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     await s.getByRole("button", { name: "Continue", exact: true }).click();
     await menu(s).getByRole("link", { name: "Account", exact: true }).click();
     await expect(s.locator("code").first()).toHaveText(student.id);
+    // #903 REQBILL-02: the invoice email starts as the sign-in email; the
+    // student adds the company name and saves.
+    await expect(s.getByLabel("Invoice email", { exact: true })).toHaveValue(
+      "coaching-student@example.invalid",
+    );
+    await saveBillingDetails(
+      s,
+      f.origin,
+      "Invented Coaching Co",
+      "coaching-student@example.invalid",
+    );
 
     // 3. The owner enters administration and sets the rate for that month.
     const owner = await f.owner(),
@@ -457,36 +482,40 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     // ADMINSTUDENT-01: the student's name opens their one page.
     await o.getByRole("link", { name: "Coaching member", exact: true }).click();
     await o.getByLabel("Hourly rate (CAD)").fill("95.00");
-    await o.getByLabel("Applies from").fill(month);
+    await o.getByLabel("Applies from").fill(period.slice(0, 7));
     await friendly(o, "owner-set-rate");
     await o.getByRole("button", { name: "Save hourly rate" }).click();
 
-    // 4. The student reports last month's hours from Coaching.
+    // 4. The student reports the previous period's hours from Coaching.
     await menu(s).getByRole("link", { name: "Coaching", exact: true }).click();
     await expect(s).toHaveURL(f.origin + "/account/coaching");
-    // MONTHNAV-01: the previous-month link opens last month.
-    const months = s.getByRole("navigation", { name: "Months" });
-    await expect(months.getByRole("link")).toHaveCount(1);
-    await months
-      .getByRole("link", { name: `‹ ${monthLabel(month)}`, exact: true })
-      .click();
-    await expect(s).toHaveURL(`${f.origin}/account/coaching?month=${month}`);
+    // #902 WEEK-01/02 (replaces MONTHNAV-01): a year, then a started period.
+    await expect(s.getByRole("navigation", { name: "Months" })).toHaveCount(0);
+    await expect(s.locator('select[name="year"]')).toHaveValue(
+      String(Number(addDays(period, 14).slice(0, 4))),
+    );
+    if (period.slice(0, 4) !== addDays(period, 14).slice(0, 4)) {
+      await s.locator('select[name="year"]').selectOption(period.slice(0, 4));
+      await s.getByRole("button", { name: "Show periods" }).click();
+    }
+    await s
+      .locator('select[name="month"]')
+      .selectOption({ label: rangeLabel(period, end) });
+    await s.getByRole("button", { name: "Open period" }).click();
+    await expect(s).toHaveURL(`${f.origin}/account/coaching?month=${period}`);
     await expect(
-      s.getByRole("heading", { name: monthLabel(month), exact: true }),
+      s.getByRole("heading", { name: heading, exact: true }),
     ).toBeVisible();
-    await expect(
-      months.getByRole("link", { name: `${monthLabel(f.month)} ›` }),
-    ).toBeVisible();
-    // NOEMAIL-01: the invoice goes to the verified sign-in email; no box.
+    // NOEMAIL-01: the invoice goes to the saved details; no box here.
     await expect(s.locator(".invoice-to")).toContainText(
-      "Invoice to: Coaching member · coaching-student@example.invalid.",
+      "Invoice to: Coaching member · Invented Coaching Co · coaching-student@example.invalid.",
     );
     await expect(s.getByLabel("Invoice email")).toHaveCount(0);
     await s.getByLabel("Hours", { exact: true }).fill("2");
     await s.getByLabel("Minutes", { exact: true }).fill("15");
     await friendly(s, "student-hours-form");
     await Promise.all([
-      s.waitForURL(`${f.origin}/account/coaching?month=${month}&done=saved`, {
+      s.waitForURL(`${f.origin}/account/coaching?month=${period}&done=saved`, {
         waitUntil: "load",
       }),
       s.getByRole("button", { name: "Save draft" }).click(),
@@ -512,13 +541,16 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     await expect(
       o.getByRole("heading", { name: "Awaiting review" }),
     ).toBeVisible();
-    // DASH-04: the manager dashboard opens on last month by default.
+    // DASH-04: the month the period ends in (#902: not always last month).
+    await o.goto(`${f.origin}/operator/coaching?month=${month}`);
     const figure = (label: string) =>
       o.locator(".hours-summary div").filter({ hasText: label }).locator("dd");
     const row = () => o.getByRole("row").filter({ hasText: "Coaching member" });
     // #844 MONTHNAV-02: the month is named in the heading, with links beside it.
     await expect(
-      o.getByRole("heading", { name: `Hours for ${monthLabel(month)}` }),
+      o.getByRole("heading", {
+        name: `Hours for ${monthLabel(month)}`,
+      }),
     ).toBeVisible();
     await expect(o.getByLabel("Month", { exact: true })).toHaveCount(0);
     await expect(figure("Hours submitted")).toHaveText("2h 15m");
@@ -527,7 +559,7 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     await friendly(o, "owner-pending");
     await o
       .getByRole("link", {
-        name: `Coaching member · ${monthLabel(month)}`,
+        name: `Coaching member · ${heading}`,
         exact: true,
       })
       .click();
@@ -567,7 +599,7 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     await s.locator(`a[href$="/invoices/${invoiceId}"]`).click();
     await expect(
       s.getByRole("table", { name: "Coaching charges" }),
-    ).toContainText(month);
+    ).toContainText(rangeLabel(period, end));
     await expect(
       s.getByText(/2 hours 15 minutes.*CAD 95\.00 per hour/),
     ).toBeVisible();
@@ -607,6 +639,7 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
     await o
       .getByRole("link", { name: "Coaching hours by month", exact: true })
       .click();
+    await o.goto(`${f.origin}/operator/coaching?month=${month}`);
     await expect(figure("Invoiced")).toHaveText("CAD 213.75");
     await expect(
       o.locator(".hours-summary div").filter({ hasText: "Invoiced" }),
@@ -634,16 +667,16 @@ test("[L274] HOUR05/07/08 stale forms deny changes and unpaid correction retains
     await setRate(f, admin, m.id, "80.00");
     await submit(m.page);
     await expect(m.page.getByRole("alert")).toContainText("out of date");
-    await m.page.goto(f.origin + "/account/coaching");
+    await m.page.goto(`${f.origin}/account/coaching?month=${f.month}`);
     await expect(m.page.getByText(/Rate: CAD 80\.00 per hour/)).toBeVisible();
     await submit(m.page);
-    await admin.goto(`${f.origin}/operator/coaching/${m.id}`);
+    await admin.goto(`${f.origin}/operator/coaching/${m.id}?month=${f.month}`);
     await returnForm(admin);
     await admin
       .getByLabel("Correction reason")
       .fill("Correct the reported hours");
     await admin
-      .getByRole("button", { name: "Return month for correction" })
+      .getByRole("button", { name: "Return period for correction" })
       .click();
     await save(f, m.page, "1", "0");
     await submit(m.page);
@@ -667,13 +700,13 @@ test("[L274] HOUR05/07/08 stale forms deny changes and unpaid correction retains
       .getByRole("checkbox", { name: /Void this unpaid invoice/ })
       .check();
     await admin.getByRole("button", { name: "Void unpaid invoice" }).click();
-    await admin.goto(`${f.origin}/operator/coaching/${m.id}`);
+    await admin.goto(`${f.origin}/operator/coaching/${m.id}?month=${f.month}`);
     await returnForm(admin);
     await admin
       .getByLabel("Correction reason")
       .fill("Please confirm corrected hours");
     await admin
-      .getByRole("button", { name: "Return month for correction" })
+      .getByRole("button", { name: "Return period for correction" })
       .click();
     await save(f, m.page, "0", "30");
     await submit(m.page);
@@ -697,7 +730,7 @@ test("[L274] HOUR05/07/08 stale forms deny changes and unpaid correction retains
       .getByRole("checkbox", { name: /I verified these funds/ })
       .check();
     await admin.getByRole("button", { name: "Record offline payment" }).click();
-    await admin.goto(`${f.origin}/operator/coaching/${m.id}`);
+    await admin.goto(`${f.origin}/operator/coaching/${m.id}?month=${f.month}`);
     await expect(
       admin.getByText(
         /Paid or partially paid invoices cannot be corrected here/,
@@ -708,7 +741,7 @@ test("[L274] HOUR05/07/08 stale forms deny changes and unpaid correction retains
       .getByLabel("Correction reason")
       .fill("Cannot change paid record");
     await admin
-      .getByRole("button", { name: "Return month for correction" })
+      .getByRole("button", { name: "Return period for correction" })
       .click();
     await expect(admin.getByRole("alert")).toContainText(
       "does not allow this action",
@@ -749,7 +782,9 @@ test("[L275] HOUR03/06/09 committed submission recovery preserves zero totals wi
     await m.page
       .getByRole("link", { name: "Return to coaching hours" })
       .click();
-    await expect(m.page).toHaveURL(/\/account\/coaching\?month=\d{4}-\d{2}$/);
+    await expect(m.page).toHaveURL(
+      /\/account\/coaching\?month=\d{4}-\d{2}-\d{2}$/,
+    );
     await expect(m.page.getByText("Status: Awaiting review")).toBeVisible();
     expect(f.state.commits).toBe(1);
     expect(
@@ -760,7 +795,7 @@ test("[L275] HOUR03/06/09 committed submission recovery preserves zero totals wi
         )
       ).rowCount,
     ).toBe(1);
-    await admin.goto(`${f.origin}/operator/coaching/${m.id}`);
+    await admin.goto(`${f.origin}/operator/coaching/${m.id}?month=${f.month}`);
     await expect(
       admin.getByText(/This zero-total submission is retained/),
     ).toBeVisible();

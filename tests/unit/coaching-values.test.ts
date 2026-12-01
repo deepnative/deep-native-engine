@@ -14,7 +14,15 @@ import {
   monthPeriod,
   periodContaining,
   periodLabel,
-  recentPeriods,
+  defaultSchedule,
+  DEFAULT_PERIODS_FROM,
+  defaultPeriodAfter,
+  coachingLineDetail,
+  termsLineDetail,
+  periodsInYear,
+  periodYears,
+  rangeLabel,
+  shortDuration,
   scheduleLabel,
   type BillingSchedule,
 } from "../../src/coaching-values.ts";
@@ -135,13 +143,13 @@ it("PERIOD832-01 two-week, weekly, daily and custom periods run back to back fro
   expect(
     periodContaining([schedule(1, "2026-11-02", 31)], "2026-12-03"),
   ).toMatchObject({ start: "2026-12-03", end: "2027-01-02", days: 31 });
+  // #902 (replaces the recent-periods list): the started periods of a year.
   expect(
-    recentPeriods([schedule(1, "2026-11-02", 7)], "2026-11-20", 60).map(
+    periodsInYear([schedule(1, "2026-11-02", 7)], 2026, "2026-11-20").map(
       (p) => p.key,
     ),
   ).toEqual(["2026-11-16", "2026-11-09", "2026-11-02"]);
-  expect(recentPeriods(two, "2026-12-31", 2)).toHaveLength(2);
-  expect(recentPeriods(two, "2026-10-01", 5)).toEqual([]);
+  expect(periodsInYear(two, 2026, "2026-10-01")).toEqual([]);
 });
 it("PERIOD832-01 a one-month period runs to the day before the same day next month, using the last day of shorter months", () => {
   const mid = [schedule(1, "2026-11-15", null)];
@@ -196,9 +204,9 @@ it("PERIOD832-04 a changed length applies from the next period, and a setting re
     end: "2026-12-06",
     days: 7,
   });
-  expect(recentPeriods(changed, "2026-12-08", 9).map((p) => p.days)).toEqual([
-    7, 7, 14, 14,
-  ]);
+  expect(periodsInYear(changed, 2026, "2026-12-08").map((p) => p.days)).toEqual(
+    [7, 7, 14, 14],
+  );
   // Before the one-week setting starts, a 10-day one replaces it.
   const replaced = [...changed, schedule(3, "2026-11-30", 10, "2026-11-25")];
   expect(effectiveSchedules(replaced).map((s) => s.version)).toEqual([1, 3]);
@@ -264,4 +272,93 @@ it("#844 MONTHNAV-02 month links stop at the current month and keep an extra que
   expect(monthNav("/x", "2026-03", "2026-03", "&amp;sort=hours")).toBe(
     '<nav class="month-nav" aria-label="Months"><a href="/x?month=2026-02&amp;sort=hours">‹ February 2026</a></nav>',
   );
+});
+
+// #902 WEEK-01/02 (owner update, 1 December 2026): the default two-week
+// periods, Sunday to Saturday, from Sunday 1 November 2026, company-wide.
+it("WEEK-01 with no setting a student has two-week periods, Sunday to Saturday, from 1 November 2026", () => {
+  const periods = [defaultSchedule()];
+  expect(DEFAULT_PERIODS_FROM).toBe("2026-11-01");
+  expect(new Date(`${DEFAULT_PERIODS_FROM}T00:00:00Z`).getUTCDay()).toBe(0);
+  expect(defaultSchedule("2026-11-15")).toEqual({
+    version: 0,
+    unit: "days",
+    days: 14,
+    startsOn: "2026-11-15",
+    setOn: "0001-01-01",
+  });
+  // 1–14 Nov, 15–28 Nov, 29 Nov – 12 Dec 2026.
+  for (const [date, start, end] of [
+    ["2026-11-01", "2026-11-01", "2026-11-14"],
+    ["2026-11-28", "2026-11-15", "2026-11-28"],
+    ["2026-12-01", "2026-11-29", "2026-12-12"],
+  ])
+    expect(periodContaining(periods, date!)).toEqual({
+      key: start,
+      start,
+      end,
+      days: 14,
+    });
+  expect(periodContaining(periods, "2026-10-31")).toBeNull();
+  expect(periodYears(periods, "2026-12-01")).toEqual([2026]);
+  // After calendar months saved before #902, the next company-wide period.
+  expect(defaultPeriodAfter("2026-10-31")).toBe("2026-11-01");
+  expect(defaultPeriodAfter("2026-11-30")).toBe("2026-12-13");
+  expect(defaultPeriodAfter("2026-12-12")).toBe("2026-12-13");
+});
+it("WEEK-02 picking a year lists only its started periods, newest first; a period belongs to the year it starts in", () => {
+  const periods = [defaultSchedule()];
+  expect(periodYears(periods, "2027-01-13")).toEqual([2026, 2027]);
+  expect(
+    periodsInYear(periods, 2027, "2027-01-13").map((p) => [p.start, p.end]),
+  ).toEqual([["2027-01-10", "2027-01-23"]]);
+  expect(
+    periodsInYear(periods, 2026, "2027-01-13").map((p) => [p.start, p.end]),
+  ).toEqual([
+    ["2026-12-27", "2027-01-09"],
+    ["2026-12-13", "2026-12-26"],
+    ["2026-11-29", "2026-12-12"],
+    ["2026-11-15", "2026-11-28"],
+    ["2026-11-01", "2026-11-14"],
+  ]);
+  // A year with nothing started yet, or before the first period, lists none.
+  expect(periodsInYear(periods, 2028, "2027-01-13")).toEqual([]);
+  expect(periodsInYear(periods, 2025, "2027-01-13")).toEqual([]);
+  expect(periodYears(periods, "2026-10-31")).toEqual([]);
+  expect(periodYears([], "2026-12-01")).toEqual([]);
+});
+it("ITEM-01 the text after the item names the period and hours, or the terms' dates and version", () => {
+  expect(
+    coachingLineDetail(
+      { key: "2026-11-29", start: "2026-11-29", end: "2026-12-12" },
+      210,
+    ),
+  ).toBe("29 Nov – 12 Dec 2026 · 3 h 30 min");
+  expect(
+    coachingLineDetail(
+      { key: "2026-10", start: "2026-10-01", end: "2026-10-31" },
+      60,
+    ),
+  ).toBe("October 2026 · 1 h");
+  expect(
+    termsLineDetail({
+      startsOn: "2026-12-01",
+      endsOn: "2027-05-31",
+      version: 2,
+    }),
+  ).toBe("1 Dec 2026 – 31 May 2027 · terms version 2");
+});
+it("WEEK-01 labels a period like 30 Nov – 13 Dec 2026", () => {
+  expect(rangeLabel("2026-11-30", "2026-12-13")).toBe("30 Nov – 13 Dec 2026");
+  expect(rangeLabel("2026-12-07", "2026-12-13")).toBe("7 – 13 Dec 2026");
+  expect(rangeLabel("2026-12-28", "2027-01-03")).toBe(
+    "28 Dec 2026 – 3 Jan 2027",
+  );
+  expect(rangeLabel("2026-11-30", "2026-11-30")).toBe("30 Nov 2026");
+});
+it("ITEM-01 states hours on an invoice line as 3 h 30 min", () => {
+  expect(shortDuration(210)).toBe("3 h 30 min");
+  expect(shortDuration(120)).toBe("2 h");
+  expect(shortDuration(45)).toBe("45 min");
+  expect(shortDuration(0)).toBe("0 min");
 });

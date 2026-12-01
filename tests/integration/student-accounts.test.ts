@@ -51,7 +51,7 @@ async function member(name = "Invented student") {
 const rate = (id: string) =>
   invoices.setCoachingRate(admin, {
     ownerId: id,
-    effectiveMonth: month,
+    effectiveMonth: month.slice(0, 7),
     cents: 12000,
     expectedVersion: 0,
     operationId: randomUUID(),
@@ -63,9 +63,11 @@ const save = (token: string, minutes = 600, revision = 0) =>
     expectedRevision: revision,
     operationId: randomUUID(),
     name: "Invented student",
-    email: "",
+    // #903 REQBILL-03: a request needs a company name and invoice email.
+    email: "student@example.invalid",
+    company: "Invented Co",
   });
-/** A student with an issued coaching invoice for this month. */
+/** A student with an issued coaching invoice for the previous period. */
 async function invoiced() {
   const m = await member();
   const r = ready(await rate(m.id));
@@ -133,7 +135,9 @@ beforeAll(async () => {
   );
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
+      // #902: a student with no setting reports per company-wide two weeks;
+      // the previous period has ended.
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS month",
     )
   ).rows[0]!.month;
 });
@@ -156,7 +160,9 @@ it("ARCH881-01/03 archiving hides the student from the lists and Change history 
   ).toEqual({ kind: "ready", value: { changed: false } });
   expect(await listed(false, name)).toEqual([]);
   expect(await listed(true, name)).toEqual([m.id]);
-  const dashboard = ready(await invoices.coachingDashboard(admin, month));
+  const dashboard = ready(
+    await invoices.coachingDashboard(admin, month.slice(0, 7)),
+  );
   expect(JSON.stringify(dashboard).includes(m.id)).toBe(false);
   expect((await history()).find((e) => e.source === "student")).toMatchObject({
     action: "archived",
@@ -185,7 +191,7 @@ it("ARCH881-02 while archived nothing new is written, existing invoices stay rea
     (
       await invoices.setCoachingRate(admin, {
         ownerId: m.id,
-        effectiveMonth: month,
+        effectiveMonth: month.slice(0, 7),
         cents: 15000,
         expectedVersion: 1,
         operationId: randomUUID(),
@@ -229,7 +235,7 @@ it("ARCH881-02 while archived nothing new is written, existing invoices stay rea
   ready(
     await invoices.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 15000,
       expectedVersion: 1,
       operationId: randomUUID(),

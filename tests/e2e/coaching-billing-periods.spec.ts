@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
-import { addDays, dayLabel } from "../../src/coaching-values.ts";
+import { addDays, dayLabel, rangeLabel } from "../../src/coaching-values.ts";
 import { reviewedContentFixture } from "../support/reviewed-content-browser.ts";
+import { saveBillingDetails } from "../support/billing-details-browser.ts";
 
 // #832 slice B (owner, 12 November 2026): an administrator sets each
 // student's billing period; the student reports hours per period and a
@@ -23,19 +24,29 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
       )
     ).rows[0]!.today;
     const day = (offset: number) => addDays(today, offset);
-    // Two weeks from 20 days ago: one period has ended, one is running.
+    // Two weeks from 20 days ago: one period has ended, one is running. The
+    // picker names them shortly (#902), headings and lists in full.
     const ended = `${dayLabel(day(-20))} to ${dayLabel(day(-7))}`,
-      running = `${dayLabel(day(-6))} to ${dayLabel(day(7))}`;
+      running = `${dayLabel(day(-6))} to ${dayLabel(day(7))}`,
+      endedOption = rangeLabel(day(-20), day(-7)),
+      runningOption = rangeLabel(day(-6), day(7));
 
-    // 1. The student registers and, with no billing period, reports by month.
+    // 1. The student registers and, with no billing period, reports per
+    //    company-wide two weeks (#902 WEEK-01, replacing the calendar month).
     const s = await f.member();
     await s.goto(f.origin + "/account");
     const id = await s.locator("code").first().innerText();
     await s.goto(f.origin + "/account/coaching");
-    await expect(s.getByRole("navigation", { name: "Months" })).toBeVisible();
+    await expect(s.getByRole("navigation", { name: "Months" })).toHaveCount(0);
+    await expect(s.locator('select[name="year"]')).toBeVisible();
+    await expect(s.locator('select[name="month"]')).toBeVisible();
     await expect(
-      s.getByRole("heading", { name: "Your billing period" }),
-    ).toHaveCount(0);
+      s.getByRole("region", { name: "Your billing period" }),
+    ).toContainText(
+      "You report your hours for each two weeks, Sunday to Saturday",
+    );
+    // #903: the requests below need billing details on My account.
+    await saveBillingDetails(s, f.origin);
 
     // 2. The administrator sets the rate, then the billing period: two weeks
     //    is preselected and the first period's start date is asked for.
@@ -47,11 +58,11 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     // #844 ADMINFORMS-01: the billing period sits in a disclosure that names it.
     const billing = a.locator("details#billing-period");
     await expect(billing.locator("summary")).toHaveText(
-      "Billing period: calendar month",
+      "Billing period: 2 weeks, Sunday to Saturday (default)",
     );
     await billing.locator("summary").click();
     await expect(billing).toContainText(
-      "No billing period is set, so this student reports hours by calendar month.",
+      "No billing period is set, so this student reports hours per two weeks, Sunday to Saturday",
     );
     await expect(a.getByLabel("Billing period length")).toHaveValue("14");
     await a.getByLabel("First period starts on").fill(day(-20));
@@ -77,8 +88,8 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     ).toContainText(`2 weeks, from ${dayLabel(day(-20))}`);
     const picker = s.locator('select[name="month"]');
     await expect(picker.locator("option")).toHaveText([
-      `${running} (current)`,
-      ended,
+      `${runningOption} (current)`,
+      endedOption,
     ]);
     await expect(s.getByRole("heading", { name: running })).toBeVisible();
     const report = async (period: string, hours: string) => {
@@ -91,9 +102,9 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
       await s.getByRole("button", { name: "Save and request invoice" }).click();
       await expect(s.getByText("Status: Awaiting review")).toBeVisible();
     };
-    await report(ended, "10");
+    await report(endedOption, "10");
     await expect(s.getByRole("heading", { name: ended })).toBeVisible();
-    await report(`${running} (current)`, "5");
+    await report(`${runningOption} (current)`, "5");
     const saved = s.locator("table.coaching-months");
     await expect(saved.getByRole("columnheader").first()).toHaveText("Period");
     await expect(saved.getByRole("row")).toHaveCount(3);
@@ -145,8 +156,9 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     await expect(a.locator(".invoice-document")).toContainText(
       `Billing period: ${ended}`,
     );
+    // #904 ITEM-01: the default item, the dates and the hours.
     await expect(a.locator(".invoice-document")).toContainText(
-      `Coaching · ${day(-20)} to ${day(-7)}`,
+      `Coaching services · ${endedOption} · 10 h`,
     );
     await expect(a.locator(".invoice-document")).toContainText("CAD 1200.00");
     expect(await noSidewaysScroll(a)).toBe(true);
@@ -165,8 +177,8 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
       s.getByRole("region", { name: "Your billing period" }),
     ).toContainText(`then 1 week from ${dayLabel(day(8))}`);
     await expect(picker.locator("option")).toHaveText([
-      `${running} (current)`,
-      ended,
+      `${runningOption} (current)`,
+      endedOption,
     ]);
     await expect(saved.getByRole("row")).toHaveCount(3);
     await expect(saved).toContainText("Invoiced · CAD 1200.00 due");

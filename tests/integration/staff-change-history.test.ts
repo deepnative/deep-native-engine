@@ -117,6 +117,7 @@ async function acceptedInvoice(
       operationId: randomUUID(),
       name: "Invented recipient",
       email: "invented-recipient@example.invalid",
+      company: "Invented Co",
     }),
   );
   return { planId: plan.planId, invoiceId };
@@ -125,7 +126,7 @@ async function coachingInvoice(ownerToken: string, ownerId: string) {
   const rate = ready(
     await invoices.setCoachingRate(tom.credential, {
       ownerId,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -139,6 +140,7 @@ async function coachingInvoice(ownerToken: string, ownerId: string) {
       operationId: randomUUID(),
       name: "Invented recipient",
       email: "invented-recipient@example.invalid",
+      company: "Invented Co",
     }),
   );
   const submitted = ready(
@@ -200,10 +202,12 @@ beforeAll(async () => {
   const now = (
     await pool.query<{ day: string; month: string }>(
       `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,
-              to_char(toronto_today(),'YYYY-MM') AS month`,
+              to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS month`,
     )
   ).rows[0]!;
   today = now.day;
+  // #902: a student with no setting reports per company-wide two weeks;
+  // the previous period has ended.
   month = now.month;
 });
 beforeEach(() =>
@@ -336,6 +340,7 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
       operationId: randomUUID(),
       name: "Invented recipient",
       email: "invented-recipient@example.invalid",
+      company: "Invented Co",
     }),
   );
   const rate = (
@@ -367,9 +372,9 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
     `Invented Tom recorded a payment of CAD 4.00 from Invented Payer for invoice ${await linked(invoiceId)}.`,
     "Invented Tom offered Invented Voided a course plan of CAD 10.00.",
     `Invented Tom voided invoice ${await linked(voided.invoiceId)} of CAD 10.00 for Invented Voided. Reason: Invented private void reason`,
-    `Invented Tom set the coaching rate for Invented Hours to CAD 120.00 per hour from ${month}.`,
-    `Invented Tom returned the coaching hours for Invented Hours for ${month}. Reason: Invented private return reason`,
-    `Invented Tom issued Invented Hours a coaching invoice ${await linked(coaching.invoiceId)} of CAD 120.00 for ${month}.`,
+    `Invented Tom set the coaching rate for Invented Hours to CAD 120.00 per hour from ${month.slice(0, 7)}.`,
+    `Invented Tom returned the coaching hours for Invented Hours for the period starting ${month}. Reason: Invented private return reason`,
+    `Invented Tom issued Invented Hours a coaching invoice ${await linked(coaching.invoiceId)} of CAD 120.00 for the period starting ${month}.`,
   ]);
 });
 
@@ -387,6 +392,7 @@ it("CHANGELOG-05 a replay or refusal logs nothing extra, and a failed log write 
       operationId: randomUUID(),
       name: "Invented recipient",
       email: "invented-recipient@example.invalid",
+      company: "Invented Co",
     }),
   );
   const pay = {
@@ -451,6 +457,7 @@ it("CHANGELOG-06 the scheduled run isn't a staff change, and a student's cancell
         operationId: randomUUID(),
         name: "Invented recipient",
         email: "invented-recipient@example.invalid",
+        company: "Invented Co",
       }),
     );
     return offered;
@@ -1284,7 +1291,7 @@ it("STUDUE-01..04 the student's invoices and saved periods carry the due date on
   const rate = ready(
     await real.setCoachingRate(tom.credential, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -1298,6 +1305,7 @@ it("STUDUE-01..04 the student's invoices and saved periods carry the due date on
       operationId: randomUUID(),
       name: "Invented recipient",
       email: "invented-recipient@example.invalid",
+      company: "Invented Co",
     }),
   );
   const submitted = ready(

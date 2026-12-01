@@ -35,7 +35,11 @@ const auth = authorizationStore(pool),
     issuer: "Invented coaching issuer",
     instructions: "Sample only; do not pay.",
   };
-let admin: string, admin2: string, month: string;
+// #902: a student with no setting reports per company-wide two weeks;
+// `month` is the key of the previous period, which has ended so its invoice
+// can be issued, and `today` the
+// Toronto month.
+let admin: string, admin2: string, month: string, today: string;
 const ready = <T>(result: InvoiceResult<T>): T => {
   expect(result.kind).toBe("ready");
   if (result.kind !== "ready") throw Error("Expected ready");
@@ -57,7 +61,7 @@ const rateInput = (
   id: string,
   cents = 12000,
   expectedVersion = 0,
-  effectiveMonth = month,
+  effectiveMonth = month.slice(0, 7),
 ) => ({
   ownerId: id,
   effectiveMonth,
@@ -72,6 +76,8 @@ const saveInput = (minutes = 90, expectedRevision = 0) => ({
   operationId: randomUUID(),
   name: "陳 Invented member",
   email: "recipient@example.invalid",
+  // #903 REQBILL-03: a request needs a company name and invoice email.
+  company: "Invented Co",
 });
 async function submitted(cents = 12000, minutes = 90, service = invoices) {
   const m = await member(),
@@ -114,11 +120,11 @@ beforeAll(async () => {
   await migrate(pool);
   admin = await staff();
   admin2 = await staff();
-  month = (
-    await pool.query<{ month: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
+  ({ month, today } = (
+    await pool.query<{ month: string; today: string }>(
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS month,to_char(toronto_today(),'YYYY-MM') AS today",
     )
-  ).rows[0]!.month;
+  ).rows[0]!);
 });
 afterAll(() => pool.end());
 it("HOUR01/04 an existing registered member can reach its private monthly coaching hours without creating a bill", async () => {
@@ -1029,6 +1035,7 @@ it("DASH-01/02 summarizes one month's contractor hours and invoices exactly", as
         operationId: randomUUID(),
         name: "Invented contractor",
         email: "contractor@example.invalid",
+        company: "Invented Co",
       }),
     );
     if (!rateId) return saved.revision;
@@ -1181,7 +1188,7 @@ it("DASH-01/02 summarizes one month's contractor hours and invoices exactly", as
     "invalid",
   );
   // Without a month it shows the previous calendar month.
-  const previous = new Date(`${month}-01T00:00:00Z`);
+  const previous = new Date(`${today}-01T00:00:00Z`);
   previous.setUTCMonth(previous.getUTCMonth() - 1);
   expect(ready(await invoices.coachingDashboard(admin)).month).toBe(
     previous.toISOString().slice(0, 7),
@@ -1324,7 +1331,7 @@ it("RECIPIENT-01/02/03/05 suggests the registered name, keeps coaching-form edit
       .billedToCompany,
   ).toBe("Invented Co");
 });
-it("DRAFTEMAIL-01/02 NOEMAIL-02 hours save and submit without an invoice email and keep the reusable recipient untouched", async () => {
+it("DRAFTEMAIL-01/02 hours save without an invoice email and keep the reusable recipient untouched; #903 the request needs one", async () => {
   const m = await member();
   const saved = ready(
     await invoices.saveCoaching(m.token, { ...saveInput(6000), email: "" }),
@@ -1354,8 +1361,9 @@ it("DRAFTEMAIL-01/02 NOEMAIL-02 hours save and submit without an invoice email a
       expectedRevision,
       operationId: randomUUID(),
     });
-  // #842 NOEMAIL-02: no email is needed to request the invoice.
-  expect((await submit(saved.revision)).kind).toBe("ready");
+  // #903 REQBILL-03 (supersedes #842 NOEMAIL-02): the request is refused
+  // without an invoice email, and the hours stay a draft.
+  expect((await submit(saved.revision)).kind).toBe("invalid");
   expect(
     (
       await pool.query(
@@ -1363,7 +1371,7 @@ it("DRAFTEMAIL-01/02 NOEMAIL-02 hours save and submit without an invoice email a
         [m.id, month],
       )
     ).rows,
-  ).toEqual([{ state: "submitted" }]);
+  ).toEqual([{ state: "draft" }]);
   expect(
     (
       await pool.query("SELECT 1 FROM billing_profiles WHERE owner_id=$1", [

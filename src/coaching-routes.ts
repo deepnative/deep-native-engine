@@ -1,3 +1,4 @@
+import { invoiceLineFields, postedLine } from "./invoice-line-fields.ts";
 import type {
   StudentAccountRefusal,
   StudentAccounts,
@@ -43,6 +44,8 @@ import {
   monthNav,
   periodLabel,
   scheduleLabel,
+  rangeLabel,
+  coachingLineDetail,
   type BillingSchedule,
   type CoachingRate,
 } from "./coaching-values.ts";
@@ -121,6 +124,12 @@ function failure(
       ),
     );
 }
+/** #904 ITEM-05: why an edited invoice line was refused. */
+const LINE_REFUSED =
+  "The invoice was not issued. The billing item is one line of 1 to 100 characters and the line description one line of 1 to 200.";
+/** #903: what a student must add before requesting a coaching invoice. */
+const REQUEST_NEEDS =
+  "Add your company name and invoice email under Billing details on My account, then request the invoice.";
 /** WALK44-01: an administrator opened a student reference no account has now. */
 function studentGonePage(menu: string) {
   return page(
@@ -359,6 +368,8 @@ function hoursChangesSection(rows: CoachingHoursOverride[], admin: boolean) {
 
 type Billing = {
   schedules: BillingSchedule[];
+  /** #902: the student has the default periods; no administrator set any. */
+  defaulted?: boolean;
   version: number;
   nextStart: string | null;
 };
@@ -384,7 +395,8 @@ function adminBillingSection(
   action: string,
   hiddenFields: string,
 ) {
-  const length = b.schedules.at(-1),
+  // #902: with the default periods the form starts on 2 weeks, as always.
+  const length = b.defaulted ? undefined : b.schedules.at(-1),
     custom = length?.unit === "days" && length.days !== 7 && length.days !== 14;
   const chosen = !length
     ? "14"
@@ -395,18 +407,24 @@ function adminBillingSection(
         : String(length.days);
   const option = (value: string, label: string) =>
     `<option value="${value}"${value === chosen ? " selected" : ""}>${label}</option>`;
-  return `<details class="coaching-details" id="billing-period"><summary>Billing period: ${b.schedules.length ? billingSummary(b, today) : "calendar month"}</summary><p>${
-    b.schedules.length
-      ? `This student’s billing period: <strong>${billingSummary(b, today)}</strong>.`
-      : "No billing period is set, so this student reports hours by calendar month. Set one to have them report per period; 2 weeks is the usual choice."
+  const first = b.defaulted ? (b.nextStart ?? "") : (length?.startsOn ?? "");
+  return `<details class="coaching-details" id="billing-period"><summary>Billing period: ${b.defaulted ? "2 weeks, Sunday to Saturday (default)" : b.schedules.length ? billingSummary(b, today) : "calendar month"}</summary><p>${
+    b.defaulted
+      ? "No billing period is set, so this student reports hours per two weeks, Sunday to Saturday, on the company-wide periods (1–14 Nov 2026, 15–28 Nov and so on). Set another length or first day here if they should report differently."
+      : b.schedules.length
+        ? `This student’s billing period: <strong>${billingSummary(b, today)}</strong>.`
+        : "No billing period is set, so this student reports hours by calendar month. Set one to have them report per period."
   } The student reports hours for each period, and a period can be invoiced once it has ended.</p><form method="post" action="${action}">${hiddenFields}<label>Billing period length<select name="length" required>${option("14", "2 weeks")}${option("7", "1 week")}${option("month", "1 month")}${option("custom", "Custom number of days")}</select></label><label>Custom number of days (1 to 31)<input name="days" type="number" min="1" max="31" step="1" value="${custom ? length!.days : ""}"></label>${
-    b.nextStart
+    b.nextStart && !b.defaulted
       ? `<p>A new length applies from ${dayLabel(b.nextStart)}, the day after the current period ends. Periods already saved, submitted or invoiced are not changed.</p>`
-      : `<label>First period starts on<input name="startsOn" type="date" value="${length?.startsOn ?? ""}" required></label><p>Periods run back to back from this date. It must be after the last month or period this student has already saved hours for.</p>`
+      : `<label>First period starts on<input name="startsOn" type="date" value="${first}" required></label><p>Periods run back to back from this date. It must be after the last ${b.defaulted ? "period" : "month or period"} this student has already saved hours for.${b.defaulted ? " Periods before it stay as they are." : ""}</p>`
   }<button>Save billing period</button></form></details>`;
 }
 /** PERIOD832-02: what the student is told about their billing period. */
 function memberBillingSection(b: Billing, today: string) {
+  // #902 WEEK-01: the default periods need no explanation of who set them.
+  if (b.defaulted)
+    return `<section class="portal-card" aria-labelledby="billing-period"><h2 id="billing-period">Your billing period</h2><p>You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator can change the length; periods you already saved stay as they are.</p></section>`;
   return b.schedules.length
     ? `<section class="portal-card" aria-labelledby="billing-period"><h2 id="billing-period">Your billing period</h2><p>Your administrator set your billing period: <strong>${billingSummary(b, today)}</strong>. You report your hours for each period, and its invoice can be issued once the period has ended. A change of length applies from the next period; periods you already saved stay as they are.</p></section>`
     : "";
@@ -611,7 +629,11 @@ export function mountCoachingRoutes(
     const path = admin ? `${adminPath}/:ownerId` : memberPath;
     app.get(path, async (req, res) => {
       // NEXTSTEP-03: the student's page also reads which action just finished.
-      if (!valid(req, res, [], ["month", "done"])) return;
+      if (!valid(req, res, [], ["month", "done", "year"])) return;
+      // #902 WEEK-02: a year opens its latest started period.
+      const year = req.query.year;
+      if (year !== undefined && !/^[0-9]{4}$/.test(year as string))
+        return failure(res, "invalid", admin);
       // SAVED852-02: the administrator's one confirmation is a coaches save.
       if (
         req.query.done !== undefined &&
@@ -637,6 +659,7 @@ export function mountCoachingRoutes(
         token(res),
         req.query.month as string | undefined,
         admin ? (req.params as Record<string, string>).ownerId! : undefined,
+        year === undefined ? undefined : Number(year),
       );
       if (admin && r.kind === "not-found")
         return res
@@ -672,17 +695,20 @@ export function mountCoachingRoutes(
         defined = v.month.length === 10,
         unit = defined ? "period" : "month",
         label = period ? periodLabel(period) : "",
-        periodic = v.periods.length > 0;
+        periodic = v.years.length > 0;
       // PERIOD832-02: once periods have started, the student picks one of
-      // them; before that, a calendar month as before.
+      // them; before that, a calendar month as before. #902 WEEK-01/02: a
+      // year first, then one of its started weeks or periods.
       const choices = [
         ...(period && !v.periods.some((p) => p.key === period.key)
           ? [period]
           : []),
         ...v.periods,
       ];
+      const weekly = choices.every((p) => p.days === 7),
+        noun = weekly ? "week" : "period";
       const picker = periodic
-        ? `<form class="period-picker" method="get" action="${base}"><label>Billing period<select name="month">${choices.map((p) => `<option value="${p.key}"${p.key === v.month ? " selected" : ""}>${periodLabel(p)}${p.key === v.periods[0]!.key ? " (current)" : ""}</option>`).join("")}</select></label><button class="secondary">Open period</button></form>`
+        ? `<div class="period-pickers"><form class="period-picker" method="get" action="${base}"><label>Year<select name="year">${v.years.map((y) => `<option value="${y}"${y === v.year ? " selected" : ""}>${y}</option>`).join("")}</select></label><button class="secondary">Show ${noun}s</button></form><form class="period-picker" method="get" action="${base}"><label>${weekly ? "Week" : "Billing period"}<select name="month">${choices.map((p) => `<option value="${p.key}"${p.key === v.month ? " selected" : ""}>${p.key.length === 10 ? rangeLabel(p.start, p.end) : periodLabel(p)}${p.key === v.current?.key ? " (current)" : ""}</option>`).join("")}</select></label><button class="secondary">Open ${noun}</button></form></div>`
         : monthNav(base, v.month.slice(0, 7), v.today);
       // #844 STUDENT-01/PLAIN-01: the rate is stated once, in Next step for
       // the student and in the Hourly rate card for the administrator.
@@ -727,7 +753,7 @@ export function mountCoachingRoutes(
           snapshot.subtotalCents > 0 &&
           snapshot.sample === v.sample
         )
-          body += `<h2>Issue the reviewed invoice</h2><form method="post" action="${base}/issue">${form("issue", e.revision)}${taxField(snapshot.subtotalCents)}${paymentTermsSelect()}<label class="check"><input type="checkbox" name="confirm" value="issue" required><span>I reviewed these submitted hours and the ${hst ? `computed ${escape(hst.label)}` : "separately supplied tax"}.</span></label><button>Issue coaching invoice</button></form>`;
+          body += `<h2>Issue the reviewed invoice</h2><form method="post" action="${base}/issue">${form("issue", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period!, snapshot.minutes))}${taxField(snapshot.subtotalCents)}${paymentTermsSelect()}<label class="check"><input type="checkbox" name="confirm" value="issue" required><span>I reviewed these submitted hours and the ${hst ? `computed ${escape(hst.label)}` : "separately supplied tax"}.</span></label><button>Issue coaching invoice</button></form>`;
         else
           body += `<p role="status">${snapshot?.sample !== v.sample ? "The submitted billing mode differs from current configuration. Return it and ask the student to confirm the current mode." : "This zero-total submission is retained. No invoice can be issued."}</p>`;
       }
@@ -737,7 +763,7 @@ export function mountCoachingRoutes(
         if (period.end >= v.toronto)
           body += `<p role="status">The student hasn’t requested the invoice for this ${unit}. You can issue it from their saved hours after the ${unit} ends on ${dayLabel(period.end)}.</p>`;
         else
-          body += `<h2>Issue invoice from this draft</h2><p>The student saved ${hours(e.minutes)} at ${money(v.rate!.cents)} per hour = ${money(amount)} but hasn’t requested the invoice.</p><form method="post" action="${base}/issue-draft">${form("issue-draft", e.revision)}${taxField(amount)}${paymentTermsSelect()}<label>Reason the student did not submit<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="issue-draft" required><span>I issue these hours for the student. They will see the hours, the amount and this reason.</span></label><button>Issue invoice from this draft</button></form>`;
+          body += `<h2>Issue invoice from this draft</h2><p>The student saved ${hours(e.minutes)} at ${money(v.rate!.cents)} per hour = ${money(amount)} but hasn’t requested the invoice.</p><form method="post" action="${base}/issue-draft">${form("issue-draft", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period, e.minutes))}${taxField(amount)}${paymentTermsSelect()}<label>Reason the student did not submit<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="issue-draft" required><span>I issue these hours for the student. They will see the hours, the amount and this reason.</span></label><button>Issue invoice from this draft</button></form>`;
       }
       // #856: why the administrator issued this invoice from the draft.
       if (v.adminIssue && e?.state === "invoiced")
@@ -771,8 +797,14 @@ export function mountCoachingRoutes(
           },
           rate = v.rate,
           fields = `${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", e?.revision ?? 0)}${hidden("month", v.month)}${e ? hidden("saved", draftPrint(e.minutes, e.name, e.email, e.company ?? "")) : ""}`,
+          // #903 REQBILL-03: say before the request what My account lacks.
+          needs =
+            recipient.value &&
+            (!recipient.value.company || !recipient.value.email)
+              ? `<p class="request-needs" role="status">${REQUEST_NEEDS.replace("My account", '<a href="/account#billing">My account</a>')} You can save your hours as a draft now.</p>`
+              : "",
           request = rate
-            ? `<h3>Request the invoice</h3><p>The subtotal is your hours × your hourly rate, before ${hst ? `${escape(hst.label)}. ${escape(hst.label)} at ${taxRate(hst)} is added when the invoice is issued` : "tax"}.</p>${e && amount === 0 ? "<p>A zero-total submission creates no invoice.</p>" : ""}${e && amount === null ? '<p role="alert">The saved duration at this rate exceeds the invoice amount limit. Correct the draft or ask the administrator to review the rate.</p>' : ""}<label class="check"><input type="checkbox" name="confirm" value="submit" required><span>I confirm these hours, recipient and the rate ${money(rate.cents)} per hour for ${label}. ${v.sample ? "This is a sample, not payable." : "I submit for configured offline invoicing; issued financial records may be retained after account deletion."}</span></label>${hidden("rateId", rate.id)}${hidden("sample", String(v.sample))}<div class="form-actions"><button class="secondary" name="action" value="save" formnovalidate>Save draft</button><button name="action" value="request" formaction="${base}/request">Save and request invoice</button></div>`
+            ? `<h3>Request the invoice</h3><p>The subtotal is your hours × your hourly rate, before ${hst ? `${escape(hst.label)}. ${escape(hst.label)} at ${taxRate(hst)} is added when the invoice is issued` : "tax"}.</p>${needs}${e && amount === 0 ? "<p>A zero-total submission creates no invoice.</p>" : ""}${e && amount === null ? '<p role="alert">The saved duration at this rate exceeds the invoice amount limit. Correct the draft or ask the administrator to review the rate.</p>' : ""}<label class="check"><input type="checkbox" name="confirm" value="submit" required><span>I confirm these hours, recipient and the rate ${money(rate.cents)} per hour for ${label}. ${v.sample ? "This is a sample, not payable." : "I submit for configured offline invoicing; issued financial records may be retained after account deletion."}</span></label>${hidden("rateId", rate.id)}${hidden("sample", String(v.sample))}<div class="form-actions"><button class="secondary" name="action" value="save" formnovalidate>Save draft</button><button name="action" value="request" formaction="${base}/request">Save and request invoice</button></div>`
             : `<h3>Request the invoice</h3><p class="rate-missing">Your hourly rate for ${label} isn't set yet, so the invoice can't be requested. Ask an administrator to set it. You can save your hours now and request the invoice here once it's set.</p><div class="form-actions"><button name="action" value="save">Save draft</button><button type="button" disabled>Save and request invoice</button></div>`;
         body += `<h2>Your hours</h2><form id="hours-form" method="post" action="${base}/save">${fields}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${defined ? period.days * 24 : 744}" step="1" value="${Math.floor((e?.minutes ?? 0) / 60)}" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="${(e?.minutes ?? 0) % 60}" required></label></div>${hidden("name", to.name)}${hidden("email", to.email)}${hidden("company", to.company)}<p class="invoice-to">Invoice to: <strong>${escape(to.name)}</strong>${to.company ? ` · ${escape(to.company)}` : ""}${to.email ? ` · ${escape(to.email)}` : ""}. <a href="/account/billing">Change</a>${to.email ? "" : '<br><span class="small">The invoice will be under Invoices.</span>'}</p>${request}</form>`;
       }
@@ -810,6 +842,9 @@ export function mountCoachingRoutes(
           : admin
             ? ""
             : memberBillingSection(v.billing, v.date);
+      // #904 ITEM-02/04: the words that start this student's invoice lines.
+      if (admin)
+        side += `<section class="portal-card" aria-labelledby="billing-item"><h2 id="billing-item">Billing item</h2><p>Each new coaching invoice line for this student reads <strong>${escape(v.billingItem.item)} · </strong>then the dates and hours. Issued invoices keep their line.</p>${open ? `<form method="post" action="${base}/billing-item">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billingItem.revision)}<label>Billing item<input name="item" maxlength="100" value="${escape(v.billingItem.item)}" required></label><button>Save billing item</button></form>` : ""}</section>`;
       // #840 SIMPLE-02: packages and agreed changes are optional and live on
       // their own page; the student keeps their terms card, with the contact
       // line, and the folded agreed changes beside the hours.
@@ -925,6 +960,7 @@ export function mountCoachingRoutes(
         fields(i.value.terms?.version ?? 0),
         store.tax,
         r.value.sample,
+        r.value.billingItem.item,
       );
     }
     if (options.agreedChanges) {
@@ -996,13 +1032,17 @@ export function mountCoachingRoutes(
       !valid(
         req,
         res,
-        store?.tax ? ["confirm", "terms"] : ["tax", "confirm", "terms"],
+        // #904 ITEM-05: the invoice line as the administrator left it.
+        store?.tax
+          ? ["confirm", "terms", "item", "description"]
+          : ["tax", "confirm", "terms", "item", "description"],
       )
     )
       return;
     if (!store) return failure(res, "unavailable", true);
     const taxCents = parseInvoiceMoney(req.body.tax),
-      terms = postedTerms(req.body.terms);
+      terms = postedTerms(req.body.terms),
+      line = postedLine(req.body);
     if (
       req.body.confirm !== "terms-invoice" ||
       !/^[1-9]\d{0,8}$/.test(String(req.body.revision)) ||
@@ -1010,12 +1050,15 @@ export function mountCoachingRoutes(
       !terms
     )
       return failure(res, "invalid", true);
+    if (line === "invalid")
+      return failure(res, "invalid", true, undefined, LINE_REFUSED);
     const r = await store.issueCoachingTerms(token(res), {
       ownerId: (req.params as Record<string, string>).ownerId!,
       version: Number(req.body.revision),
       operationId: req.body.operationId,
       ...(store.tax ? {} : { taxCents: taxCents! }),
       ...terms,
+      ...line,
     });
     return r.kind === "ready"
       ? res.redirect(303, `/operator/invoices/${r.value.invoiceId}`)
@@ -1077,6 +1120,25 @@ export function mountCoachingRoutes(
           req.body.operationId,
           "The billing period was not saved. A first period must start on a valid date within a year of today, after the last month or period the student already saved hours for. Once periods have started, only the length changes, from the next period, and it must differ from the current setting.",
         );
+  });
+  // #904 ITEM-02/04: the student's billing item, one line of up to 100.
+  app.post(`${adminPath}/:ownerId/billing-item`, async (req, res) => {
+    if (!valid(req, res, ["item"])) return;
+    if (!store) return failure(res, "unavailable", true);
+    const ownerId = (req.params as Record<string, string>).ownerId!,
+      refused =
+        "The billing item was not saved. Enter one line of 1 to 100 characters.";
+    if (!/^(0|[1-9]\d{0,8})$/.test(String(req.body.revision)))
+      return failure(res, "invalid", true, undefined, refused);
+    const r = await store.setBillingItem(token(res), {
+      ownerId,
+      item: req.body.item,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+    });
+    return r.kind === "ready"
+      ? res.redirect(303, `${adminPath}/${ownerId}#billing-item`)
+      : failure(res, r.kind, true, req.body.operationId, refused);
   });
   // #881 ARCH881-01/03, DEL881-01/02, GUARD881-01: archive, unarchive and
   // delete a student. Refusals say why and change nothing.
@@ -1237,6 +1299,22 @@ export function mountCoachingRoutes(
       revision = saved.value.revision;
       operationId = randomUUID();
     }
+    // #903 REQBILL-03: no request until My account has a company name and
+    // an invoice email; the hours stay a draft.
+    if (options.billingProfiles) {
+      const profile = await options.billingProfiles.read(token(res));
+      if (profile.kind !== "ready")
+        return failure(res, profile.kind, false, operationId, undefined, month);
+      if (!profile.value?.company || !profile.value.email)
+        return res
+          .status(422)
+          .send(
+            page(
+              "Invoice not requested",
+              `<h1>Invoice not requested</h1><p role="alert">${unchanged ? "Your hours are" : "Your hours were saved, but they are"} still a draft: the invoice was not requested. ${REQUEST_NEEDS}</p><p><a href="/account#billing">My account</a> · <a href="${memberPath}?month=${encodeURIComponent(month)}">Return to coaching hours</a></p>`,
+            ),
+          );
+    }
     const requested = await store.submitCoaching(token(res), {
       month,
       expectedRevision: revision,
@@ -1270,12 +1348,21 @@ export function mountCoachingRoutes(
   });
   // #856 TERMS856-40..47: issue the invoice from a student's saved draft.
   app.post(`${adminPath}/:ownerId/issue-draft`, async (req, res) => {
-    const fields = ["month", "action", "reason", "confirm", "terms"];
+    const fields = [
+      "month",
+      "action",
+      "reason",
+      "confirm",
+      "terms",
+      "item",
+      "description",
+    ];
     // ISSUER-03: a typed tax is refused when the server computes HST.
     if (!valid(req, res, store?.tax ? fields : [...fields, "tax"])) return;
     if (!store) return failure(res, "unavailable", true);
     const taxCents = parseInvoiceMoney(req.body.tax),
-      terms = postedTerms(req.body.terms);
+      terms = postedTerms(req.body.terms),
+      line = postedLine(req.body);
     if (
       req.body.action !== "issue-draft" ||
       req.body.confirm !== "issue-draft" ||
@@ -1283,6 +1370,8 @@ export function mountCoachingRoutes(
       !terms
     )
       return failure(res, "invalid", true);
+    if (line === "invalid")
+      return failure(res, "invalid", true, undefined, LINE_REFUSED);
     const r = await store.issueCoachingFromDraft(token(res), {
       ownerId: (req.params as Record<string, string>).ownerId!,
       month: req.body.month,
@@ -1291,6 +1380,7 @@ export function mountCoachingRoutes(
       reason: req.body.reason,
       ...(store.tax ? {} : { taxCents: taxCents! }),
       ...terms,
+      ...line,
     });
     return r.kind === "ready"
       ? res.redirect(303, `/operator/invoices/${r.value.invoiceId}`)
@@ -1352,7 +1442,10 @@ export function mountCoachingRoutes(
         return: ["reason"],
         // ISSUER-03: a typed tax is refused when the server computes HST.
         // #856: the payment terms chosen on the form.
-        issue: store?.tax ? ["confirm", "terms"] : ["tax", "confirm", "terms"],
+        // #904 ITEM-05: and the invoice line as the administrator left it.
+        issue: store?.tax
+          ? ["confirm", "terms", "item", "description"]
+          : ["tax", "confirm", "terms", "item", "description"],
       }[action];
       if (!valid(req, res, ["month", "action", ...fields])) return;
       const month: unknown = req.body.month;
@@ -1371,7 +1464,10 @@ export function mountCoachingRoutes(
       };
       const minutes = parseCoachingDuration(req.body.hours, req.body.minutes),
         taxCents = parseInvoiceMoney(req.body.tax),
-        terms = postedTerms(req.body.terms);
+        terms = postedTerms(req.body.terms),
+        line = action === "issue" ? postedLine(req.body) : {};
+      if (line === "invalid")
+        return failure(res, "invalid", admin, undefined, LINE_REFUSED, month);
       if (
         (action === "save" && minutes === null) ||
         (action === "issue" && !store?.tax && taxCents === null) ||
@@ -1405,6 +1501,7 @@ export function mountCoachingRoutes(
                   ownerId: (req.params as Record<string, string>).ownerId!,
                   ...(store?.tax ? {} : { taxCents: taxCents! }),
                   ...terms,
+                  ...line,
                 });
       if (r.kind !== "ready")
         return failure(

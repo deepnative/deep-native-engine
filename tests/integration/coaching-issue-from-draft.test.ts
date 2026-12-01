@@ -4,12 +4,11 @@ import request from "supertest";
 import { app } from "../../src/app.ts";
 import { migrate, store } from "../../src/store.ts";
 import {
-  shiftMonth,
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
 import { memberExportStore } from "../../src/member-export.ts";
-import { dayLabel } from "../../src/coaching-values.ts";
+import { addDays, dayLabel } from "../../src/coaching-values.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
@@ -55,7 +54,7 @@ async function drafted(key = month, minutes = 90) {
   ready(
     await invoices.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: key,
+      effectiveMonth: key.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -69,6 +68,7 @@ async function drafted(key = month, minutes = 90) {
       operationId: randomUUID(),
       name: "Invented student",
       email: "student@example.invalid",
+      company: "Invented Co",
     }),
   );
   return { ...m, revision: draft.revision };
@@ -121,12 +121,13 @@ beforeAll(async () => {
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
       // #871: a coaching period has ended once its last day is before today
-      // in Toronto, so months are counted in Toronto too.
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
+      // in Toronto. #902: a student with no setting reports per company-wide
+      // two weeks, so `current` is this period and `month` the previous one.
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14)),'YYYY-MM-DD') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;
   current = clock.month;
-  month = shiftMonth(current, -1);
+  month = addDays(current, -14);
   toronto = clock.toronto;
 });
 afterAll(() => pool.end());
