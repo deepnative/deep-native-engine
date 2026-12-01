@@ -3047,7 +3047,7 @@
       "critical": false
     },
     {
-      "id": "L345",
+      "id": "L350",
       "actor": "Student, coach and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented coach, students and reason, port0 server; desktop/mobile Chromium",
       "steps": "COACHVIEW-01/02/03/04: three people register; one gets the coach role; the administrator makes her one student's only coach; the coach opens Coaching; the student saves hours with no rate set; the coach reloads; the administrator changes the hours with a reason; the coach reloads; the student opens Who can see my work",
@@ -3056,7 +3056,7 @@
       "critical": false
     },
     {
-      "id": "L346",
+      "id": "L351",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, hours and reasons, port0 server; desktop/mobile Chromium",
       "steps": "STUNOTE-01/03/04/05: the administrator sets a rate; the student requests an invoice, recalls it, corrects the hours and requests again; the administrator returns the month with a reason; the student's open page tries to recall; the student opens Learning and then Coaching from the header; the student requests again; the administrator issues and then voids the invoice; the student reopens Coaching",
@@ -3065,7 +3065,7 @@
       "critical": false
     },
     {
-      "id": "L347",
+      "id": "L352",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff and support assignment, invented request and reply, port0 server; desktop/mobile Chromium",
       "steps": "SUPREPLY-01/02/03: the student opens Support from the footer and sends a private request; the administrator answers it themselves and sends a member-visible reply; the student reloads the receipt and opens a new request",

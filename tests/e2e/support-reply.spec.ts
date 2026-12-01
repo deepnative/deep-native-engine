@@ -94,7 +94,7 @@ async function boot(page: Page) {
   };
 }
 
-test("[L347] SUPREPLY-01..03 a student finds Support in the footer, waits for staff, reads the reply and opens a new request", async ({
+test("[L352] SUPREPLY-01..03 a student finds Support in the footer, waits for staff, reads the reply and opens a new request", async ({
   page,
   browser,
 }) => {

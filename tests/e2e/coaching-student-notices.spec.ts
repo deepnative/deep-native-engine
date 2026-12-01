@@ -10,7 +10,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L346] STUNOTE-01/03/04/05 a student recalls a request, then sees a returned month flagged on Coaching and the header, and a void invoice reads as void", async ({
+test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a returned month flagged on Coaching and the header, and a void invoice reads as void", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

@@ -11,7 +11,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L345] COACHVIEW-01/02/03/04 a student saves hours in the browser and their coach sees them, with an administrator's change and its reason", async ({
+test("[L350] COACHVIEW-01/02/03/04 a student saves hours in the browser and their coach sees them, with an administrator's change and its reason", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {
