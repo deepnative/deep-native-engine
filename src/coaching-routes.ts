@@ -677,12 +677,18 @@ export function mountCoachingRoutes(
         // #838 ONEPAGE-01..03: hours, recipient and the invoice request are
         // one form. Save draft comes first, so Enter never requests.
         // #842 NOEMAIL-01: the student is never asked for an invoice
-        // email. The recipient is the saved one, else their own name.
-        const known = e?.email
-            ? e
-            : recipient.value?.email
-              ? recipient.value
-              : null,
+        // email. #864 RECIP-01/02: billing details saved on My account
+        // (revision 1 on) replace a draft's or returned month's recipient;
+        // otherwise the draft's own email, then the sign-in email suggested,
+        // else their own name. A submitted month keeps its recipient.
+        const saved = recipient.value?.revision && recipient.value.email,
+          known = saved
+            ? recipient.value
+            : e?.email
+              ? e
+              : recipient.value?.email
+                ? recipient.value
+                : null,
           to = {
             name:
               known?.name ||
