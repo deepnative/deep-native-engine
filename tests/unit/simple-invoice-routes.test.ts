@@ -2520,3 +2520,46 @@ it("INVAGE-01 Outstanding is real money, aged in its lines; unpaid samples are n
     "Samples, not money",
   );
 });
+// #863 (owner, 30 November 2026): the student's list shows the due date and Overdue.
+it("STUDUE-01/03/04 the student's list names a sent invoice's due date and says Overdue without a count", async () => {
+  const f = fixture();
+  const sent = {
+    ...invoice,
+    delivery: "sent" as const,
+    document: { ...doc, dueOn: "2026-11-15" },
+  };
+  f.service.overview.mockResolvedValue(
+    ready({
+      plans: [],
+      invoices: [
+        { ...sent, overdueDays: 12 },
+        {
+          ...sent,
+          overdueDays: null,
+          document: { ...sent.document, dueOn: "2026-12-15" },
+        },
+        { ...sent, paidCents: 100, overdueDays: 3 },
+        // Not yet sent, or from before due dates: no date, never overdue.
+        { ...invoice, document: { ...doc, dueOn: "2026-11-15" } },
+        { ...sent, document: doc },
+        { ...sent, paidCents: 1100 },
+      ],
+      today: "2026-11-27",
+      unavailable: {},
+    }),
+  );
+  const items = [
+    ...mainHtml((await f.get(base)).text).matchAll(
+      /<li><a [^>]+>([\s\S]*?)<\/li>/g,
+    ),
+  ].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+  expect(items.map((i) => i.split(" — ").slice(2).join(" — "))).toEqual([
+    "Overdue · due 15 Nov 2026",
+    "Unpaid · due 15 Dec 2026",
+    "Partially paid · Overdue · due 15 Nov 2026",
+    "Unpaid",
+    "Unpaid",
+    "Paid",
+  ]);
+  expect(items.join()).not.toMatch(/\d+ days?/);
+});

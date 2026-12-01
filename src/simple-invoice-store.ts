@@ -305,6 +305,9 @@ export interface SavedCoachingMonth {
   overridden?: boolean;
   /** #868 NOHOURS-02: an administrator entered this period's hours. */
   entered?: boolean;
+  /** #863 STUDUE-02/03: the invoice's due date once sent, and whether it is overdue. */
+  dueOn?: string | null;
+  overdue?: boolean;
 }
 /** OVR832-07: one administrator change to a period's hours, newest first. */
 export interface CoachingHoursOverride {
@@ -924,6 +927,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                      WHERE s.owner_id=m.owner_id AND s.month=m.month AND s.revision=m.submitted_revision) AS "submittedCents",
                     m.invoice_id AS "invoiceId",i.total_cents::text AS "totalCents",
                     i.paid_cents::text AS "paidCents",i.refunded_cents::text AS "refundedCents",i.voided_at IS NOT NULL AS voided,
+                    CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS "dueOn",
+                    COALESCE(${overdueSql("i.")},false) AS overdue,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered
              FROM coaching_months m LEFT JOIN simple_invoices i ON i.id=m.invoice_id
@@ -1877,7 +1882,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         ).rows;
         const invoices = (
           await tx.query<StoredInvoice>(
-            `SELECT ${invoiceColumns} FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
+            // #863 STUDUE-03: overdue as staff see it, without the day count.
+            `SELECT ${invoiceColumns},${overdueDaysSql("")} AS "overdueDays" FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
             [actor],
           )
         ).rows.map(decodeInvoice);

@@ -82,6 +82,8 @@ function invoiceLine(i: {
   paidCents: number;
   refundedCents?: number;
   voidReason: string | null;
+  delivery?: string;
+  overdueDays?: number | null;
 }) {
   const coaching = i.document.coaching;
   const terms = i.document.coachingTerms;
@@ -91,7 +93,15 @@ function invoiceLine(i: {
       ? `Coaching · ${periodLabel({ key: terms.startsOn, end: terms.endsOn })}`
       : `Courses · ${monthLabel(i.document.issuedOn.slice(0, 7))}`;
   const status = invoicePaymentStatus(i);
-  return `${escape(what)}</a> — CAD ${(i.totalCents / 100).toFixed(2)} — ${status === UNPAID ? "Unpaid" : status}`;
+  // #863 STUDUE-01/03/04: a sent, unpaid invoice names its due date, and
+  // says Overdue, without a day count, once it has passed.
+  const owing = status === UNPAID || status === "Partially paid",
+    due =
+      owing && i.delivery === "sent" && i.document.dueOn
+        ? ` · due ${dayLabel(i.document.dueOn)}`
+        : "",
+    word = status === UNPAID ? "Unpaid" : status;
+  return `${escape(what)}</a> — CAD ${(i.totalCents / 100).toFixed(2)} — ${owing && i.overdueDays ? (status === UNPAID ? "Overdue" : `${word} · Overdue`) : word}${due}`;
 }
 // Delivery states as administrators read them.
 const DELIVERY = {

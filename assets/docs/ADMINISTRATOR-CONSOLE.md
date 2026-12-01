@@ -103,6 +103,12 @@ Owner decision of 30 November 2026.
 
 Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L348 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 148.
 
+## Due dates on the student's lists — #863
+
+Owner decision of 30 November 2026. The student's **Invoices** list adds "· due 15 Dec 2026" to each sent invoice with a balance, and says **Overdue** (no day count) once a sent real invoice is past its due date. **Saved periods** on the Coaching page reads "Invoiced · CAD 203.40 due 15 Dec 2026", or "Invoiced · Overdue · …". An invoice not yet sent, or issued before due dates existed, shows no due date and is never overdue; samples are never overdue.
+
+Scenarios STUDUE-01..04: `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L349 (`tests/e2e/student-due-dates.spec.ts`, desktop and Pixel 7). No migration.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.

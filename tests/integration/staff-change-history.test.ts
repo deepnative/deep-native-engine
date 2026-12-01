@@ -1277,3 +1277,72 @@ it("PAYFIX-03 a reversed payment counts as no money received and no refund in re
   expect(after.flagged.map((f) => f.id)).not.toContain(invoiceId);
   expect(after.manual.mismatchCents).toBe(before.manual.mismatchCents);
 });
+
+// #863 (owner, 30 November 2026): the student sees the due date and Overdue.
+it("STUDUE-01..04 the student's invoices and saved periods carry the due date once sent, and overdue once it passed", async () => {
+  const m = await account("Invented Due");
+  const rate = ready(
+    await real.setCoachingRate(tom.credential, {
+      ownerId: m.id,
+      effectiveMonth: month,
+      cents: 12000,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const saved = ready(
+    await real.saveCoaching(m.token, {
+      month,
+      minutes: 60,
+      expectedRevision: 0,
+      operationId: randomUUID(),
+      name: "Invented recipient",
+      email: "invented-recipient@example.invalid",
+    }),
+  );
+  const submitted = ready(
+    await real.submitCoaching(m.token, {
+      month,
+      rateId: rate.rateId,
+      sample: false,
+      expectedRevision: saved.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  const { invoiceId } = ready(
+    await real.issueCoaching(tom.credential, {
+      ownerId: m.id,
+      month,
+      expectedRevision: submitted.revision,
+      taxCents: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const period = async () =>
+    ready(await real.coachingOverview(m.token, month)).months.find(
+      (row) => row.month === month,
+    )!;
+  // STUDUE-04: not sent yet, so no due date and never overdue.
+  expect(await period()).toMatchObject({ dueOn: null, overdue: false });
+  await pool.query("UPDATE simple_invoices SET delivery='sent' WHERE id=$1", [
+    invoiceId,
+  ]);
+  const dueOn = (
+    await pool.query<{ due: string }>(
+      "SELECT document->>'dueOn' AS due FROM simple_invoices WHERE id=$1",
+      [invoiceId],
+    )
+  ).rows[0]!.due;
+  expect(await period()).toMatchObject({ dueOn, overdue: false });
+  // A sent real invoice three days past its due date is overdue.
+  const late = randomUUID();
+  await pool.query(
+    `INSERT INTO simple_invoices(id,owner_id,cycle,document,sample,total_cents,delivery)
+     SELECT $2,owner_id,0,jsonb_set(document,'{dueOn}',to_jsonb(to_char(toronto_today()-3,'YYYY-MM-DD'))),false,total_cents,'sent'
+       FROM simple_invoices WHERE id=$1`,
+    [invoiceId, late],
+  );
+  const listed = ready(await real.overview(m.token)).invoices;
+  expect(listed.find((i) => i.id === late)!.overdueDays).toBe(3);
+  expect(listed.find((i) => i.id === invoiceId)!.overdueDays).toBeNull();
+});

@@ -3090,6 +3090,15 @@
       "expected": "The first page lists 100 rows and says Showing 1–100 of 105; Outstanding is CAD 0.00 of real money with Samples, not money CAD 1050.00 on its own line; no sideways scroll; Older invoices lists the last 5, including the oldest copy, and says Showing 101–105 of 105; Newer invoices returns to the first 100",
       "issues": [871],
       "critical": false
+    },
+    {
+      "id": "L349",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, an invented student's accepted sample invoice and a sent real copy of it past its due date, port0 server; desktop/mobile Chromium",
+      "steps": "STUDUE-01/03/04: the student accepts a one-time course invoice and opens Invoices; the administrator simulates its email; the student opens Invoices again; a sent real invoice five days past its due date is added and the student reloads",
+      "expected": "Before it is sent the list says Unpaid with no due date; once sent it says Unpaid · due and the date; no sideways scroll; the past-due invoice says Overdue · due and its date, with no count of days",
+      "issues": [863],
+      "critical": false
     }
   ],
   "fullMvp": [
