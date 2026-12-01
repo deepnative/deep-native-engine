@@ -323,8 +323,10 @@ it("PERIOD832-03 a period is invoiced only after it has ended, once, and the inv
   );
   expect(invoice.document.lines).toEqual([
     {
-      // #904 ITEM-01: the default item, the dates and the hours.
-      description: `Coaching services · ${rangeLabel(day(-20), day(-7))} · 10 h`,
+      // #904 ITEM-01, #906: the default item, the student and the dates.
+      description: `Coaching services · Invented student · ${rangeLabel(day(-20), day(-7))}`,
+      item: "Coaching services",
+      detail: `Invented student · ${rangeLabel(day(-20), day(-7))}`,
       amountCents: 120000,
     },
   ]);
@@ -345,8 +347,9 @@ it("PERIOD832-03 a period is invoiced only after it has ended, once, and the inv
     `/account/purchases/invoices/${issued.invoiceId}`,
     m.token,
   );
+  // #906: the student's own copy names the period under the item.
   expect(view.text).toContain(
-    `Billing period: ${dayLabel(day(-20))} to ${dayLabel(day(-7))}`,
+    `<span class="invoice-line-detail">Invented student · ${rangeLabel(day(-20), day(-7))}</span>`,
   );
   // An administrator's change to hours works per period (slice A).
   const changed = ready(
@@ -464,7 +467,7 @@ it("PERIOD832-05 calendar-month records stay intact and readable, and a first pe
   const invoice = ready(await invoices.invoice(admin, issued.invoiceId, true));
   // #904 ITEM-01: the default item, the month and the hours.
   expect(invoice.document.lines[0]!.description).toBe(
-    `Coaching services · ${monthLabel(month)} · 1 h 30 min`,
+    `Coaching services · Invented student · ${monthLabel(month)}`,
   );
   expect(invoice.document.coaching).not.toHaveProperty("periodStart");
   const own = ready(await invoices.coachingOverview(m.token));

@@ -210,7 +210,8 @@ it("HOUR02/03/04/07 different member rates produce private exact invoices, expli
       .set("Cookie", `${COOKIE}=${a.token}`),
   );
   expect(page.status).toBe(200);
-  expect(page.text).toContain("1 hour 30 minutes");
+  // #906: 1.50 hours at the member's own rate, in the line's columns.
+  expect(page.text).toMatch(/<td>1\.50<\/td><td>\d+\.\d{2}<\/td>/);
   expect(page.text).toContain("Coaching charges");
 });
 it("HOUR02/03 zero and rounded-zero submissions are retained without invoices; no rate never fabricates an amount", async () => {

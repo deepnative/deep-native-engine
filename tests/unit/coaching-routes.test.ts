@@ -4286,14 +4286,14 @@ it("ITEM-05 the issue forms prefill the student's billing item and the line desc
   );
   const reviewed = (await f.get(`/operator/coaching/${id}`)).text;
   expect(reviewed).toContain(
-    lineFields("AI &lt;coaching&gt;", "October 2026 · 1 h 30 min"),
+    lineFields("AI &lt;coaching&gt;", "Invented &lt;member&gt; · October 2026"),
   );
   // The draft form, once the month has ended in Toronto.
   f.service.coachingOverview.mockResolvedValue(
     ready({ ...value, toronto: "2026-11-01" }),
   );
   expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
-    lineFields("Coaching services", "October 2026 · 1 h 30 min"),
+    lineFields("Coaching services", "Invented &lt;member&gt; · October 2026"),
   );
   // The posted line reaches the store; a half-sent one is refused first.
   const ok = await f.post(`/operator/coaching/${id}/issue`, {

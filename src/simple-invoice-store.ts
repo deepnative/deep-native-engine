@@ -234,14 +234,25 @@ async function torontoToday(tx: PracticeTransaction) {
  * until the issuing transaction ends, so concurrent issues queue for it and a
  * rolled-back issue leaves no gap. Call it only once nothing else can refuse.
  */
+/**
+ * #906 INVNUM-01..03: the next real number, DN-YYYY-NNNN for the Toronto
+ * issue year, from that year's counter row inside the issuing transaction;
+ * never reused. Samples keep their own SAMPLE- series (#856).
+ */
 async function nextNumber(tx: PracticeTransaction, sample: boolean) {
-  const n = (
-    await tx.query<{ issued: number }>(
-      "UPDATE simple_invoice_numbers SET next=next+1 WHERE series=$1 RETURNING next-1 AS issued",
-      [sample ? "sample" : "real"],
+  if (sample) {
+    const n = (
+      await tx.query<{ issued: number }>(
+        "UPDATE simple_invoice_numbers SET next=next+1 WHERE series='sample' RETURNING next-1 AS issued",
+      )
+    ).rows[0]!.issued;
+    return `SAMPLE-${String(n).padStart(4, "0")}`;
+  }
+  return (
+    await tx.query<{ number: string }>(
+      "SELECT allocate_invoice_number(toronto_today()) AS number",
     )
-  ).rows[0]!.issued;
-  return `${sample ? "SAMPLE" : "INV"}-${String(n).padStart(4, "0")}`;
+  ).rows[0]!.number;
 }
 /** #856: the dates and terms every new invoice prints. */
 async function issueDates(tx: PracticeTransaction, terms: PaymentTerms) {
@@ -657,6 +668,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       ).rows[0] ?? { item: DEFAULT_BILLING_ITEM, revision: 0 }
     );
   }
+  /**
+   * #906: a coaching line keeps its item and the text after it apart for
+   * the invoice table, and the two joined as its description.
+   */
+  const lineParts = (l: { item: string; description: string }) => ({
+    description: `${l.item} · ${l.description}`,
+    item: l.item,
+    detail: l.description,
+  });
   /** The periods the student reports by: an administrator's, else the default. */
   async function billingSchedules(tx: PracticeTransaction, ownerId: string) {
     const stored = await storedSchedules(tx, ownerId);
@@ -891,19 +911,22 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       recipientEmail: snapshot.email,
       lines: [
         {
-          // #904 ITEM-01/02/05: the line the administrator issued, else the
-          // student's billing item, the period and the hours. Fixed on the
-          // invoice when it is issued.
-          description: edited
-            ? `${edited.item} · ${edited.description}`
-            : `${(await billingItemOf(tx, input.ownerId)).item} · ${coachingLineDetail(
+          // #904 ITEM-01/02/05, #906: the item and the text after it, as the
+          // administrator issued them, else the student's billing item, then
+          // their name and the period. Fixed on the invoice when it is issued.
+          ...lineParts(
+            edited ?? {
+              item: (await billingItemOf(tx, input.ownerId)).item,
+              description: coachingLineDetail(
                 {
                   key: input.month,
                   start: entry.periodStart,
                   end: entry.periodEnd,
                 },
-                snapshot.minutes,
-              )}`,
+                snapshot.name,
+              ),
+            },
+          ),
           amountCents: snapshot.subtotalCents,
         },
       ],
@@ -2116,9 +2139,12 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             {
               // #904 ITEM-02/05: the administrator's line, else the billing
               // item, then the terms' dates and version.
-              description: edited
-                ? `${edited.item} · ${edited.description}`
-                : `${(await billingItemOf(tx, input.ownerId)).item} · ${termsLineDetail(terms)}`,
+              ...lineParts(
+                edited ?? {
+                  item: (await billingItemOf(tx, input.ownerId)).item,
+                  description: termsLineDetail(terms),
+                },
+              ),
               amountCents: terms.priceCents,
             },
           ],

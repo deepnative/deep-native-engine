@@ -284,9 +284,9 @@ it("MANPAY-04 keeps a refund separate: payment stays, status changes, balance an
   const page = await get(`/account/purchases/invoices/${i.invoiceId}`, i.token);
   expect(page.text).toContain("Recorded refund");
   expect(page.text).toContain("does not reopen this balance");
-  expect(page.text.match(/<dt>Balance<\/dt><dd>CAD ([0-9.]+)<\/dd>/)?.[1]).toBe(
-    "0.00",
-  );
+  expect(
+    page.text.match(/<dt>Balance Due<\/dt><dd>CAD ([0-9.]+)<\/dd>/)?.[1],
+  ).toBe("0.00");
   expect(
     (
       await pool.query<{ state: string }>(
@@ -535,7 +535,7 @@ it("ISSUER-02/04 issues a configured course invoice with 13% HST from the issuer
   );
   expect(own.status).toBe(200);
   expect(own.text).toContain("HST registration number 713254472RT0001");
-  expect(own.text).toContain("<dt>HST (13%)</dt><dd>CAD 13.00</dd>");
+  expect(own.text).toContain("<dt>HST (13%)</dt><dd>13.00</dd>");
   expect(own.text).toContain("<dt>Total</dt><dd>CAD 112.99</dd>");
   expect(own.text).not.toContain("SAMPLE");
 });

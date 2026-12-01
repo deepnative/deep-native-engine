@@ -153,13 +153,17 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     await expect(
       a.getByRole("heading", { name: "Invoice", exact: true }),
     ).toBeVisible();
-    await expect(a.locator(".invoice-document")).toContainText(
-      `Billing period: ${ended}`,
-    );
-    // #904 ITEM-01: the default item, the dates and the hours.
-    await expect(a.locator(".invoice-document")).toContainText(
-      `Coaching services · ${endedOption} · 10 h`,
-    );
+    // #904 ITEM-01, #906: the item, under it the student and the dates,
+    // then the hours and rate in their columns.
+    await expect(
+      a.locator(".invoice-lines tbody tr").first().locator("td"),
+    ).toHaveText([
+      "1",
+      `Coaching services Sample learner · ${endedOption}`,
+      "10.00",
+      "120.00",
+      "1200.00",
+    ]);
     await expect(a.locator(".invoice-document")).toContainText("CAD 1200.00");
     expect(await noSidewaysScroll(a)).toBe(true);
 
@@ -183,8 +187,8 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     await expect(saved.getByRole("row")).toHaveCount(3);
     await expect(saved).toContainText("Invoiced · CAD 1200.00 due");
     await saved.getByRole("link", { name: "View invoice" }).click();
-    await expect(s.locator(".invoice-document")).toContainText(
-      `Billing period: ${ended}`,
+    await expect(s.locator(".invoice-line-detail")).toHaveText(
+      `Sample learner · ${endedOption}`,
     );
     expect(await noSidewaysScroll(s)).toBe(true);
 

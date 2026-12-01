@@ -63,7 +63,7 @@ test("[L360] ITEM-02/04/05 an administrator sets a student's billing item, edits
       "AI engineering coaching",
     );
     await expect(line.getByLabel("Line description")).toHaveValue(
-      `${rangeLabel(previous, addDays(previous, 13))} · 3 h 30 min`,
+      `Sample learner · ${rangeLabel(previous, addDays(previous, 13))}`,
     );
 
     // 3. ITEM-05: the administrator edits both for this invoice and issues it.
@@ -73,26 +73,22 @@ test("[L360] ITEM-02/04/05 an administrator sets a student's billing item, edits
       .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
       .check();
     await a.getByRole("button", { name: "Issue coaching invoice" }).click();
-    await expect(a.locator(".invoice-document")).toContainText(
-      "Mentoring · Two architecture reviews",
-    );
+    const edited = (p: typeof a) =>
+      p.locator(".invoice-lines tbody tr").first().locator("td").nth(1);
+    await expect(edited(a)).toHaveText("Mentoring Two architecture reviews");
     const invoiceId = a.url().split("/").at(-1)!;
     const staffPdf = await a.request.get(
       `${f.origin}/operator/invoices/${invoiceId}/pdf`,
     );
     expect(pdfText(await staffPdf.body())).toContain(
-      "Mentoring · Two architecture reviews",
+      "1 Mentoring Two architecture reviews 3.50 120.00 420.00",
     );
     await s.goto(`${f.origin}/account/purchases/invoices/${invoiceId}`);
-    await expect(s.locator(".invoice-document")).toContainText(
-      "Mentoring · Two architecture reviews",
-    );
+    await expect(edited(s)).toHaveText("Mentoring Two architecture reviews");
     const ownPdf = await s.request.get(
       `${f.origin}/account/purchases/invoices/${invoiceId}/pdf`,
     );
-    expect(pdfText(await ownPdf.body())).toContain(
-      "Mentoring · Two architecture reviews",
-    );
+    expect(pdfText(await ownPdf.body())).toBe(pdfText(await staffPdf.body()));
     await s.screenshot({
       path: info.outputPath("student-edited-line.png"),
       fullPage: true,

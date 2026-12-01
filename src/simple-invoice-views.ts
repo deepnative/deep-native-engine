@@ -1,11 +1,9 @@
-import { dayLabel, monthLabel, periodLabel } from "./coaching-values.ts";
-import { shortInvoiceNumber } from "./administration-presentation.ts";
-import { coachingDuration } from "./coaching-values.ts";
+import { invoiceContent } from "./invoice-content.ts";
 import type {
   InvoicePaymentEvent,
   SampleService,
 } from "./simple-invoice-store.ts";
-import { taxRate, type InvoiceTax } from "./simple-invoice-values.ts";
+import type { InvoiceTax } from "./simple-invoice-values.ts";
 import { escape, page } from "./views.ts";
 
 /** #856: payment terms an administrator picks when issuing; Net 15 by default. */
@@ -49,7 +47,13 @@ export interface SimpleInvoiceDocument {
   billedTo: string;
   /** RECIPIENT-05: an optional company printed under the recipient. */
   billedToCompany?: string;
-  lines: Array<{ description: string; amountCents: number }>;
+  lines: Array<{
+    description: string;
+    amountCents: number;
+    /** #906: a coaching line's item and the text after it, kept apart. */
+    item?: string;
+    detail?: string;
+  }>;
   billing:
     | { kind: "one_time" }
     | { kind: "recurring"; periodStart: string; periodEnd: string };
@@ -113,6 +117,12 @@ const serviceSection = (service?: SampleService) =>
     ? `<h2>Service (simulated)</h2><p class="invoice-service" role="status">${service.state === "awaiting_payment" ? SERVICE.awaiting_payment() : SERVICE[service.state](service.since)}</p><p>Signed test events move this sample service state. It provides nothing and grants no access. No payment provider checked it and no money moved.</p>`
     : "";
 
+/**
+ * #906: the Deep Native mark (site/favicon.svg), drawn inline beside the
+ * issuer on the invoice page; the PDF draws the same shapes.
+ */
+const DEEP_NATIVE_MARK =
+  '<svg class="invoice-mark" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#123e42"/><g fill="#b9decf" transform="translate(32 32) rotate(-23)"><path d="M0 0C-7-11-8-21 0-26 8-21 7-11 0 0Z"/><path d="M0 0C-7-11-8-21 0-26 8-21 7-11 0 0Z" transform="rotate(120)"/><path d="M0 0C-7-11-8-21 0-26 8-21 7-11 0 0Z" transform="rotate(240)"/></g></svg>';
 // #856: printed on an invoice issued from a draft; the reason is not printed.
 export const FROM_DRAFT =
   "Issued by the administrator from the student's saved hours.";
@@ -144,18 +154,17 @@ export function simpleInvoiceDocument(
   const back = `<p class="back-link"><a href="${admin ? "/operator/invoices" : "/account/purchases"}">All invoices</a></p>`;
   const money = (cents: number) =>
     `${invoice.currency} ${(cents / 100).toFixed(2)}`;
-  const subtotal = invoice.lines.reduce(
-    (sum, line) => sum + line.amountCents,
-    0,
-  );
-  const total = subtotal + invoice.taxCents;
   const refunded = invoice.refundedCents ?? 0;
   // MANPAY-01/03: every entry stays visible and never reads as provider proof.
   const record = payments.length
     ? `<h2>Payment record</h2><div class="table-scroll" role="region" aria-label="Payment record" tabindex="0"><table class="invoice-payment-record"><caption>Recorded receipts and refunds</caption><thead><tr><th scope="col">Date</th><th scope="col">Entry</th><th scope="col">Reference</th>${admin ? '<th scope="col">Recorded by</th>' : ""}<th scope="col">Amount</th></tr></thead><tbody>${payments.map((event) => `<tr><td>${escape(event.on)}</td><td>${entryLabel(event)}</td><td>${event.evidence === null ? "Not recorded" : escape(event.evidence)}</td>${admin ? `<td>${escape(event.recordedBy ?? "")}</td>` : ""}<td>${event.kind === "refund" ? "−" : ""}${money(event.amountCents)}</td></tr>${event.reversedOn ? `<tr><td>${escape(event.reversedOn)}</td><td>${REVERSED_ENTRY}</td><td>${REVERSED_NOTE}</td>${admin ? "<td></td>" : ""}<td>−${money(event.amountCents)}</td></tr>` : ""}`).join("")}</tbody></table></div>${payments.some((event) => event.verification === "manual_unverified") ? "<p>Recorded manually by staff when the offline payment was received.</p>" : ""}${payments.some((event) => event.verification === "signed_test_event") ? "<p>Test entries come from signed test events simulated by this site’s test setup. No payment provider checked them and no money moved. A failed or not applied test event changes no amount.</p>" : ""}${refunded ? "<p>A recorded refund does not reopen this balance or change the course agreement.</p>" : ""}`
     : "";
+  // #906 INVLAYOUT-01: the approved layout, word for word as the PDF.
+  const c = invoiceContent(invoice);
+  const pair = ([label, value]: [string, string]) =>
+    `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`;
   return page(
-    `Invoice ${shortInvoiceNumber(invoice.number)}`,
-    `${menu}<article class="invoice-document"><p>${invoice.sample ? "SAMPLE · NOT PAYABLE" : "INVOICE"}</p>${admin ? '<h2 class="invoice-title">Invoice</h2>' : "<h1>Invoice</h1>"}<p class="invoice-reference">${escape(invoice.number)}</p><p>Issued ${escape(/^\d{4}-\d{2}-\d{2}$/.test(invoice.issuedOn) ? dayLabel(invoice.issuedOn) : invoice.issuedOn)}</p>${invoice.terms ? `<p>Payment terms: ${PAYMENT_TERMS[invoice.terms].label}</p>` : ""}${invoice.dueOn ? `<p>Due ${dayLabel(invoice.dueOn)}</p>` : ""}${invoice.voidReason ? `<p role="status"><strong>VOID · No payment due</strong> — ${escape(invoice.voidReason)}</p>` : ""}<h2>From</h2><p class="invoice-instructions">${escape(invoice.issuer)}</p>${invoice.tax ? `<p>${escape(invoice.tax.label)} registration number ${escape(invoice.tax.registration)}</p>` : ""}<h2>Bill to</h2><p>${escape(invoice.billedTo)}</p>${invoice.billedToCompany ? `<p>${escape(invoice.billedToCompany)}</p>` : ""}${invoice.billing.kind === "one_time" ? "<p>One-time billing</p>" : `<p>Recurring billing · Period starts ${escape(invoice.billing.periodStart)} and ends before ${escape(invoice.billing.periodEnd)}. No automatic payment is taken.</p>`}${invoice.coaching ? `${invoice.coaching.periodStart ? `<h2>Coaching hours</h2><p>Billing period: ${escape(periodLabel({ key: invoice.coaching.month, start: invoice.coaching.periodStart, end: invoice.coaching.periodEnd }))}` : `<h2>Monthly coaching</h2><p>Month: ${escape(monthLabel(invoice.coaching.month))}`} · ${coachingDuration(invoice.coaching.minutes)} · ${money(invoice.coaching.rateCents)} per hour</p>${invoice.coaching.issuedFromDraft ? `<p>${FROM_DRAFT}</p>` : ""}${invoice.coaching.replacesInvoiceId ? `<p>Replaces void invoice ${escape(invoice.replacesNumber ?? `DN-${invoice.coaching.replacesInvoiceId}`)}. The original remains retained.</p>` : ""}` : ""}${invoice.coachingTerms ? `<h2>Coaching terms</h2><p>Coaching period ${escape(invoice.coachingTerms.startsOn)} to ${escape(invoice.coachingTerms.endsOn)}</p>` : ""}<table><caption>${invoice.coaching || invoice.coachingTerms ? "Coaching charges" : "Included courses"}</caption><thead><tr><th scope="col">Description</th><th scope="col">Amount</th></tr></thead><tbody>${invoice.lines.map((line) => `<tr><td>${escape(line.description)}</td><td>${money(line.amountCents)}</td></tr>`).join("")}</tbody></table><dl><dt>Subtotal</dt><dd>${money(subtotal)}</dd><dt>${invoice.tax ? `${escape(invoice.tax.label)} (${taxRate(invoice.tax)})` : "Tax"}</dt><dd>${money(invoice.taxCents)}</dd><dt>Total</dt><dd>${money(total)}</dd><dt>Recorded payment</dt><dd>${money(invoice.paidCents)}</dd>${refunded ? `<dt>Recorded refund</dt><dd>${money(refunded)}</dd>` : ""}<dt>Balance</dt><dd>${money(invoice.voidReason ? 0 : total - invoice.paidCents)}</dd></dl>${record}${serviceSection(service)}<h2>Offline payment</h2><p class="invoice-instructions">${escape(invoice.instructions)}</p>${invoice.sample ? "<p>This sample cannot be paid. Its issuer, amounts and tax are invented preview values.</p>" : "<p>Payment is confirmed after staff records received funds against this invoice.</p>"}</article><aside class="invoice-controls">${pdfHref ? downloadPdf(pdfHref) : PRINT_HINT}${back}</aside>`,
+    `Invoice ${c.number}`,
+    `${menu}<article class="invoice-document"><header class="invoice-head"><div class="invoice-issuer">${DEEP_NATIVE_MARK}<p class="invoice-issuer-name">${escape(c.issuerName)}</p>${c.email ? `<p class="invoice-issuer-email">${escape(c.email)}</p>` : ""}${c.taxRegistration ? `<p class="invoice-tax-number">${escape(c.taxRegistration)}</p>` : ""}</div><div class="invoice-title-block">${c.sample ? "<p>SAMPLE · NOT PAYABLE</p>" : ""}${admin ? '<h2 class="invoice-title">Invoice</h2>' : "<h1>Invoice</h1>"}<p class="invoice-number"># <span class="invoice-reference">${escape(c.number)}</span></p><p class="invoice-balance-label">Balance Due</p><p class="invoice-balance">${escape(c.balanceDue)}</p></div></header>${c.voidReason ? `<p role="status"><strong>VOID · No payment due</strong> — ${escape(c.voidReason)}</p>` : ""}<div class="invoice-parties"><div class="invoice-bill-to"><p class="invoice-label">Bill To</p><p><strong>${escape(c.billedTo)}</strong></p>${c.company ? `<p>${escape(c.company)}</p>` : ""}${c.billing ? `<p>${escape(c.billing)}</p>` : ""}</div><dl class="invoice-dates">${c.dates.map(([label, value]) => pair([`${label} :`, value])).join("")}</dl></div>${c.notes.map((n) => `<p>${escape(n)}</p>`).join("")}<div class="table-scroll" role="region" aria-label="${c.tableName}" tabindex="0"><table class="invoice-lines"><caption class="visually-hidden">${c.tableName}</caption><thead><tr><th scope="col">#</th><th scope="col">Item &amp; Description</th><th scope="col">${c.quantityLabel}</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>${c.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${escape(r.item)}${r.detail ? ` <span class="invoice-line-detail">${escape(r.detail)}</span>` : ""}</td><td>${r.quantity}</td><td>${r.rate}</td><td>${r.amount}</td></tr>`).join("")}</tbody></table></div><dl class="invoice-totals">${c.totals.map(pair).join("")}<div class="invoice-balance-row">${pair(c.balance)}</div></dl>${record}${serviceSection(service)}<h2>Notes</h2><h3>Offline payment</h3><p class="invoice-instructions">${escape(c.instructions)}</p><p>${c.thanks}</p><p class="invoice-footer">${escape([c.issuerName, c.issuerPlace].filter(Boolean).join(" · "))}</p></article><aside class="invoice-controls">${pdfHref ? downloadPdf(pdfHref) : PRINT_HINT}${back}</aside>`,
   );
 }

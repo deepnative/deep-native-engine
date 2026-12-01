@@ -287,7 +287,7 @@ it("MAILPDF-01 attaches the invoice PDF as application/pdf and keeps the plain-t
   const attached = pdfText(
     Buffer.from(message.attachments[0].contentInBase64, "base64"),
   );
-  expect(attached).toContain("Invoice INV-0042");
+  expect(attached).toContain("# INV-0042");
   expect(attached).toContain("Total CAD 113.00");
   expect(message.content.plainText).toContain("Total: CAD 113.00");
   expect(message.content).not.toHaveProperty("html");

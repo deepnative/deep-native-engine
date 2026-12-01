@@ -260,7 +260,10 @@ async function issue(f: Fixture, p: Page, id: string) {
     p.getByRole("heading", { name: "Invoice", exact: true }),
   ).toBeVisible();
   await expect(
-    p.getByText("Payment terms: Net 15", { exact: true }),
+    p
+      .locator("dl.invoice-dates dd")
+      .nth(1)
+      .filter({ hasText: /^Net 15$/ }),
   ).toBeVisible();
   return p.url().split("/").at(-1)!;
 }
@@ -322,9 +325,13 @@ test("[L273] HOUR01/02/03/04/09 recovered members submit their own rates and rec
       await expect(
         p.getByRole("table", { name: "Coaching charges" }),
       ).toContainText(rangeLabel(f.month, addDays(f.month, 13)));
+      // #906: the hours and the member's own rate in the line's columns.
       await expect(
-        p.getByText(new RegExp(`1 hour 30 minutes.*CAD ${rate} per hour`)),
-      ).toBeVisible();
+        p.locator(".invoice-lines tbody tr").first().locator("td").nth(2),
+      ).toHaveText("1.50");
+      await expect(
+        p.locator(".invoice-lines tbody tr").first().locator("td").nth(3),
+      ).toHaveText(rate);
       await expect(
         p.getByText("SAMPLE · NOT PAYABLE", { exact: true }),
       ).toBeVisible();
@@ -601,8 +608,14 @@ test("[L284] HOUR01/03/04/07/09 a student registers, signs back in and reports a
       s.getByRole("table", { name: "Coaching charges" }),
     ).toContainText(rangeLabel(period, end));
     await expect(
-      s.getByText(/2 hours 15 minutes.*CAD 95\.00 per hour/),
-    ).toBeVisible();
+      s.locator(".invoice-lines tbody tr").first().locator("td"),
+    ).toHaveText([
+      "1",
+      `Coaching services Coaching member · ${rangeLabel(period, end)}`,
+      "2.25",
+      "95.00",
+      "213.75",
+    ]);
     await expect(s.getByText("Sample only; do not pay.")).toBeVisible();
     await expect(
       s.getByText("SAMPLE · NOT PAYABLE", { exact: true }),

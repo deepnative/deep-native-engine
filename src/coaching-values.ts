@@ -268,15 +268,15 @@ export function rangeLabel(start: string, end: string) {
   return `${first.split(" ").slice(0, shown).join(" ")} – ${last}`;
 }
 /**
- * #904 ITEM-01/05: what follows the item on a coaching-hours line: the
- * period ("30 Nov – 13 Dec 2026", or "October 2026" for a calendar month)
- * and the hours.
+ * #904 ITEM-01/05, #906: what follows the item on a coaching-hours line: the
+ * student's name and the period ("30 Nov – 13 Dec 2026", or "October 2026"
+ * for a calendar month). The hours have their own column.
  */
 export function coachingLineDetail(
   p: { key: string; start: string; end: string },
-  minutes: number,
+  name: string,
 ) {
-  return `${p.key.length === 10 ? rangeLabel(p.start, p.end) : monthLabel(p.key)} · ${shortDuration(minutes)}`;
+  return `${name} · ${p.key.length === 10 ? rangeLabel(p.start, p.end) : monthLabel(p.key)}`;
 }
 /** #904: what follows the item on a coaching-terms line. */
 export function termsLineDetail(t: {
@@ -285,14 +285,6 @@ export function termsLineDetail(t: {
   version: number;
 }) {
   return `${rangeLabel(t.startsOn, t.endsOn)} · terms version ${t.version}`;
-}
-/** #904: "3 h 30 min", "2 h" or "45 min", for an invoice line. */
-export function shortDuration(minutes: number) {
-  const hours = Math.floor(minutes / 60),
-    rest = minutes % 60;
-  return [hours ? `${hours} h` : "", rest || !hours ? `${rest} min` : ""]
-    .filter(Boolean)
-    .join(" ");
 }
 /** "1 week", "2 weeks", "1 month" or "10 days". */
 export function scheduleLabel(s: Pick<BillingSchedule, "unit" | "days">) {

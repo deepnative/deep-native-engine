@@ -177,6 +177,8 @@ it("TERMSINV318-01 an administrator issues the current terms as a Deep Native In
         // #904 ITEM-01: the default item, the dates and the version.
         description:
           "Coaching services · 1 Dec 2026 – 31 May 2027 · terms version 1",
+        item: "Coaching services",
+        detail: "1 Dec 2026 – 31 May 2027 · terms version 1",
         amountCents: 120000,
       },
     ],
@@ -188,8 +190,8 @@ it("TERMSINV318-01 an administrator issues the current terms as a Deep Native In
   });
   const shown = text((await get(`/operator/invoices/${row!.id}`, admin)).text);
   for (const sentence of [
-    "Coaching terms",
-    "Coaching period 2026-12-01 to 2027-05-31",
+    "Coaching services",
+    "1 Dec 2026 – 31 May 2027 · terms version 1",
     "HST registration number 713254472RT0001",
     "Total CAD 1356.00",
   ])
@@ -197,7 +199,7 @@ it("TERMSINV318-01 an administrator issues the current terms as a Deep Native In
   const own = text(
     (await get(`/account/purchases/invoices/${row!.id}`, m.token)).text,
   );
-  expect(own).toContain("Coaching period 2026-12-01 to 2027-05-31");
+  expect(own).toContain("1 Dec 2026 – 31 May 2027 · terms version 1");
 });
 
 it("TERMSINV318-02 one live invoice per terms version: replay returns it, a second is refused, a new version or a void allows another", async () => {
@@ -468,6 +470,8 @@ it("ITEM-02 a coaching-terms invoice line starts with the billing item an admini
     {
       description:
         "AI engineering coaching · 1 Dec 2026 – 31 May 2027 · terms version 1",
+      item: "AI engineering coaching",
+      detail: "1 Dec 2026 – 31 May 2027 · terms version 1",
       amountCents: 120000,
     },
   ]);

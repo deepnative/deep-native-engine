@@ -105,7 +105,7 @@ it("ISSUER-04 prints the issuer, HST registration, HST line and instructions wit
     const html = simpleInvoiceDocument(real, admin);
     expect(html).toContain("Deep Native Inc. · Ontario, Canada");
     expect(html).toContain("HST registration number 713254472RT0001");
-    expect(html).toContain("<dt>HST (13%)</dt><dd>CAD 13.00</dd>");
+    expect(html).toContain("<dt>HST (13%)</dt><dd>13.00</dd>");
     expect(html).toContain("<dt>Total</dt><dd>CAD 113.00</dd>");
     expect(html).toContain(
       "Pay by Interac e-Transfer to info@deepnative.io or by cheque to Deep Native Inc.",
@@ -114,7 +114,7 @@ it("ISSUER-04 prints the issuer, HST registration, HST line and instructions wit
   }
   // An invoice issued before the decision keeps its own snapshot.
   const old = simpleInvoiceDocument({ ...real, tax: undefined, taxCents: 500 });
-  expect(old).toContain("<dt>Tax</dt><dd>CAD 5.00</dd>");
+  expect(old).toContain("<dt>Tax</dt><dd>5.00</dd>");
   expect(old).not.toContain("HST registration");
 });
 

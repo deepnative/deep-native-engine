@@ -147,20 +147,25 @@ beforeAll(async () => {
 });
 afterAll(() => pool.end());
 
-it("ITEM-01 with no item set, a new coaching invoice line reads Coaching services, the period and the hours, on the page and the PDF", async () => {
+it("ITEM-01 #906 with no item set, a new coaching invoice line reads Coaching services, the student and the period, with the hours in their column, on the page and the PDF", async () => {
   const m = await member();
   const invoiceId = await invoiced(m);
-  const expected = `Coaching services · ${rangeLabel(week, end)} · 3 h 30 min`;
+  const expected = `Coaching services · Invented student · ${rangeLabel(week, end)}`;
   expect(await line(invoiceId)).toBe(expected);
+  // #906: the page and the PDF show the item, and under it the rest.
   expect(
     (await get(`/account/purchases/invoices/${invoiceId}`, m.token)).text,
-  ).toContain(expected);
+  ).toContain(
+    `<td>Coaching services <span class="invoice-line-detail">Invented student · ${rangeLabel(week, end)}</span></td><td>3.50</td><td>120.00</td><td>420.00</td>`,
+  );
   const own = await pdf(
     `/account/purchases/invoices/${invoiceId}/pdf`,
     m.token,
   );
   expect(own.status).toBe(200);
-  expect(pdfText(own.body as Buffer)).toContain(expected);
+  expect(pdfText(own.body as Buffer)).toContain(
+    `1 Coaching services Invented student · ${rangeLabel(week, end)} 3.50 120.00 420.00`,
+  );
 });
 
 it("ITEM-02/03/04 an administrator's item reaches that student's next invoice and PDF only; issued invoices keep theirs, and each change is in Change history", async () => {
@@ -221,7 +226,7 @@ it("ITEM-02/03/04 an administrator's item reaches that student's next invoice an
   expect(page).toContain('<input type="hidden" name="revision" value="1">');
   // ITEM-03: the invoice issued before keeps its line.
   expect(await line(before)).toBe(
-    `Coaching services · ${rangeLabel(week, end)} · 3 h 30 min`,
+    `Coaching services · Invented student · ${rangeLabel(week, end)}`,
   );
   // The next invoice uses the item: void and return the period, then reissue.
   const voided = ready(await invoices.invoice(admin, before, true));
@@ -246,19 +251,21 @@ it("ITEM-02/03/04 an administrator's item reaches that student's next invoice an
     }),
   );
   const after = await invoiced(a);
-  const expected = `AI engineering coaching · ${rangeLabel(week, end)} · 3 h 30 min`;
+  const expected = `AI engineering coaching · Invented student · ${rangeLabel(week, end)}`;
   expect(await line(after)).toBe(expected);
   expect(
     pdfText(
       (await pdf(`/operator/invoices/${after}/pdf`, admin)).body as Buffer,
     ),
-  ).toContain(expected);
+  ).toContain(
+    `AI engineering coaching Invented student · ${rangeLabel(week, end)}`,
+  );
   expect(await line(before)).toBe(
-    `Coaching services · ${rangeLabel(week, end)} · 3 h 30 min`,
+    `Coaching services · Invented student · ${rangeLabel(week, end)}`,
   );
   // Another student's invoice keeps the default.
   expect(await line(await invoiced(b))).toBe(
-    `Coaching services · ${rangeLabel(week, end)} · 3 h 30 min`,
+    `Coaching services · Invented student · ${rangeLabel(week, end)}`,
   );
   // ITEM-04: the change, once, in Change history; the same words add nothing.
   expect(
@@ -374,7 +381,7 @@ it("ITEM-05 an administrator edits the item and description while issuing; the i
     '<label>Billing item<input name="item" maxlength="100" value="AI engineering coaching" required></label>',
   );
   expect(page).toContain(
-    `<label>Line description<input name="description" maxlength="200" value="${rangeLabel(week, end)} · 3 h 30 min" required></label>`,
+    `<label>Line description<input name="description" maxlength="200" value="Invented student · ${rangeLabel(week, end)}" required></label>`,
   );
   // A blank description issues nothing.
   const fields = {
@@ -408,7 +415,7 @@ it("ITEM-05 an administrator edits the item and description while issuing; the i
       (await pdf(`/account/purchases/invoices/${invoiceId}/pdf`, m.token))
         .body as Buffer,
     ),
-  ).toContain("Mentoring · Two architecture reviews");
+  ).toContain("Mentoring Two architecture reviews");
   // The edit was for this invoice only.
   expect(
     ready(await invoices.coachingOverview(admin, undefined, m.id)).billingItem,

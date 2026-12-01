@@ -130,6 +130,9 @@ function fixture(
     let rows: unknown[] = [];
     // #856: the next number in the invoice's series.
     if (sql.includes("simple_invoice_numbers")) rows = [{ issued: 7 }];
+    // #906: the Toronto year's counter for real invoices.
+    else if (sql.includes("allocate_invoice_number"))
+      rows = [{ number: "DN-2026-0007" }];
     else if (sql.includes("FROM coaching_billing_items"))
       rows = o.item ? [o.item] : [];
     else if (sql.includes(" AS archived"))
@@ -1589,7 +1592,7 @@ it("PERIOD832-03 a defined period is invoiced only after its last day, and the i
   expect(JSON.parse(inserted[2] as string)).toMatchObject({
     // #904 ITEM-01: the default item, the dates and the hours.
     lines: [
-      { description: "Coaching services · 19 Oct – 1 Nov 2026 · 1 h 30 min" },
+      { description: "Coaching services · Invented · 19 Oct – 1 Nov 2026" },
     ],
     coaching: {
       month: snapshot.month,
@@ -1609,7 +1612,7 @@ it("PERIOD832-03 a defined period is invoiced only after its last day, and the i
     )![1]![2] as string,
   );
   expect(document.lines[0].description).toBe(
-    "Coaching services · October 2026 · 1 h 30 min",
+    "Coaching services · Invented · October 2026",
   );
   expect(document.coaching).not.toHaveProperty("periodStart");
   // Returning a period for correction takes its key like any other.
@@ -1662,11 +1665,19 @@ it("TERMS856-01/03/04 a coaching invoice takes a short number, Toronto date and 
     settings: { sample: false, issuer: "Okay", instructions: "Okay" },
   });
   await configured.service.issueCoaching(token, action);
+  // #906 INVNUM-01: a real invoice takes DN-YYYY-NNNN from its year's row.
   expect(
-    configured.query.mock.calls.find(([sql]) =>
-      sql.includes("simple_invoice_numbers"),
-    )![1],
-  ).toEqual(["real"]);
+    configured.query.mock.calls.some(([sql]) =>
+      sql.includes("allocate_invoice_number"),
+    ),
+  ).toBe(true);
+  expect(
+    JSON.parse(
+      configured.query.mock.calls.find(([sql]) =>
+        sql.includes("INSERT INTO simple_invoices"),
+      )![1]![2] as string,
+    ).number,
+  ).toBe("DN-2026-0007");
 });
 
 const fromDraft = {
@@ -2280,10 +2291,10 @@ it("ITEM-01/02 a new coaching invoice line starts with the student's item, else 
       )![1]![2] as string,
     ).lines[0].description;
   };
-  expect(await line({})).toBe("Coaching services · October 2026 · 1 h 30 min");
+  expect(await line({})).toBe("Coaching services · Invented · October 2026");
   expect(
     await line({ item: { item: "AI engineering coaching", revision: 1 } }),
-  ).toBe("AI engineering coaching · October 2026 · 1 h 30 min");
+  ).toBe("AI engineering coaching · Invented · October 2026");
   // The overview carries the item for the administrator's form.
   const r = await fixture({
     admin: true,

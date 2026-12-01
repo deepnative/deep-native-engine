@@ -228,7 +228,7 @@ it("TERMS856-40 an administrator issues an ended draft month; the invoice says s
     m.token,
   );
   expect(printed.text).toContain(
-    "Issued by the administrator from the student's saved hours.",
+    "Issued by the administrator from the student&#39;s saved hours.",
   );
   expect(printed.text).not.toContain("travelling");
 });
