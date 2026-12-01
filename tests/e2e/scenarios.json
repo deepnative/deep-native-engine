@@ -3047,12 +3047,30 @@
       "critical": false
     },
     {
+      "id": "L342",
+      "actor": "Platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, seeded owner roles with one owner not signed up, invented typed addresses, port0 server; desktop/mobile Chromium",
+      "steps": "LASTADMIN-01/03/04/05: the owner enters administration and opens Roles; gives Admin to a typed address with no account, sees the confirmation, cancels; gives Admin to their own address and cancels; gives Admin to the typed address again and confirms; removes that pending role and confirms; then sends a removal of their own Admin role while the other owner has not signed up",
+      "expected": "The other owner's roles are marked Pending and not signed up yet; the confirmation shows the full lower-cased address, says nobody has signed up with it so the role is pending, and fits a phone width; Cancel gives nothing; an address in use names its account; the confirmed role is listed as Pending and removing it first asks for a confirmation saying they can no longer enter administration; the removal of the last administrator is refused and the role stays; only the grant and the removal are recorded",
+      "issues": [870],
+      "critical": false
+    },
+    {
       "id": "L343",
       "actor": "Student and platform administrator",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, course plan, terms and reasons, port0 server; desktop/mobile Chromium",
       "steps": "HISTORY-01/02/03: the administrator offers a monthly course and the student accepts it; the administrator simulates the invoice email and voids the invoice with a reason; the student cancels future billing; the administrator saves coaching terms and records an agreed early release with a reason; the administrator opens Change history and follows the invoice number",
       "expected": "Change history lists the simulated email and the void, each naming the sample invoice number as a link, the void with its reason; the student's cancelled monthly plan, named as theirs; the saved terms with price and start date; the agreed early release with its reason; the page has no sideways scroll; the invoice number opens that invoice",
       "issues": [873],
+      "critical": false
+    },
+    {
+      "id": "L344",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, rate, billing details and reason, port0 server; desktop/mobile Chromium",
+      "steps": "RECIP-01/02/03: the administrator sets a rate; the student saves billing details A and a draft period; follows Change to billing details and saves B; reopens Coaching and requests the invoice; the administrator opens the period; the student saves billing details C; the administrator reopens the period and returns it for correction; the student reopens Coaching and requests the invoice again; the administrator opens the period",
+      "expected": "The draft first shows Invoice to A, then B with no trace of A, fitting the page width; the requested period is addressed to B; changing to C leaves the submitted period addressed to B; the returned period shows C and its new request is addressed to C",
+      "issues": [864],
       "critical": false
     },
     {
@@ -3080,6 +3098,24 @@
       "steps": "DELINV-01/02/03: the administrator opens the kept invoice of the deleted account, then records a late payment",
       "expected": "The page says the account was deleted and that payments, refunds and voids can still be recorded but it can't be emailed; What's next says it can't be emailed; no Send action; no sideways scroll; the payment is recorded and the invoice reads paid in full with the notice still shown",
       "issues": [875],
+      "critical": false
+    },
+    {
+      "id": "L348",
+      "actor": "Platform administrator who is also a student",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, invented addresses, administrator session expired in the database, port0 server; desktop/mobile Chromium",
+      "steps": "ADMINEXP-03/04/05/06: the owner enters administration and opens Roles; the session expires and they give a role from the open form; they follow Open Administration and choose Enter administration; they open Roles, the session expires and the browser drops the administration cookie, and they give a role again; then they submit their own billing details form with a stale form token",
+      "expected": "Both stale administration forms say the administrator session has ended and nothing was changed, without the learning-path refresh message, fitting the page width; no role is given; Enter administration opens Students at once with no request to end an earlier session; the student's own stale form gets the existing refresh message",
+      "issues": [861],
+      "critical": false
+    },
+    {
+      "id": "L349",
+      "actor": "Platform administrator who is also a student",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, port0 server; desktop/mobile Chromium",
+      "steps": "ADMINNAV-01/02/03: the owner enters administration, opens the old program inventory address and More; chooses Sign out of staff tools; opens Roles by its address; follows Open Administration and chooses Enter administration",
+      "expected": "The program inventory address is not found and More doesn't link it; signing out returns to Administration with Enter administration offered and no current administrator session left on the server; Roles says to enter administration, not to open staff sign-in, fitting the page width; entering opens Students",
+      "issues": [872],
       "critical": false
     },
     {

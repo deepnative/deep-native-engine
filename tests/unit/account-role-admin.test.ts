@@ -172,6 +172,7 @@ it("ROLEADMIN-02/05 grants only new roles to a normalized email and audits each"
 it("ROLEADMIN-03/04 removes a role, never the actor's own admin role", async () => {
   const { pool, calls } = fakePool({
     "FROM principals p": [actor(), actor(), actor()],
+    " AS other": [[{ other: true }], [{ other: true }]],
     "DELETE FROM account_roles": [[{}], []],
   });
   const admin = accountRoleAdmin(pool);
@@ -196,6 +197,63 @@ it("ROLEADMIN-03/04 removes a role, never the actor's own admin role", async () 
       .filter((c) => c.sql.includes("account_role_events"))
       .map((c) => c.values),
   ).toEqual([[actor()[0]!.id, "removed", h("a"), "coach", null]]);
+});
+
+it("LASTADMIN-01/02 locks before reading the actor and keeps the last live administrator", async () => {
+  const { pool, calls } = fakePool({
+    "FROM principals p": [actor(), actor(), actor()],
+    " AS other": [[{ other: false }], [{ other: true }]],
+    "DELETE FROM account_roles": [[{}], [{}]],
+  });
+  const admin = accountRoleAdmin(pool);
+  expect(
+    await admin.remove(staff, { emailHash: h("a"), role: "admin" }),
+  ).toEqual({ kind: "last-administrator" });
+  const statements = calls
+    .map((c) => c.sql)
+    .filter((q) => !/^(BEGIN|SET)/.test(q));
+  // The lock comes first, so a removed administrator is no longer the actor.
+  expect(statements[0]).toBe(
+    "SELECT pg_advisory_xact_lock(hashtext('administrators'))",
+  );
+  expect(statements[1]).toContain("FROM principals p");
+  const other = calls.find((c) => c.sql.includes(" AS other"))!;
+  expect(other.sql).toContain("r.email_hash<>$1");
+  expect(other.sql).toContain("w.deleting_at IS NULL");
+  expect(other.values).toEqual([h("a")]);
+  expect(calls.some((c) => c.sql.startsWith("DELETE"))).toBe(false);
+  expect(
+    await admin.remove(staff, { emailHash: h("c"), role: "admin" }),
+  ).toEqual({ kind: "ready" });
+  // A coach removal can't lower the administrators, so it takes no lock.
+  calls.length = 0;
+  expect(
+    await admin.remove(staff, { emailHash: h("c"), role: "coach" }),
+  ).toEqual({ kind: "ready" });
+  expect(calls.some((c) => c.sql.includes("pg_advisory"))).toBe(false);
+  expect(calls.some((c) => c.sql.includes(" AS other"))).toBe(false);
+});
+
+it("LASTADMIN-03 looks up the names verified with a typed email", async () => {
+  const { pool, calls } = fakePool({
+    "FROM principals p": [actor(), []],
+    "FROM member_email_identities e": [[{ name: "Ada" }, { name: null }]],
+  });
+  const admin = accountRoleAdmin(pool);
+  expect(await admin.lookup(staff, "not an email")).toEqual({
+    kind: "invalid",
+  });
+  expect(calls).toHaveLength(0);
+  expect(await admin.lookup(staff, " Ada@Example.TEST ")).toEqual({
+    kind: "ready",
+    value: { email: "ada@example.test", people: ["Ada", "Name needed"] },
+  });
+  expect(
+    calls.find((c) => c.sql.includes("FROM member_email_identities e"))?.values,
+  ).toEqual([emailHash("ada@example.test")]);
+  expect(await admin.lookup(staff, "ada@example.test")).toEqual({
+    kind: "denied",
+  });
 });
 
 it("DEFCOACH-04 lists coach choices by name and the learner's current coaches", async () => {
@@ -361,9 +419,14 @@ it("ROLEADMIN-01 renders the Roles page without a remove button for the actor's 
   expect(res.text).toContain('aria-label="Remove coach role from &lt;Ada&gt;"');
   expect(res.text).toContain('aria-label="Remove admin role from Name needed"');
   // ROLE-LABEL-01: an email with no account shows its hint and grant date.
+  // LASTADMIN-04: a role nobody has verified yet is marked pending.
   expect(res.text).toContain(
-    'co…@example.test <span class="small">· not signed up yet</span>',
+    '<td><span class="badge badge-pending">Pending</span> co…@example.test <span class="small">· not signed up yet</span>',
   );
+  expect(res.text).toContain(
+    '<td><span class="badge badge-pending">Pending</span> <span class="small">Email not linked to an account yet</span>',
+  );
+  expect(res.text.match(/badge-pending/g)).toHaveLength(2);
   expect(res.text).toContain("Granted 5 Nov 2026");
   expect(res.text).toContain("Granted 4 Nov 2026");
   expect(res.text).toContain(
@@ -407,6 +470,7 @@ it("ROLEADMIN-02..04 posts grants and removals only with origin, CSRF and known 
     ...good,
     email: "x@example.test",
     admin: "yes",
+    confirm: "yes",
   });
   expect(granted.status).toBe(303);
   expect(granted.headers.location).toBe("/operator/roles");
@@ -425,6 +489,7 @@ it("ROLEADMIN-02..04 posts grants and removals only with origin, CSRF and known 
     ...good,
     emailHash: h("c"),
     role: "coach",
+    confirm: "yes",
   });
   expect(removed.headers.location).toBe("/operator/roles");
   expect(remove).toHaveBeenCalledWith(staff, {
@@ -433,12 +498,16 @@ it("ROLEADMIN-02..04 posts grants and removals only with origin, CSRF and known 
   });
   for (const [kind, status] of [
     ["self", 409],
+    ["last-administrator", 409],
     ["not-found", 404],
     ["denied", 403],
     ["unavailable", 503],
   ] as const) {
     remove.mockResolvedValueOnce({ kind });
-    expect((await post("/operator/roles/remove", good)).status).toBe(status);
+    expect(
+      (await post("/operator/roles/remove", { ...good, confirm: "yes" }))
+        .status,
+    ).toBe(status);
   }
   expect(remove).toHaveBeenLastCalledWith(staff, {
     emailHash: "",
@@ -483,6 +552,169 @@ it("ROLEADMIN-02..04 posts grants and removals only with origin, CSRF and known 
     ).status,
   ).toBe(403);
   expect(grant).not.toHaveBeenCalled();
+});
+
+it("LASTADMIN-03 shows the full typed address and its accounts before giving Admin", async () => {
+  const grant = vi.fn<AccountRoleAdmin["grant"]>(async () => ({
+    kind: "ready",
+  }));
+  const lookup = vi.fn<AccountRoleAdmin["lookup"]>(async () => ({
+    kind: "ready",
+    value: { email: "x@example.test", people: ["<Ada>", "Bo"] },
+  }));
+  const http = await routes({ grant, lookup })();
+  const post = (body: object) =>
+    http
+      .post("/operator/roles/grant")
+      .set("Origin", origin)
+      .type("form")
+      .send({ ...good, ...body });
+
+  const asked = await post({
+    email: " X@Example.test ",
+    admin: "yes",
+    coach: "yes",
+  });
+  expect(asked.status).toBe(200);
+  expect(asked.headers["cache-control"]).toBe("no-store");
+  expect(lookup).toHaveBeenCalledWith(staff, " X@Example.test ");
+  expect(grant).not.toHaveBeenCalled();
+  expect(asked.text).toContain("<h1>Give the Admin role?</h1>");
+  expect(asked.text).toContain(
+    '<p>Give Coach and Admin to this exact email:</p><p class="role-email"><strong>x@example.test</strong></p><p>Signed up with this email: &lt;Ada&gt;, Bo.</p>',
+  );
+  expect(asked.text).toContain(
+    `<form method="post" action="/operator/roles/grant"><input type="hidden" name="csrf" value="${good.csrf}"><input type="hidden" name="email" value="x@example.test"><input type="hidden" name="coach" value="yes"><input type="hidden" name="admin" value="yes"><input type="hidden" name="confirm" value="yes"><div class="form-actions"><button type="submit">Give role</button><a class="button secondary" href="/operator/roles">Cancel</a></div></form>`,
+  );
+
+  // LASTADMIN-04: an address nobody uses is said to be pending.
+  lookup.mockResolvedValueOnce({
+    kind: "ready",
+    value: { email: "typo@example.tset", people: [] },
+  });
+  const pending = await post({ email: "typo@example.tset", admin: "yes" });
+  expect(pending.text).toContain("<p>Give Admin to this exact email:</p>");
+  expect(pending.text).toContain(
+    '<p role="status">Nobody has signed up with this email yet. The role is pending until someone verifies it, so check the spelling.</p>',
+  );
+  expect(grant).not.toHaveBeenCalled();
+
+  for (const [kind, status] of [
+    ["invalid", 400],
+    ["denied", 403],
+    ["unavailable", 503],
+  ] as const) {
+    lookup.mockResolvedValueOnce({ kind });
+    expect((await post({ email: "x", admin: "yes" })).status).toBe(status);
+  }
+  expect(grant).not.toHaveBeenCalled();
+  // A confirmation other than yes changes nothing.
+  expect(
+    (await post({ email: "x@example.test", admin: "yes", confirm: "no" }))
+      .status,
+  ).toBe(400);
+  expect(grant).not.toHaveBeenCalled();
+
+  // The coach role alone needs no confirmation.
+  lookup.mockClear();
+  const coach = await post({ email: "x@example.test", coach: "yes" });
+  expect(coach.status).toBe(303);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(grant).toHaveBeenCalledWith(staff, {
+    email: "x@example.test",
+    roles: ["coach"],
+  });
+});
+
+it("LASTADMIN-05 names the person and what they lose before removing a role", async () => {
+  const remove = vi.fn<AccountRoleAdmin["remove"]>(async () => ({
+    kind: "ready",
+  }));
+  const roles = vi.fn<AccountRoleAdmin["roles"]>(async () => ({
+    kind: "ready",
+    value: {
+      holders: [
+        {
+          emailHash: h("c"),
+          roles: ["coach", "admin"],
+          people: [
+            { id: ada, name: "<Ada>" },
+            { id: ada, name: null },
+          ],
+          hint: "ad…@example.test",
+          grantedAt: null,
+          self: false,
+        },
+        {
+          emailHash: h("d"),
+          roles: ["admin"],
+          people: [],
+          hint: "la…@example.test",
+          grantedAt: null,
+          self: false,
+        },
+        {
+          emailHash: h("e"),
+          roles: ["coach"],
+          people: [],
+          hint: null,
+          grantedAt: null,
+          self: false,
+        },
+      ],
+    },
+  }));
+  const http = await routes({ remove, roles })();
+  const post = (body: object) =>
+    http
+      .post("/operator/roles/remove")
+      .set("Origin", origin)
+      .type("form")
+      .send({ ...good, ...body });
+
+  const coach = await post({ emailHash: h("c"), role: "coach" });
+  expect(coach.status).toBe(200);
+  expect(coach.headers["cache-control"]).toBe("no-store");
+  expect(remove).not.toHaveBeenCalled();
+  expect(coach.text).toContain("<h1>Remove the Coach role?</h1>");
+  expect(coach.text).toContain(
+    '<p>Remove the Coach role from <strong>&lt;Ada&gt;, Name needed</strong> <span class="small">· ad…@example.test</span>.</p><p>They stop seeing students’ hours, and they are taken off as a coach for every student they coach. You can give the role again later.</p>',
+  );
+  expect(coach.text).toContain(
+    `<form method="post" action="/operator/roles/remove"><input type="hidden" name="csrf" value="${good.csrf}"><input type="hidden" name="emailHash" value="${h("c")}"><input type="hidden" name="role" value="coach"><input type="hidden" name="confirm" value="yes"><div class="form-actions"><button type="submit">Remove role</button>`,
+  );
+  const admin = await post({ emailHash: h("d"), role: "admin" });
+  expect(admin.text).toContain(
+    "<p>Remove the Admin role from <strong>la…@example.test</strong>.</p><p>They can no longer enter administration. You can give the role again later.</p>",
+  );
+  const unnamed = await post({ emailHash: h("e"), role: "coach" });
+  expect(unnamed.text).toContain(
+    "<p>Remove the Coach role from <strong>this email</strong>.</p>",
+  );
+  // A role the person no longer holds, or an unknown role, is not there.
+  for (const body of [
+    { emailHash: h("d"), role: "coach" },
+    { emailHash: h("f"), role: "admin" },
+    { emailHash: h("c"), role: "owner" },
+  ])
+    expect((await post(body)).status).toBe(404);
+  roles.mockResolvedValueOnce({ kind: "denied" });
+  expect((await post({ emailHash: h("c"), role: "coach" })).status).toBe(403);
+  expect(
+    (await post({ emailHash: h("c"), role: "coach", confirm: "no" })).status,
+  ).toBe(400);
+  expect(remove).not.toHaveBeenCalled();
+
+  const done = await post({ emailHash: h("d"), role: "admin", confirm: "yes" });
+  expect(done.status).toBe(303);
+  expect(remove).toHaveBeenCalledWith(staff, {
+    emailHash: h("d"),
+    role: "admin",
+  });
+  remove.mockResolvedValueOnce({ kind: "last-administrator" });
+  const last = await post({ emailHash: h("d"), role: "admin", confirm: "yes" });
+  expect(last.status).toBe(409);
+  expect(last.text).toContain("<h1>The last administrator stays</h1>");
 });
 
 it("DEFCOACH-04 saves one, several or no coaches and returns to the learner", async () => {
