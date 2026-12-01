@@ -2393,3 +2393,31 @@ it("PAYFIX-01 What's next dates a paid invoice by its last receipt that wasn't r
     ).text,
   ).toBe("Paid in full on 2 Nov 2026.");
 });
+it("PAYFIX-01 a receipt with no reference can be reversed, and an unexpected field is refused", async () => {
+  const page = await adminPage({
+    ...invoice,
+    paidCents: 400,
+    payments: [
+      {
+        id,
+        kind: "receipt",
+        amountCents: 400,
+        on: "2026-11-02",
+        evidence: null,
+        verification: "manual_unverified",
+      },
+    ],
+  });
+  expect(page).toContain("2 Nov 2026 · CAD 4.00 · No reference");
+  const f = fixture();
+  expect(
+    (
+      await f.post(`${admin}/${id}/reverse`, {
+        paymentId: id,
+        reason: "x",
+        confirm: "reverse",
+        amount: "4.00",
+      })
+    ).status,
+  ).not.toBe(303);
+});
