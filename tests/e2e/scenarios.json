@@ -3045,6 +3045,15 @@
       "expected": "An archive needs a reason; the archived student's page says so and offers no rate form; Students hides them and Show archived students lists them; the student sees coaching paused and no Save draft; unarchiving restores the list entry and the forms; a delete needs the confirmation; the account is deleted; Change history shows the archive and the deletion with their reasons, the deletion without the student's name; the student's page says the account is not found",
       "issues": [881],
       "critical": false
+    },
+    {
+      "id": "L348",
+      "actor": "Coach-only account and signed-out visitor",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, invented coach email captured by a local sender, port0 server; desktop/mobile Chromium",
+      "steps": "#874 WORDING-01/04: an account with only the coach role signs out and signs in by email link, opens its own Coaching page from /coach, reuses the used link, opens a malformed link and follows Get a new sign-in link, then clears its cookies, opens /coach and follows Sign in",
+      "expected": "The coach-only account lands on /coach and reaches its own hours; the used and malformed links say Link unavailable and lead to the sign-in page; signed out, /coach answers 401 with Sign in to open Coaching and a working Sign in link; no sideways scroll",
+      "issues": [874, 867],
+      "critical": false
     }
   ],
   "fullMvp": [

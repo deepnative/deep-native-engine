@@ -1469,3 +1469,69 @@ test("[L282] required names identify learners while legacy work and administrato
     await closeLoopback(f.server);
   }
 });
+test("[L348] #874 WORDING-01/04 a coach-only account lands on its students; dead links and a signed-out Coaching visit lead to sign-in", async ({
+  page,
+}) => {
+  const coach = await fixture(page, "coach-348@example.test");
+  try {
+    await coach.verify();
+    await pool.query(
+      "INSERT INTO account_roles(email_hash,role) VALUES($1,'coach')",
+      [hash("coach-348@example.test")],
+    );
+    // A coach-only account signs in by email link and lands on /coach
+    // through /home, with its own hours one link away (#867 WORDING-02).
+    await page.goto(coach.origin + "/account/sign-out");
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.goto(coach.origin + "/email/sign-in");
+    await page.getByLabel("Email address").fill("coach-348@example.test");
+    const before = coach.emailLink;
+    await page.getByRole("button", { name: "Send sign-in link" }).click();
+    await expect.poll(() => coach.emailLink).not.toBe(before);
+    const link = coach.emailLink.replace("http://127.0.0.1:0", coach.origin);
+    await page.goto(link);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page).toHaveURL(coach.origin + "/coach");
+    await expect(
+      page.getByRole("heading", { name: "Coaching", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "your Coaching page" }).click();
+    await expect(page).toHaveURL(coach.origin + "/account/coaching");
+
+    // WORDING-01: a used link and a malformed link each offer the next step.
+    await page.goto(link);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Link unavailable" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("This link was used or expired."),
+    ).toBeVisible();
+    await page.goto(coach.origin + "/email/confirm?code=not-a-code");
+    await expect(
+      page.getByRole("heading", { name: "Link unavailable" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Get a new sign-in link" }).click();
+    await expect(page).toHaveURL(coach.origin + "/email/sign-in");
+
+    // WORDING-04: signed out, Coaching offers sign-in.
+    await page.context().clearCookies();
+    const signedOut = await page.goto(coach.origin + "/coach");
+    expect(signedOut?.status()).toBe(401);
+    await expect(
+      page.getByRole("heading", { name: "Sign in to open Coaching" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Sign in", exact: true })
+      .click();
+    await expect(page).toHaveURL(coach.origin + "/email/sign-in");
+  } finally {
+    await closeLoopback(coach.server);
+  }
+});
