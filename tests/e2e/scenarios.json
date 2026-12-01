@@ -3144,6 +3144,15 @@
       "expected": "The issue form starts from the student's item and the period's dates and hours; the invoice page and both PDFs show the edited line; the student's billing item stays as the administrator set it",
       "issues": [904],
       "critical": false
+    },
+    {
+      "id": "L361",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated configured (real) Deep Native invoicing in a fresh database, a student with billing details and a rate; desktop/mobile Chromium",
+      "steps": "#905 item 1, #906 INVNUM-01, INVFMT-01..03, INVLAYOUT-01/02: the student requests the previous period, the administrator issues it, the student opens the invoice page and both download the PDF; the administrator then issues the student's coaching-terms invoice",
+      "expected": "The first real invoice of the Toronto year is DN-YYYY-0001 and the next DN-YYYY-0002; the page and PDF show the Deep Native mark, issuer, email and HST number with no address, the number once, Bill To, the line with item, student and period, hours, rate and amount, totals, Balance Due and the payment note naming the number, and no One-time billing on coaching invoices; the student's and administrator's PDFs are identical",
+      "issues": [905, 906],
+      "critical": false
     }
   ],
   "fullMvp": [

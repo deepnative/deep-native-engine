@@ -753,7 +753,7 @@ export function mountCoachingRoutes(
           snapshot.subtotalCents > 0 &&
           snapshot.sample === v.sample
         )
-          body += `<h2>Issue the reviewed invoice</h2><form method="post" action="${base}/issue">${form("issue", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period!, snapshot.minutes))}${taxField(snapshot.subtotalCents)}${paymentTermsSelect()}<label class="check"><input type="checkbox" name="confirm" value="issue" required><span>I reviewed these submitted hours and the ${hst ? `computed ${escape(hst.label)}` : "separately supplied tax"}.</span></label><button>Issue coaching invoice</button></form>`;
+          body += `<h2>Issue the reviewed invoice</h2><form method="post" action="${base}/issue">${form("issue", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period!, snapshot.name))}${taxField(snapshot.subtotalCents)}${paymentTermsSelect()}<label class="check"><input type="checkbox" name="confirm" value="issue" required><span>I reviewed these submitted hours and the ${hst ? `computed ${escape(hst.label)}` : "separately supplied tax"}.</span></label><button>Issue coaching invoice</button></form>`;
         else
           body += `<p role="status">${snapshot?.sample !== v.sample ? "The submitted billing mode differs from current configuration. Return it and ask the student to confirm the current mode." : "This zero-total submission is retained. No invoice can be issued."}</p>`;
       }
@@ -763,7 +763,7 @@ export function mountCoachingRoutes(
         if (period.end >= v.toronto)
           body += `<p role="status">The student hasn’t requested the invoice for this ${unit}. You can issue it from their saved hours after the ${unit} ends on ${dayLabel(period.end)}.</p>`;
         else
-          body += `<h2>Issue invoice from this draft</h2><p>The student saved ${hours(e.minutes)} at ${money(v.rate!.cents)} per hour = ${money(amount)} but hasn’t requested the invoice.</p><form method="post" action="${base}/issue-draft">${form("issue-draft", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period, e.minutes))}${taxField(amount)}${paymentTermsSelect()}<label>Reason the student did not submit<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="issue-draft" required><span>I issue these hours for the student. They will see the hours, the amount and this reason.</span></label><button>Issue invoice from this draft</button></form>`;
+          body += `<h2>Issue invoice from this draft</h2><p>The student saved ${hours(e.minutes)} at ${money(v.rate!.cents)} per hour = ${money(amount)} but hasn’t requested the invoice.</p><form method="post" action="${base}/issue-draft">${form("issue-draft", e.revision)}${invoiceLineFields(v.billingItem.item, coachingLineDetail(period, e.name))}${taxField(amount)}${paymentTermsSelect()}<label>Reason the student did not submit<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="issue-draft" required><span>I issue these hours for the student. They will see the hours, the amount and this reason.</span></label><button>Issue invoice from this draft</button></form>`;
       }
       // #856: why the administrator issued this invoice from the draft.
       if (v.adminIssue && e?.state === "invoiced")

@@ -1188,7 +1188,10 @@ it("AUDIT-01/02/03 shows readable delivery states, month names and button naviga
     }),
   );
   const document = (await f.get(`/account/purchases/invoices/${id}`)).text;
-  expect(document).toContain("Month: October 2026");
+  // #906: a line issued before keeps its description, the month under it.
+  expect(document).toContain(
+    '<span class="invoice-line-detail">October 2026</span>',
+  );
   expect(document).toContain(
     '<p class="back-link"><a href="/account/purchases">All invoices</a></p>',
   );
@@ -2029,7 +2032,9 @@ it("TERMS856-24 the invoice page shows the due date, and What's next says how lo
     "<p>Overdue by 1 day. Record a payment when it arrives.</p>",
   );
   // The printed document carries the terms and due date too.
-  expect(late).toContain("<p>Payment terms: Net 15</p><p>Due 15 Nov 2026</p>");
+  expect(late).toContain(
+    "<dt>Terms :</dt><dd>Net 15</dd><dt>Due Date :</dt><dd>15 Nov 2026</dd>",
+  );
 });
 
 // #877 PDFDL: the administrator's invoice as a downloaded PDF.
@@ -2048,7 +2053,7 @@ it("PDFDL-01/05 the PDF address downloads the invoice as a private, safely named
   expect(f.service.invoice).toHaveBeenCalledWith(token, id, true);
   const text = pdfText(res.body as Buffer);
   expect(text).toContain("SAMPLE · NOT PAYABLE");
-  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("# DN-invented");
   expect(text).toContain("Total CAD 11.00");
 });
 it("PDFDL-04 a refused, missing, malformed or unavailable PDF request returns the usual invoice error page and no PDF", async () => {
@@ -2153,7 +2158,7 @@ it("MAILPDF-01/03 the invoice email hands the sender the invoice PDF, and a fail
   ]);
   expect(attachment.name).toBe("DN-invented.pdf");
   const text = pdfText(attachment.content);
-  expect(text).toContain("Invoice DN-invented");
+  expect(text).toContain("# DN-invented");
   expect(text).toContain("Total CAD 11.00");
   expect(f.service.finishEmail.mock.calls.at(-1)![3]).toBe(true);
   f.sender.send.mockRejectedValueOnce(Error("Private provider error"));

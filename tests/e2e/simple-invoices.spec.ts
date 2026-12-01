@@ -128,7 +128,7 @@ test("[L266] registered student accepts two courses on one printable individual 
     const pdfBody = pdfText(await readFile((await pdf.path())!));
     for (const expected of [
       "SAMPLE · NOT PAYABLE",
-      `Invoice ${pdf.suggestedFilename().slice(0, -4)}`,
+      `# ${pdf.suggestedFilename().slice(0, -4)}`,
       "? · Invented student",
       "FND-001 version 2",
       "FND-002 version 2",
@@ -402,7 +402,7 @@ test("[L357] a student downloads their own invoice as the same PDF the administr
     const own = pdfText(await readFile((await pdf.path())!));
     for (const expected of [
       "SAMPLE · NOT PAYABLE",
-      `Invoice ${pdf.suggestedFilename().slice(0, -4)}`,
+      `# ${pdf.suggestedFilename().slice(0, -4)}`,
       "FND-001 version 2",
       "Total CAD 30.00",
     ])
@@ -671,12 +671,10 @@ test("[L309] signed test events reconcile out of order and read as simulated to 
       (await deliver(payment, "another-invented-key-0123456789abcde")).status(),
     ).toBe(401);
     await member.reload();
+    // #906: with nothing recorded there is no Recorded payment line.
     await expect(
-      member
-        .locator("dt")
-        .filter({ hasText: "Recorded payment" })
-        .locator("+ dd"),
-    ).toHaveText("CAD 0.00");
+      member.locator("dt").filter({ hasText: "Recorded payment" }),
+    ).toHaveCount(0);
     await expect(member.getByText("Service (simulated)")).toHaveCount(0);
     const refund = { type: "refund.succeeded", amountCents: 1000 };
     expect(await (await deliver(refund)).json()).toEqual({ outcome: "held" });

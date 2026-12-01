@@ -1386,10 +1386,115 @@ footer {
     break-inside: avoid;
   }
 }
-.invoice-reference {
+/* #906 INVLAYOUT-01: the page follows the approved PDF layout. */
+.invoice-head,
+.invoice-parties {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px 32px;
+}
+.invoice-issuer {
+  display: grid;
+  grid-template-columns: 34px auto;
+  column-gap: 10px;
+  align-content: start;
+}
+.invoice-issuer p {
+  grid-column: 2;
+  margin: 0;
+}
+.invoice-mark {
+  grid-row: 1 / span 2;
+}
+.invoice-issuer-name {
+  font-weight: 700;
+  font-size: 18px;
+}
+.invoice-issuer-email,
+.invoice-tax-number,
+.invoice-label,
+.invoice-balance-label,
+.invoice-line-detail {
+  color: var(--muted);
   font-size: 14px;
+}
+.invoice-issuer .invoice-tax-number {
+  grid-column: 1 / -1;
+  margin-top: 12px;
+}
+.invoice-title-block {
+  text-align: right;
+  margin-inline-start: auto;
+}
+.invoice-title-block :is(h1, h2) {
+  margin: 0;
+  text-transform: uppercase;
+}
+.invoice-number,
+.invoice-balance {
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  margin-top: -12px;
+}
+.invoice-balance {
+  font-size: 22px;
+  margin-top: 0;
+}
+.invoice-balance-label {
+  margin-bottom: 0;
+}
+.invoice-reference {
+  font-variant-numeric: tabular-nums;
+}
+.invoice-document .invoice-dates {
+  margin-inline-start: auto;
+}
+.invoice-document .invoice-dates dt {
+  color: var(--muted);
+  text-align: right;
+}
+.invoice-bill-to p {
+  margin: 0;
+}
+.invoice-document .invoice-lines thead th {
+  background: #3a3a3a;
+  color: #ffffff;
+  border-bottom: 0;
+}
+.invoice-document .invoice-lines :is(th, td):not(:nth-child(2)) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.invoice-document .invoice-lines :is(th, td):first-child {
+  text-align: center;
+}
+.invoice-line-detail {
+  display: block;
+}
+.invoice-document .invoice-totals dt {
+  text-align: right;
+}
+.invoice-balance-row {
+  display: contents;
+}
+.invoice-footer {
+  margin-top: 32px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.invoice-balance-row :is(dt, dd) {
+  background: #f2f2f2;
+  padding: 8px;
+  font-weight: 700;
+}
+@media print {
+  .invoice-document .invoice-lines thead th {
+    print-color-adjust: exact;
+  }
 }
 
 /* Path choices share the reader's home, briefcase and code vocabulary. */

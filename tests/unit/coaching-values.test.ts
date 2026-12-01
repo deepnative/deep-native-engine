@@ -22,7 +22,6 @@ import {
   periodsInYear,
   periodYears,
   rangeLabel,
-  shortDuration,
   scheduleLabel,
   type BillingSchedule,
 } from "../../src/coaching-values.ts";
@@ -327,19 +326,19 @@ it("WEEK-02 picking a year lists only its started periods, newest first; a perio
   expect(periodYears(periods, "2026-10-31")).toEqual([]);
   expect(periodYears([], "2026-12-01")).toEqual([]);
 });
-it("ITEM-01 the text after the item names the period and hours, or the terms' dates and version", () => {
+it("ITEM-01 #906 the text after the item names the student and the period, or the terms' dates and version", () => {
   expect(
     coachingLineDetail(
       { key: "2026-11-29", start: "2026-11-29", end: "2026-12-12" },
-      210,
+      "Alex Example",
     ),
-  ).toBe("29 Nov – 12 Dec 2026 · 3 h 30 min");
+  ).toBe("Alex Example · 29 Nov – 12 Dec 2026");
   expect(
     coachingLineDetail(
       { key: "2026-10", start: "2026-10-01", end: "2026-10-31" },
-      60,
+      "Alex Example",
     ),
-  ).toBe("October 2026 · 1 h");
+  ).toBe("Alex Example · October 2026");
   expect(
     termsLineDetail({
       startsOn: "2026-12-01",
@@ -355,10 +354,4 @@ it("WEEK-01 labels a period like 30 Nov – 13 Dec 2026", () => {
     "28 Dec 2026 – 3 Jan 2027",
   );
   expect(rangeLabel("2026-11-30", "2026-11-30")).toBe("30 Nov 2026");
-});
-it("ITEM-01 states hours on an invoice line as 3 h 30 min", () => {
-  expect(shortDuration(210)).toBe("3 h 30 min");
-  expect(shortDuration(120)).toBe("2 h");
-  expect(shortDuration(45)).toBe("45 min");
-  expect(shortDuration(0)).toBe("0 min");
 });

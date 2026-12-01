@@ -121,9 +121,15 @@ test("[L358] WEEK-01/02/03/05 a new student picks a year and a started two-week 
       .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
       .check();
     await a.getByRole("button", { name: "Issue coaching invoice" }).click();
-    await expect(a.locator(".invoice-document")).toContainText(
-      `Coaching services · ${rangeLabel(previous, addDays(previous, 13))} · 4 h`,
-    );
+    await expect(
+      a.locator(".invoice-lines tbody tr").first().locator("td"),
+    ).toHaveText([
+      "1",
+      `Coaching services Sample learner · ${rangeLabel(previous, addDays(previous, 13))}`,
+      "4.00",
+      "120.00",
+      "480.00",
+    ]);
   } finally {
     await f.close();
   }

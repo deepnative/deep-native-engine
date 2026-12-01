@@ -82,13 +82,16 @@ it("BACK-01/SEAM-01 a student's invoice keeps one All invoices link, a readable 
   );
   expect(html).not.toContain('class="button');
   expect(html).not.toContain('href="/account"');
-  expect(html).toContain("<p>Issued 14 Nov 2026</p>");
-  // The document keeps its full number; the browser tab reads the short one.
-  expect(html).toContain(`<p class="invoice-reference">DN-${id}</p>`);
+  expect(html).toContain("<dt>Invoice Date :</dt><dd>14 Nov 2026</dd>");
+  // #905 INVFMT-02: the short number, once; the full id is not printed.
+  expect(html).toContain(
+    '# <span class="invoice-reference">DN-11111111</span>',
+  );
+  expect(html).not.toContain(`DN-${id}`);
   expect(full).toContain("<title>Invoice DN-11111111 · Deep Native Engine");
   // An issue date that is not a calendar day is shown as written, escaped.
   expect(simpleInvoiceDocument({ ...invoice, issuedOn: "<soon>" })).toContain(
-    "<p>Issued &lt;soon&gt;</p>",
+    "<dt>Invoice Date :</dt><dd>&lt;soon&gt;</dd>",
   );
 });
 
