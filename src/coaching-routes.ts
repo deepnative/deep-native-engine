@@ -32,6 +32,7 @@ import {
   taxRate,
 } from "./simple-invoice-values.ts";
 import {
+  coachingPeriodKey,
   coachingSubtotal,
   coachingDuration,
   parseCoachingDuration,
@@ -62,11 +63,12 @@ import {
   type CoachingAgreedChangesStore,
 } from "./coaching-agreed-changes.ts";
 import { paymentTermsSelect, postedTerms } from "./simple-invoice-views.ts";
-import type {
-  CoachingHoursOverride,
-  InvoiceFailure,
-  SavedCoachingMonth,
-  SimpleInvoiceStore,
+import {
+  needsAttention,
+  type CoachingHoursOverride,
+  type InvoiceFailure,
+  type SavedCoachingMonth,
+  type SimpleInvoiceStore,
 } from "./simple-invoice-store.ts";
 
 const memberPath = "/account/coaching",
@@ -74,13 +76,32 @@ const memberPath = "/account/coaching",
 const hidden = (name: string, value: string | number) =>
   `<input type="hidden" name="${name}" value="${escape(String(value))}">`;
 const money = (cents: number) => `CAD ${(cents / 100).toFixed(2)}`;
+/** #865 STUNOTE-05: a refusal in the student's words, back to the same period. */
+function studentRefusal(kind: InvoiceFailure["kind"]) {
+  return kind === "unavailable"
+    ? "We couldn’t confirm whether this went through. Open the period again to check it before you try again."
+    : kind === "conflict"
+      ? "This page was out of date, or the period changed since you opened it. Open the period again, check its hours and status, and try again."
+      : kind === "denied"
+        ? "Your session has ended or this page wasn’t opened from your account. Sign in again, then open the period."
+        : kind === "not-found"
+          ? "This period isn’t open for hours. Choose the period again from Coaching."
+          : "Nothing was changed. Enter whole hours, and minutes from 0 to 59, then try again.";
+}
 function failure(
   res: Response,
   kind: InvoiceFailure["kind"],
   admin: boolean,
   key?: string,
   detail?: string,
+  month?: unknown,
 ) {
+  const back =
+    !admin && typeof month === "string" && coachingPeriodKey(month)
+      ? `${memberPath}?month=${encodeURIComponent(month)}`
+      : admin
+        ? adminPath
+        : memberPath;
   return res
     .status(
       {
@@ -94,7 +115,7 @@ function failure(
     .send(
       page(
         "Coaching request not confirmed",
-        `<h1>Coaching request not confirmed</h1><p role="alert">${kind === "unavailable" ? "The outcome is uncertain. Inspect the original operation before another action." : kind === "conflict" ? "This form is out of date or the current state does not allow this action. Reopen the period and review its rate and invoice status." : (detail ?? (admin && kind === "denied" ? 'Your administrator session has ended or was not entered. Open <a href="/admin">Administration</a>, end the earlier session if it asks you to, then enter administration and try again.' : "The request was not accepted. Check the period, whole hours and minutes, recipient and explicit amounts using the current form."))}</p>${key ? `<p><a href="${admin ? "/operator/invoices" : "/account/purchases"}/operations/${escape(key)}">Inspect original operation</a></p>` : ""}<p><a href="${admin ? adminPath : memberPath}">Return to coaching hours</a></p>`,
+        `<h1>Coaching request not confirmed</h1><p role="alert">${!admin ? (detail ?? studentRefusal(kind)) : kind === "unavailable" ? "The outcome is uncertain. Inspect the original operation before another action." : kind === "conflict" ? "This form is out of date or the current state does not allow this action. Reopen the period and review its rate and invoice status." : (detail ?? (kind === "denied" ? 'Your administrator session has ended or was not entered. Open <a href="/admin">Administration</a>, end the earlier session if it asks you to, then enter administration and try again.' : "The request was not accepted. Check the period, whole hours and minutes, recipient and explicit amounts using the current form."))}</p>${admin && key ? `<p><a href="/operator/invoices/operations/${escape(key)}">Inspect original operation</a></p>` : ""}<p><a href="${back}">Return to coaching hours</a></p>`,
       ),
     );
 }
@@ -243,6 +264,10 @@ function studentNextStep(s: {
   label: string;
   unit: string;
   periodEnd: string | null;
+  /** #865 STUNOTE-03: the period's invoice is void and not yet returned. */
+  voided?: boolean;
+  /** #865 STUNOTE-04: the recall form for a request awaiting review. */
+  recall?: string;
 }) {
   const { e, rate, amount, label } = s,
     hours = e ? coachingDuration(e.minutes) : "";
@@ -259,7 +284,17 @@ function studentNextStep(s: {
       : `Enter your coaching hours for ${label} below and save them. Your hourly rate isn't set yet; ask an administrator to set it, then request the invoice here.`;
   } else if (e.state === "submitted") {
     [step, status] = [2, "Awaiting review"];
-    message = `Your invoice request is with your administrator for review. The invoice appears here once it is issued; nothing is charged on this site.${s.periodEnd ? ` The invoice can be issued after this ${s.unit} ends on ${dayLabel(s.periodEnd)}.` : ""}`;
+    message = `Your invoice request is with your administrator for review. The invoice appears here once it is issued; nothing is charged on this site.${s.periodEnd ? ` The invoice can be issued after this ${s.unit} ends on ${dayLabel(s.periodEnd)}.` : ""} Found a mistake? Recall the request to correct your hours, then request the invoice again. You can recall it until your administrator reviews it.`;
+    action = s.recall ?? "";
+  } else if (e.state === "invoiced" && s.voided) {
+    // #865 STUNOTE-03: a void invoice is never shown as issued.
+    [step, status] = [2, "Invoice void"];
+    message = `Your administrator voided the invoice for this ${s.unit}, so nothing is due on it. They will return the hours to you for correction or tell you what happens next.`;
+    if (e.invoiceId)
+      action = button(
+        `/account/purchases/invoices/${escape(e.invoiceId)}`,
+        "View void invoice",
+      );
   } else if (e.state === "invoiced") {
     [step, status] = [3, "Invoice issued"];
     message = "Your invoice has been issued.";
@@ -372,6 +407,25 @@ function memberBillingSection(b: Billing, today: string) {
     : "";
 }
 
+/** #865 STUNOTE-01: the periods that need the student, at the top of Coaching. */
+function attentionSection(months: SavedCoachingMonth[]) {
+  const items = months.filter(needsAttention).map((m) => {
+    const total = Number(m.totalCents ?? 0),
+      text =
+        m.state === "invoiced"
+          ? m.voided
+            ? "invoice void. Nothing is due on it; your administrator will return the hours or tell you what happens next."
+            : `invoice issued${m.issuedFromDraft ? " from your saved draft" : ""}, ${money(total - Number(m.paidCents ?? 0))} due.`
+          : m.state === "draft" && m.returnReason
+            ? `returned for correction. Reason: ${escape(m.returnReason)}`
+            : `hours ${m.entered ? "entered" : "changed"} by an administrator. See the reason on the period.`;
+    return `<li><a href="${memberPath}?month=${m.month}">${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a>: ${text}</li>`;
+  });
+  return items.length
+    ? `<section class="portal-card attention" aria-labelledby="attention"><h2 id="attention">Needs your attention</h2><ul class="portal-list">${items.join("")}</ul></section>`
+    : "";
+}
+
 function savedMonthsTable(
   months: SavedCoachingMonth[],
   rates: CoachingRate[],
@@ -398,7 +452,8 @@ function savedMonthsTable(
           : draftRate
             ? money(coachingSubtotal(m.minutes, draftRate.cents) ?? 0)
             : "No rate";
-    const status = coachingStatus(m);
+    // #865 STUNOTE-02: an invoice issued from the saved draft says so here.
+    const status = `${coachingStatus(m)}${m.state === "invoiced" && m.issuedFromDraft ? ` <span class="small">${invoicePath.startsWith("/operator") ? "issued from the student’s draft" : "issued from your saved draft"}</span>` : ""}`;
     const invoice = m.invoiceId
       ? `<a href="${invoicePath}${escape(m.invoiceId)}">View invoice</a>`
       : "—";
@@ -484,7 +539,14 @@ export function mountCoachingRoutes(
           req.get("origin") !== options.origin ||
           !validCsrf(req.body.csrf, token(res), options.secret)))
     ) {
-      failure(res, "denied", req.path.startsWith(adminPath));
+      failure(
+        res,
+        "denied",
+        req.path.startsWith(adminPath),
+        undefined,
+        undefined,
+        (req.body as Record<string, unknown> | undefined)?.month,
+      );
       return false;
     }
     return true;
@@ -548,7 +610,7 @@ export function mountCoachingRoutes(
       // SAVED852-02: the administrator's one confirmation is a coaches save.
       if (
         req.query.done !== undefined &&
-        !(admin ? ["coaches"] : ["saved", "requested"]).includes(
+        !(admin ? ["coaches"] : ["saved", "requested", "recalled"]).includes(
           req.query.done as string,
         )
       )
@@ -628,14 +690,17 @@ export function mountCoachingRoutes(
           ? `Saved ${coachingDuration(e.minutes)} for ${label}.${v.rate ? "" : " Ask an administrator to set your hourly rate, then request the invoice here."}`
           : !admin && req.query.done === "requested"
             ? `Invoice requested for ${label}. Your administrator will review it.`
-            : "";
+            : !admin && req.query.done === "recalled"
+              ? `Request recalled for ${label}. Correct your hours, then request the invoice again.`
+              : "";
       // #840 SIMPLE-03: a wide page, the hours on the left and the settings
       // beside them, with no card inside another.
-      let body = `${picker}${
+      const current = v.months.find((m) => m.month === v.month);
+      let body = `${admin ? "" : attentionSection(v.months)}${picker}${
         period
           ? admin
             ? `<h2>${label}</h2><p>Status: ${e ? coachingStatus({ state: e.state, returned: Boolean(e.returnReason) }) : "No hours saved"}</p>${e?.returnReason ? `<p role="status">Returned for correction: ${escape(e.returnReason)}</p>` : ""}${noRate}`
-            : `<h2>${label}</h2>${studentNextStep({ e, rate: v.rate, amount, label, unit, periodEnd: defined && period.end >= v.date ? period.end : null })}`
+            : `<h2>${label}</h2>${studentNextStep({ e, rate: v.rate, amount, label, unit, periodEnd: defined && period.end >= v.date ? period.end : null, voided: Boolean(current?.voided), recall: e?.state === "submitted" ? `<form class="recall-form" method="post" action="${memberPath}/recall">${form("recall", e.revision)}<button class="secondary">Recall request</button></form>` : "" })}`
           : `<h2>No billing period has started</h2><p role="status">${admin ? "This student’s" : "Your"} first billing period starts on ${dayLabel(v.billing.schedules[0]!.startsOn)}. Hours can be reported from that day.</p>`
       }`;
       // #881 ARCH881-02: an archived student's records stay; nothing new.
@@ -1132,6 +1197,7 @@ export function mountCoachingRoutes(
         false,
         undefined,
         "The invoice was not requested and nothing was saved. Enter whole hours and minutes and tick the confirmation.",
+        req.body.month,
       );
     const month = req.body.month,
       expected = Number(req.body.revision),
@@ -1156,7 +1222,7 @@ export function mountCoachingRoutes(
         company,
       });
       if (saved.kind !== "ready")
-        return failure(res, saved.kind, false, operationId);
+        return failure(res, saved.kind, false, operationId, undefined, month);
       revision = saved.value.revision;
       operationId = randomUUID();
     }
@@ -1168,7 +1234,7 @@ export function mountCoachingRoutes(
       sample: req.body.sample === "true",
     });
     if (requested.kind !== "ready" && unchanged)
-      return failure(res, requested.kind, false, operationId);
+      return failure(res, requested.kind, false, operationId, undefined, month);
     if (requested.kind !== "ready")
       return res
         .status(
@@ -1225,6 +1291,35 @@ export function mountCoachingRoutes(
           "The invoice was not issued. A draft can be issued only after its period has ended, with a reason of up to 500 characters; also check the amount and the current form.",
         );
   });
+  // #865 STUNOTE-04: the student recalls a request awaiting review.
+  app.post(`${memberPath}/recall`, async (req, res) => {
+    if (!valid(req, res, ["month", "action"])) return;
+    const month: unknown = req.body.month;
+    if (!store)
+      return failure(res, "unavailable", false, undefined, undefined, month);
+    if (req.body.action !== "recall")
+      return failure(res, "invalid", false, undefined, undefined, month);
+    const r = await store.recallCoaching(token(res), {
+      month: req.body.month,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+    });
+    if (r.kind !== "ready")
+      return failure(
+        res,
+        r.kind,
+        false,
+        undefined,
+        r.kind === "conflict"
+          ? "The request wasn’t recalled: your administrator has already reviewed it, or the page was out of date. Open the period again to see where it stands."
+          : undefined,
+        month,
+      );
+    return res.redirect(
+      303,
+      `${memberPath}?month=${encodeURIComponent(r.value.month)}&done=recalled`,
+    );
+  });
   for (const action of ["save", "submit", "return", "issue"] as const) {
     const admin = action === "return" || action === "issue",
       base = admin ? `${adminPath}/:ownerId` : memberPath;
@@ -1249,13 +1344,15 @@ export function mountCoachingRoutes(
         issue: store?.tax ? ["confirm", "terms"] : ["tax", "confirm", "terms"],
       }[action];
       if (!valid(req, res, ["month", "action", ...fields])) return;
-      if (!store) return failure(res, "unavailable", admin);
+      const month: unknown = req.body.month;
+      if (!store)
+        return failure(res, "unavailable", admin, undefined, undefined, month);
       if (
         req.body.action !== action ||
         ((action === "submit" || action === "issue") &&
           req.body.confirm !== action)
       )
-        return failure(res, "invalid", admin);
+        return failure(res, "invalid", admin, undefined, undefined, month);
       const input = {
         month: req.body.month,
         expectedRevision: Number(req.body.revision),
@@ -1270,7 +1367,7 @@ export function mountCoachingRoutes(
         (action === "issue" && !terms) ||
         (action === "submit" && !["true", "false"].includes(req.body.sample))
       )
-        return failure(res, "invalid", admin);
+        return failure(res, "invalid", admin, undefined, undefined, month);
       const r =
         action === "save"
           ? await store.saveCoaching(token(res), {
@@ -1307,6 +1404,7 @@ export function mountCoachingRoutes(
           action === "issue"
             ? "The invoice was not issued. A billing period can be invoiced only after its last day; also check the amount and the current form."
             : undefined,
+          month,
         );
       return res.redirect(
         303,

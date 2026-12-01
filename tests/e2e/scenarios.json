@@ -3054,6 +3054,15 @@
       "expected": "The coach sees her assigned student before any hours are saved and never the unassigned one; the student is told only an administrator sets the rate; the coach then sees the saved hours, and after the change the new figure with the administrator's reason and no billing; the student sees the coach's name; no sideways scroll",
       "issues": [862],
       "critical": false
+    },
+    {
+      "id": "L346",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, hours and reasons, port0 server; desktop/mobile Chromium",
+      "steps": "STUNOTE-01/03/04/05: the administrator sets a rate; the student requests an invoice, recalls it, corrects the hours and requests again; the administrator returns the month with a reason; the student's open page tries to recall; the student opens Learning and then Coaching from the header; the student requests again; the administrator issues and then voids the invoice; the student reopens Coaching",
+      "expected": "Awaiting review says how to fix a mistake and recalling reopens the draft; the stale recall is refused in plain words with a link back to the same month and no operation page; the header Coaching link carries a count and Coaching lists the returned month with its reason first; the issued invoice is listed as due; after the void the month reads Invoice void, never issued, and is flagged again; no sideways scroll",
+      "issues": [865],
+      "critical": false
     }
   ],
   "fullMvp": [
