@@ -469,7 +469,7 @@ export function mountSimpleInvoiceRoutes(
         // below the bar (CSS :target). The panel What's next suggests shows
         // until another is chosen. Every panel holds its unchanged form.
         panel = (
-          id: "send" | "payment" | "refund" | "void",
+          id: "send" | "payment" | "refund" | "void" | "reverse",
           title: string,
           body: string,
         ) =>
@@ -508,9 +508,31 @@ export function mountSimpleInvoiceRoutes(
                 `<p>${i.document.coaching ? `Void the incorrect invoice, then <a href="/operator/coaching${i.ownerId ? `/${escape(i.ownerId)}?month=${escape(i.document.coaching.month)}` : ""}">return its coaching month for correction</a>. Paid or partially paid corrections are unavailable here and require financial review.` : "Void the incorrect invoice, then prepare a new proposal."} Issued details and recorded funds cannot be edited.</p><form method="post" action="${adminPath}/${i.id}/void">${fields}<label>Reason<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="void" required><span>Void this unpaid invoice. This does not cancel its course agreement or refund any funds.</span></label><button class="secondary">Void unpaid invoice</button></form>`,
               )
             : "",
+        // #859 PAYFIX-01: each staff-recorded receipt not yet reversed, while
+        // reversing it leaves enough paid to cover what was refunded.
+        reversible = (i.payments ?? []).filter(
+          (p) =>
+            p.id &&
+            p.kind === "receipt" &&
+            p.verification === "manual_unverified" &&
+            !p.reversedOn &&
+            i.paidCents - p.amountCents >= (i.refundedCents ?? 0),
+        ),
+        reversing = reversible.length
+          ? panel(
+              "reverse",
+              "Reverse a payment recorded by mistake",
+              `<p>Use this when a payment was recorded on the wrong invoice or for the wrong amount. It moves no money and is not a refund. The balance is due again, and the payment and its reversal both stay listed. The student sees the reversal; the reason is for staff only.</p>${reversible
+                .map(
+                  (p) =>
+                    `<form method="post" action="${adminPath}/${i.id}/reverse">${fields}${hidden("paymentId", p.id!)}<p>${escape(dayLabel(p.on))} · ${cad(p.amountCents)} · ${p.evidence === null ? "No reference" : escape(p.evidence)}</p><label>Reason<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="reverse" required><span>Reverse this ${cad(p.amountCents)} payment. No money moves; the balance is due again.</span></label><button class="secondary">Reverse this payment</button></form>`,
+                )
+                .join("")}`,
+            )
+          : "",
         more =
-          refund || voiding
-            ? `<details class="action-menu"><summary>More</summary><ul>${refund ? `<li>${link("refund", "Record refund")}</li>` : ""}${voiding ? `<li>${link("void", "Void")}</li>` : ""}</ul></details>`
+          refund || voiding || reversing
+            ? `<details class="action-menu"><summary>More</summary><ul>${refund ? `<li>${link("refund", "Record refund")}</li>` : ""}${reversing ? `<li>${link("reverse", "Reverse a payment")}</li>` : ""}${voiding ? `<li>${link("void", "Void")}</li>` : ""}</ul></details>`
             : "",
         state = i.overdueDays
           ? "Overdue"
@@ -525,11 +547,11 @@ export function mountSimpleInvoiceRoutes(
             : "",
         panels =
           send || payment || more
-            ? `<div class="action-panels">${send}${payment}${refund}${voiding}</div>`
+            ? `<div class="action-panels">${send}${payment}${refund}${reversing}${voiding}</div>`
             : "",
         whats = `<section class="whats-next" aria-labelledby="whats-next"><h2 id="whats-next">What’s next</h2><p>${escape(next.text)}</p>${next.open === "send" ? '<a class="button" href="#send">Send</a>' : next.open === "payment" ? '<a class="button" href="#payment">Record payment</a>' : ""}</section>`,
         // PAGE854-04: only what the page already loads; delivery has no date.
-        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li><li>${simulated ? "Delivery simulated; no email sent" : DELIVERY_EVENT[i.delivery]}</li>${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
+        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li><li>${simulated ? "Delivery simulated; no email sent" : DELIVERY_EVENT[i.delivery]}</li>${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
       // #877 PDFDL-01: the same invoice as a server-built PDF.
       const download = `<p class="invoice-download"><a class="button secondary" href="${adminPath}/${i.id}/pdf" download>Download PDF</a></p>`;
       const html = simpleInvoiceDocument(
@@ -696,6 +718,23 @@ export function mountSimpleInvoiceRoutes(
       amountCents: amount,
       refundedOn: req.body.refundedOn,
       evidence: String(req.body.evidence ?? "").trim(),
+    });
+    return r.kind === "ready"
+      ? res.redirect(303, `${adminPath}/${req.params.id}`)
+      : error(res, r.kind, req.body.operationId, true);
+  });
+  // #859 PAYFIX-01: reverse a staff-recorded receipt that was a mistake.
+  app.post(`${adminPath}/:id/reverse`, async (req, res) => {
+    if (!valid(req, res, ["confirm", "reason", "paymentId"])) return;
+    if (!store) return error(res, "unavailable", undefined, true);
+    if (req.body.confirm !== "reverse")
+      return error(res, "invalid", undefined, true);
+    const r = await store.reversePayment(token(res), {
+      invoiceId: req.params.id,
+      paymentId: req.body.paymentId,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+      reason: req.body.reason,
     });
     return r.kind === "ready"
       ? res.redirect(303, `${adminPath}/${req.params.id}`)

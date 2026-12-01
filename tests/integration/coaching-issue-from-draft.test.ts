@@ -368,7 +368,7 @@ it("TERMS856-46 Download my records includes the reason, without the administrat
       records[key] = [...(records[key] ?? []), ...rows];
     cursor = result.payload.page.nextCursor ?? undefined;
   } while (cursor);
-  expect(version).toBe("local-member-records-v54");
+  expect(version).toBe("local-member-records-v55");
   expect(records.coachingAdminIssues).toEqual([
     { month, reason: REASON, issuedAt: expect.any(Date) },
   ]);

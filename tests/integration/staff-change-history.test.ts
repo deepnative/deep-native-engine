@@ -17,6 +17,7 @@ import {
   changeText,
   type ChangeHistory,
 } from "../../src/staff-change-history.ts";
+import { readInvoiceReconciliation } from "../../src/invoice-reconciliation.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
@@ -1077,4 +1078,202 @@ it("PLANADMIN-03/04/05 a cancelled monthly agreement issues nothing more, keeps 
     "Invented Tom withdrew a course proposal of CAD 10.00 for Invented Agreement. Reason: Invented: duplicate offer",
     "Invented Tom cancelled the monthly course agreement of CAD 10.00 for Invented Agreement from its next invoice. Reason: Invented: course ended",
   ]);
+});
+
+// #859: an administrator reverses a staff-recorded payment made by mistake.
+async function recordPayment(invoiceId: string, amountCents: number) {
+  ready(
+    await invoices.pay(tom.credential, {
+      invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      amountCents,
+      receivedOn: today,
+      evidence: "Invented bank reference",
+    }),
+  );
+  const payments = ready(
+    await invoices.invoice(tom.credential, invoiceId, true),
+  ).payments!;
+  return payments.at(-1)!.id!;
+}
+const reverseInput = async (
+  invoiceId: string,
+  paymentId: string,
+  reason = "Invented: recorded on the wrong invoice",
+) => ({
+  invoiceId,
+  paymentId,
+  expectedRevision: ready(
+    await invoices.invoice(tom.credential, invoiceId, true),
+  ).revision,
+  operationId: randomUUID(),
+  reason,
+});
+
+it("PAYFIX-01/04 a reversed payment reopens the balance, both entries stay, a retry reverses once, and history names the invoice", async () => {
+  const m = await account("Invented Reversed");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const paymentId = await recordPayment(invoiceId, 400);
+  await pool.query("TRUNCATE billing_change_events");
+  const input = await reverseInput(invoiceId, paymentId);
+  ready(await invoices.reversePayment(tom.credential, input));
+  ready(await invoices.reversePayment(tom.credential, input));
+  expect(
+    (
+      await invoices.reversePayment(tom.credential, {
+        ...(await reverseInput(invoiceId, paymentId)),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const staff = ready(await invoices.invoice(tom.credential, invoiceId, true));
+  expect(staff.paidCents).toBe(0);
+  expect(staff.payments).toMatchObject([
+    {
+      id: paymentId,
+      kind: "receipt",
+      amountCents: 400,
+      reverseReason: "Invented: recorded on the wrong invoice",
+    },
+  ]);
+  expect(staff.payments![0]!.reversedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  // The student sees the reversal, never the reason.
+  const own = ready(await invoices.invoice(m.token, invoiceId));
+  expect(own.payments![0]!.reversedOn).toBe(staff.payments![0]!.reversedOn);
+  expect(own.payments![0]!.reverseReason).toBeNull();
+  // The balance is due again: the full amount can be recorded now.
+  await recordPayment(invoiceId, 1000);
+  expect(
+    ready(await invoices.invoice(tom.credential, invoiceId, true)).paidCents,
+  ).toBe(1000);
+  expect((await sentences()).reverse()).toEqual([
+    `Invented Tom reversed a payment of CAD 4.00 from Invented Reversed on invoice ${await linked(invoiceId)} recorded by mistake; no money moved. Reason: Invented: recorded on the wrong invoice`,
+    `Invented Tom recorded a payment of CAD 10.00 from Invented Reversed for invoice ${await linked(invoiceId)}.`,
+  ]);
+  // A student can't reverse; neither can anyone reverse what was refunded.
+  expect(
+    (
+      await invoices.reversePayment(
+        m.token,
+        await reverseInput(invoiceId, paymentId),
+      )
+    ).kind,
+  ).toBe("denied");
+  await expect(
+    pool.query(
+      "UPDATE simple_invoice_payment_reversals SET reason='Rewritten' WHERE payment_id=$1",
+      [paymentId],
+    ),
+  ).rejects.toThrow("Payment reversals are immutable");
+  await expect(
+    pool.query("UPDATE simple_invoices SET paid_cents=0 WHERE id=$1", [
+      invoiceId,
+    ]),
+  ).rejects.toThrow("Recorded invoice totals cannot decrease");
+});
+
+it("PAYFIX-01 funds that were refunded can't be reversed, and a signed test receipt can't be reversed", async () => {
+  const m = await account("Invented Refunded");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const paymentId = await recordPayment(invoiceId, 1000);
+  ready(
+    await invoices.refund(tom.credential, {
+      invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      amountCents: 200,
+      refundedOn: today,
+      evidence: "Invented refund reference",
+    }),
+  );
+  expect(
+    (
+      await invoices.reversePayment(
+        tom.credential,
+        await reverseInput(invoiceId, paymentId),
+      )
+    ).kind,
+  ).toBe("conflict");
+  await expect(
+    pool.query(
+      "INSERT INTO simple_invoice_payment_reversals(payment_id,invoice_id,reason) SELECT id,invoice_id,'x' FROM simple_invoice_payments WHERE invoice_id=$1 AND kind='refund'",
+      [invoiceId],
+    ),
+  ).rejects.toThrow("Only a staff-recorded receipt can be reversed");
+});
+
+it("PAYFIX-02 an invoice whose only payment was reversed can be voided and its coaching month returned and invoiced again", async () => {
+  const m = await account("Invented Coaching Fix");
+  const revision = await coachingInvoice(m.token, m.id);
+  const issued = ready(
+    await invoices.issueCoaching(tom.credential, {
+      ownerId: m.id,
+      month,
+      expectedRevision: revision,
+      taxCents: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const paymentId = await recordPayment(issued.invoiceId, 18000);
+  ready(
+    await invoices.reversePayment(
+      tom.credential,
+      await reverseInput(issued.invoiceId, paymentId),
+    ),
+  );
+  ready(
+    await invoices.voidInvoice(tom.credential, {
+      invoiceId: issued.invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, issued.invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      reason: "Invented: wrong hours",
+    }),
+  );
+  const current = (
+    await pool.query<{ revision: number }>(
+      "SELECT revision FROM coaching_months WHERE owner_id=$1 AND month=$2",
+      [m.id, month],
+    )
+  ).rows[0]!.revision;
+  expect(
+    (
+      await invoices.returnCoaching(tom.credential, {
+        ownerId: m.id,
+        month,
+        expectedRevision: current,
+        operationId: randomUUID(),
+        reason: "Invented: correct the hours",
+      })
+    ).kind,
+  ).toBe("ready");
+});
+
+it("PAYFIX-03 a reversed payment counts as no money received and no refund in reconciliation", async () => {
+  const m = await account("Invented Reconciled");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const before = await readInvoiceReconciliation(pool);
+  const paymentId = await recordPayment(invoiceId, 600);
+  ready(
+    await invoices.reversePayment(
+      tom.credential,
+      await reverseInput(invoiceId, paymentId),
+    ),
+  );
+  const after = await readInvoiceReconciliation(pool);
+  for (const index of [0, 1] as const) {
+    expect(after.groups[index].receiptCents).toBe(
+      before.groups[index].receiptCents,
+    );
+    expect(after.groups[index].refundCents).toBe(
+      before.groups[index].refundCents,
+    );
+  }
+  expect(after.flagged.map((f) => f.id)).not.toContain(invoiceId);
+  expect(after.manual.mismatchCents).toBe(before.manual.mismatchCents);
 });

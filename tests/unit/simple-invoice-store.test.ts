@@ -1261,3 +1261,83 @@ it("PLANADMIN-02 a student can't cancel a proposal that was withdrawn", async ()
     ).kind,
   ).toBe("conflict");
 });
+// #859: an administrator reverses a staff-recorded receipt made by mistake.
+it("PAYFIX-01/04 reverses a receipt once with a reason, reopening the balance and logging it", async () => {
+  const paymentId = "55555555-5555-4555-8555-555555555555";
+  const input = {
+    invoiceId,
+    paymentId,
+    expectedRevision: 1,
+    operationId,
+    reason: "  Wrong invoice  ",
+  };
+  const paid = { ...invoice, paidCents: 400, refundedCents: 0 };
+  const receipt = [{ amountCents: "400", reversed: false }];
+  const reversed = async (options: Parameters<typeof fixture>[0]) => {
+    const f = fixture(options);
+    const r = await f.service.reversePayment(admin, input);
+    const calls = f.query.mock.calls as [string, unknown[]][];
+    const find = (start: string) =>
+      calls.find(([sql]) => sql.startsWith(start))?.[1];
+    return {
+      r,
+      inserted: find("INSERT INTO simple_invoice_payment_reversals"),
+      updated: find("UPDATE simple_invoices SET paid_cents"),
+      logged: find("INSERT INTO billing_change_events"),
+    };
+  };
+  const done = await reversed({ invoice: paid, payments: receipt });
+  expect(done.r).toEqual({ kind: "ready", value: { invoiceId } });
+  expect(done.inserted).toEqual([
+    paymentId,
+    invoiceId,
+    ownerId,
+    "Wrong invoice",
+  ]);
+  expect(done.updated).toEqual([invoiceId, 400]);
+  expect(done.logged).toEqual([
+    ownerId,
+    "payment_reversed",
+    400,
+    invoiceId,
+    "Wrong invoice",
+  ]);
+  for (const options of [
+    { invoice: paid, payments: [{ amountCents: "400", reversed: true }] },
+    { invoice: { ...paid, revision: 2 }, payments: receipt },
+    // Reversing it would leave less paid than was refunded.
+    { invoice: { ...paid, refundedCents: 100 }, payments: receipt },
+  ])
+    expect((await reversed(options)).r.kind).toBe("conflict");
+  expect((await reversed({ invoice: paid, payments: [] })).r.kind).toBe(
+    "not-found",
+  );
+  expect((await reversed({ invoice: null })).r.kind).toBe("not-found");
+  const replay = await reversed({
+    invoice: paid,
+    payments: receipt,
+    receipt: {
+      digest: invoiceDigest({ action: "reverse", input }),
+      result: { invoiceId },
+    },
+  });
+  expect(replay.r.kind).toBe("ready");
+  expect(replay.inserted).toBeUndefined();
+  expect((await reversed({ role: null })).r.kind).toBe("denied");
+  const f = fixture();
+  for (const change of [
+    { invoiceId: "bad" },
+    { paymentId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+    { reason: "" },
+    { reason: "x".repeat(501) },
+  ])
+    expect(
+      (await f.service.reversePayment(admin, { ...input, ...change })).kind,
+    ).toBe("invalid");
+  expect(
+    (await f.service.reversePayment(admin, null as unknown as typeof input))
+      .kind,
+  ).toBe("invalid");
+});

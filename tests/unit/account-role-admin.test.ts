@@ -1052,6 +1052,15 @@ it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows t
     expect(said(action!, { amountCents: null, reason: "Moved" })).toBe(
       `Ada recorded ${what} agreed with Bo. Reason: Moved`,
     );
+  // #859 PAYFIX-04: a reversal names the invoice and shows the reason.
+  expect(
+    said("payment_reversed", { ...invoice, reason: "Wrong invoice" }),
+  ).toBe(
+    `Ada reversed a payment of CAD 120.00 from Bo on invoice ${link} recorded by mistake; no money moved. Reason: Wrong invoice`,
+  );
+  expect(said("payment_reversed")).toBe(
+    "Ada reversed a payment of CAD 120.00 from Bo recorded by mistake; no money moved.",
+  );
   // #869 PLANADMIN-05: an administrator ended a plan, with the reason.
   expect(said("plan_withdrawn", { reason: "Wrong amount" })).toBe(
     "Ada withdrew a course proposal of CAD 120.00 for Bo. Reason: Wrong amount",

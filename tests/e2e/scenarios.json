@@ -3063,6 +3063,15 @@
       "expected": "Withdrawing needs a reason; the page confirms the withdrawal and lists nothing open; the student sees the proposal was withdrawn with the reason and no accept form; cancelling confirms no further monthly invoices; the student sees the cancellation with the reason, the one issued invoice still unpaid, and no Cancel future billing; no sideways scroll; Change history lists both with their reasons",
       "issues": [869],
       "critical": false
+    },
+    {
+      "id": "L346",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, course invoice, payment reference and reason, port0 server; desktop/mobile Chromium",
+      "steps": "PAYFIX-01/04: the student accepts a one-time course invoice; the administrator records the full payment, then opens More, Reverse a payment, and reverses it first without and then with a reason; the student opens the invoice; the administrator opens Change history",
+      "expected": "Reversing needs a reason; the timeline lists the reversal with its reason and Record payment is offered again; the student's payment record lists the receipt and Payment reversed (recorded by mistake; no money moved) with the full balance due and no reason; no sideways scroll; Change history lists the reversal with its reason",
+      "issues": [859],
+      "critical": false
     }
   ],
   "fullMvp": [

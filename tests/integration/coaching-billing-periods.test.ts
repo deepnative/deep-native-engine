@@ -579,7 +579,7 @@ it("PERIOD832-09 Download my records carries period dates and the billing-period
       records[key] = [...(records[key] ?? []), ...list];
     cursor = result.payload.page.nextCursor ?? undefined;
   } while (cursor);
-  expect(version).toBe("local-member-records-v54");
+  expect(version).toBe("local-member-records-v55");
   expect(records.coachingMonths).toMatchObject([
     { month: m.ended, periodStart: day(-20), periodEnd: day(-7), minutes: 600 },
   ]);

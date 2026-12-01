@@ -26,7 +26,8 @@ export type BillingChangeAction =
   | "monthly_plan_cancelled"
   | "one_time_plan_cancelled"
   | "plan_withdrawn"
-  | "agreement_cancelled";
+  | "agreement_cancelled"
+  | "payment_reversed";
 export type BillingChange = {
   memberId: string;
   month?: string;
@@ -250,6 +251,8 @@ export function changeText(entry: ChangeEntry) {
       : `issued ${person} an invoice${named} for their coaching terms${money(entry.amountCents)}`,
     "billing:monthly_invoice_issued": `issued ${person} a monthly invoice${named}${money(entry.amountCents)}`,
     "billing:payment_recorded": `recorded a payment${money(entry.amountCents)} from ${person}${entry.invoiceNumber ? ` for ${invoice}` : ""}`,
+    // #859 PAYFIX-04: a mistaken receipt undone; no money moved.
+    "billing:payment_reversed": `reversed a payment${money(entry.amountCents)} from ${person}${named ? ` on ${invoice}` : ""} recorded by mistake; no money moved`,
     "billing:payment_refunded": `recorded a refund${money(entry.amountCents)} to ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}`,
     "billing:test_payment_received": `recorded a simulated test payment${money(entry.amountCents)} for ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}; no money moved`,
     "billing:test_payment_failed": `recorded a simulated failed test payment${money(entry.amountCents)} for ${person}${entry.invoiceNumber ? ` on ${invoice}` : ""}; no money moved`,
@@ -298,5 +301,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, and recording payments and refunds. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

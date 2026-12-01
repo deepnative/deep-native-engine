@@ -159,7 +159,13 @@ export type SampleService =
   | { state: "ready" | "withdrawn"; since: string };
 /** Staff-entered or a signed test event. Never a payment-provider confirmation. */
 export interface InvoicePaymentEvent {
+  /** #859: the entry, so a staff-recorded receipt can be reversed by it. */
+  id?: string;
   kind: "receipt" | "refund" | "failure" | "held";
+  /** #859 PAYFIX-01: when a mistaken receipt was reversed. */
+  reversedOn?: string | null;
+  /** #859: why, for staff only; never read for the student. */
+  reverseReason?: string | null;
   amountCents: number;
   on: string;
   evidence: string | null;
@@ -2343,7 +2349,9 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         operationId: string;
         reason: string;
       },
-    ): Promise<InvoiceResult<{ ownerId: string; state: "withdrawn" | "cancelled" }>> {
+    ): Promise<
+      InvoiceResult<{ ownerId: string; state: "withdrawn" | "cancelled" }>
+    > {
       if (
         !input ||
         !invoiceUuid(input.planId) ||
@@ -2412,13 +2420,16 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (!row) return fail("not-found");
         const payments = (
           await tx.query<InvoicePaymentEvent>(
-            `SELECT p.kind,p.amount_cents AS "amountCents",to_char(p.received_on,'YYYY-MM-DD') AS "on",
+            `SELECT p.id,p.kind,p.amount_cents AS "amountCents",to_char(p.received_on,'YYYY-MM-DD') AS "on",
                     p.evidence_reference AS evidence,p.verification,
+                    to_char(r.reversed_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "reversedOn",
+                    CASE WHEN $2::boolean THEN r.reason END AS "reverseReason",
                     CASE WHEN NOT $2::boolean THEN NULL
                          WHEN p.verification='signed_test_event' THEN 'Signed test event'
                          WHEN p.actor_id IS NULL THEN 'Removed staff account'
                          ELSE 'Staff account '||left(p.actor_id::text,8) END AS "recordedBy"
-             FROM simple_invoice_payments p WHERE p.invoice_id=$1
+             FROM simple_invoice_payments p LEFT JOIN simple_invoice_payment_reversals r ON r.payment_id=p.id
+             WHERE p.invoice_id=$1
                AND NOT (p.kind='held' AND EXISTS(SELECT 1 FROM simple_invoice_payments a
                  WHERE a.provider_event_id=p.provider_event_id AND a.kind='refund'))
              ORDER BY p.received_on,p.recorded_at,p.id`,
@@ -2465,6 +2476,86 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             ...(service ? { service } : {}),
           },
         };
+      });
+    },
+    /**
+     * #859 PAYFIX-01: an administrator reverses a staff-recorded receipt that
+     * was a mistake, with a reason. The balance is due again; the receipt and
+     * its reversal both stay. Funds already refunded can't be reversed.
+     */
+    async reversePayment(
+      token: string,
+      input: {
+        invoiceId: string;
+        paymentId: string;
+        expectedRevision: number;
+        operationId: string;
+        reason: string;
+      },
+    ): Promise<InvoiceResult<{ invoiceId: string }>> {
+      if (
+        !input ||
+        !invoiceUuid(input.invoiceId) ||
+        !invoiceUuid(input.paymentId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceText(input.reason, 500)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "reverse", input }),
+          previous = await replay<{ invoiceId: string }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        const row = (
+          await tx.query<StoredInvoice>(
+            `SELECT ${invoiceColumns} FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+            [input.invoiceId],
+          )
+        ).rows[0];
+        if (!row) return fail("not-found");
+        const invoice = decodeInvoice(row);
+        const payment = (
+          await tx.query<{ amountCents: string; reversed: boolean }>(
+            `SELECT p.amount_cents AS "amountCents",
+               EXISTS(SELECT 1 FROM simple_invoice_payment_reversals r WHERE r.payment_id=p.id) AS reversed
+             FROM simple_invoice_payments p
+             WHERE p.id=$1 AND p.invoice_id=$2 AND p.kind='receipt' AND p.verification='manual_unverified'`,
+            [input.paymentId, invoice.id],
+          )
+        ).rows[0];
+        if (!payment) return fail("not-found");
+        const amount = Number(payment.amountCents);
+        if (
+          payment.reversed ||
+          invoice.revision !== input.expectedRevision ||
+          invoice.paidCents - amount < invoice.refundedCents!
+        )
+          return fail("conflict");
+        const reason = input.reason.trim();
+        await tx.query(
+          "INSERT INTO simple_invoice_payment_reversals(payment_id,invoice_id,actor_id,reason) VALUES($1,$2,$3,$4)",
+          [input.paymentId, invoice.id, actor, reason],
+        );
+        await tx.query(
+          "UPDATE simple_invoices SET paid_cents=paid_cents-$2,revision=revision+1 WHERE id=$1",
+          [invoice.id, amount],
+        );
+        await logInvoiceChange(
+          tx,
+          actor,
+          "payment_reversed",
+          invoice.id,
+          amount,
+          reason,
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          invoiceId: invoice.id,
+        });
       });
     },
     async pay(

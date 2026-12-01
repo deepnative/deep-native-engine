@@ -13,6 +13,8 @@ import type {
 import { taxRate } from "./simple-invoice-values.ts";
 import {
   entryLabel,
+  REVERSED_ENTRY,
+  REVERSED_NOTE,
   FROM_DRAFT,
   PAYMENT_TERMS,
   type SimpleInvoiceDocument,
@@ -230,13 +232,22 @@ export function invoicePdf(
         bold,
       );
     record(["Date", "Entry", "Reference", "Amount"], true);
-    for (const p of payments)
+    for (const p of payments) {
       record([
         p.on,
         entryLabel(p),
         p.evidence ?? "Not recorded",
         `${p.kind === "refund" ? "-" : ""}${money(p.amountCents)}`,
       ]);
+      // #859 PAYFIX-01: the reversal of a receipt recorded by mistake.
+      if (p.reversedOn)
+        record([
+          p.reversedOn,
+          REVERSED_ENTRY,
+          REVERSED_NOTE,
+          `-${money(p.amountCents)}`,
+        ]);
+    }
     if (payments.some((p) => p.verification === "manual_unverified"))
       para("Recorded manually by staff when the offline payment was received.");
     if (payments.some((p) => p.verification === "signed_test_event"))

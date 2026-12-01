@@ -2239,3 +2239,135 @@ it("PLANADMIN-02/03 the student sees a withdrawn proposal or a cancelled agreeme
   expect(main).not.toContain("Accept courses and create invoice");
   expect(main).not.toContain("Cancel future billing");
 });
+// #859: reverse a staff-recorded receipt made by mistake.
+it("PAYFIX-01 offers Reverse this payment for each staff receipt that can be reversed, and lists a reversal", async () => {
+  const paymentId = "55555555-5555-4555-8555-555555555555";
+  const receipt = {
+    id: paymentId,
+    kind: "receipt",
+    amountCents: 400,
+    on: "2026-11-02",
+    evidence: "Invented <transfer>",
+    verification: "manual_unverified",
+  };
+  const page = await adminPage({
+    ...invoice,
+    paidCents: 700,
+    refundedCents: 300,
+    document: { ...doc, paidCents: 700, refundedCents: 300 },
+    payments: [
+      receipt,
+      // Reversing this one would leave less paid than was refunded.
+      {
+        ...receipt,
+        id: "66666666-6666-4666-8666-666666666666",
+        amountCents: 500,
+        evidence: null,
+      },
+      {
+        ...receipt,
+        id: "77777777-7777-4777-8777-777777777777",
+        verification: "signed_test_event",
+      },
+      {
+        ...receipt,
+        id: "88888888-8888-4888-8888-888888888888",
+        kind: "refund",
+        amountCents: 300,
+      },
+    ],
+  });
+  expect(page).toContain(
+    '<li><a class="action" href="#reverse">Reverse a payment</a></li>',
+  );
+  const panel = page.match(/<section id="reverse"[\s\S]*?<\/section>/)![0];
+  expect(panel.match(/<form/g)).toHaveLength(1);
+  for (const text of [
+    "Reverse a payment recorded by mistake",
+    "It moves no money and is not a refund.",
+    "The student sees the reversal; the reason is for staff only.",
+    `action="${admin}/${id}/reverse"`,
+    `name="paymentId" value="${paymentId}"`,
+    "2 Nov 2026 · CAD 4.00 · Invented &lt;transfer&gt;",
+    "Reverse this CAD 4.00 payment. No money moves; the balance is due again.",
+    '<button class="secondary">Reverse this payment</button>',
+  ])
+    expect(panel).toContain(text);
+  const after = await adminPage({
+    ...invoice,
+    paidCents: 0,
+    payments: [
+      {
+        ...receipt,
+        evidence: null,
+        reversedOn: "2026-11-03",
+        reverseReason: "Wrong <invoice>",
+      },
+    ],
+  });
+  expect(after).not.toContain('id="reverse"');
+  expect(after).toContain(
+    "<li>3 Nov 2026 · Payment reversed · CAD 4.00 · Reason: Wrong &lt;invoice&gt;</li>",
+  );
+  expect(after).toContain(
+    "<tr><td>2026-11-03</td><td>Payment reversed</td><td>Recorded by mistake; no money moved</td><td></td><td>−CAD 4.00</td></tr>",
+  );
+  const noReason = await adminPage({
+    ...invoice,
+    payments: [{ ...receipt, reversedOn: "2026-11-03", reverseReason: null }],
+  });
+  expect(noReason).toContain("· Payment reversed · CAD 4.00 · Reason: </li>");
+});
+it("PAYFIX-01 the student sees the reversal but not the reason", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValueOnce(
+    ready({
+      ...invoice,
+      payments: [
+        {
+          id,
+          kind: "receipt",
+          amountCents: 400,
+          on: "2026-11-02",
+          evidence: "Invented transfer",
+          verification: "manual_unverified",
+          reversedOn: "2026-11-03",
+        },
+      ],
+    }),
+  );
+  const page = mainHtml((await f.get(`${base}/invoices/${id}`)).text);
+  expect(page).toContain(
+    "<tr><td>2026-11-03</td><td>Payment reversed</td><td>Recorded by mistake; no money moved</td><td>−CAD 4.00</td></tr>",
+  );
+  expect(page).not.toContain("Reason");
+});
+it("PAYFIX-01 reverses through the store and refuses a missing confirmation or a stale form", async () => {
+  const f = fixture();
+  (f.service as Record<string, unknown>).reversePayment = vi
+    .fn()
+    .mockResolvedValueOnce(ready({ invoiceId: id }))
+    .mockResolvedValueOnce({ kind: "conflict" });
+  const fields = { paymentId: id, reason: "Wrong invoice", confirm: "reverse" };
+  const r = await f.post(`${admin}/${id}/reverse`, fields);
+  expect(r.status).toBe(303);
+  expect(r.headers.location).toBe(`${admin}/${id}`);
+  expect(
+    (f.service as unknown as { reversePayment: ReturnType<typeof vi.fn> })
+      .reversePayment,
+  ).toHaveBeenCalledWith(token, {
+    invoiceId: id,
+    paymentId: id,
+    expectedRevision: 1,
+    operationId: expect.any(String),
+    reason: "Wrong invoice",
+  });
+  expect((await f.post(`${admin}/${id}/reverse`, fields)).status).toBe(409);
+  expect(
+    (await f.post(`${admin}/${id}/reverse`, { ...fields, confirm: "no" }))
+      .status,
+  ).toBe(422);
+  expect(
+    (await fixture(true).post(`${admin}/${id}/reverse`, fields)).status,
+  ).toBe(503);
+});

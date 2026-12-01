@@ -548,10 +548,13 @@ const sections = {
     "u.session_id",
   ),
   // v37 appends MANPAY-08: the member's own manual invoice events, without the staff actor.
+  // v55 adds #859: when a receipt recorded by mistake was reversed; never
+  // the staff reason or who reversed it.
   invoicePayments: section(
     `p.id,p.invoice_id AS "invoiceId",p.kind,p.amount_cents AS "amountCents",
     to_char(p.received_on,'YYYY-MM-DD') AS "on",p.evidence_reference AS evidence,
-    p.verification,p.recorded_at AS "recordedAt"`,
+    p.verification,p.recorded_at AS "recordedAt",
+    (SELECT r.reversed_at FROM simple_invoice_payment_reversals r WHERE r.payment_id=p.id) AS "reversedAt"`,
     "simple_invoice_payments p JOIN simple_invoices i ON i.id=p.invoice_id WHERE i.owner_id=$1",
     "p.id",
     true,
@@ -786,7 +789,7 @@ type Cursor = [
 ];
 export interface MemberExportPayload {
   kind: "ready";
-  version: "local-member-records-v54";
+  version: "local-member-records-v55";
   profile: Record<string, unknown>;
   records: Record<string, Record<string, unknown>[]>;
   testUnitHistory: {
@@ -920,7 +923,7 @@ export function memberExportStore(
         );
         const payload: MemberExportPayload = {
           kind: "ready",
-          version: "local-member-records-v54",
+          version: "local-member-records-v55",
           profile: owner.rows[0],
           records,
           testUnitHistory: {

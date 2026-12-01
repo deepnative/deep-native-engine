@@ -70,6 +70,19 @@ Owner direction of 30 November 2026. **Invoices → More actions → Course prop
 
 Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L345 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 146.
 
+## Reverse a payment recorded by mistake — #859
+
+Owner decision of 30 November 2026. On an invoice, **More → Reverse a payment** lists each staff-recorded receipt that can be reversed, each with a required **Reason** and the confirmation.
+
+- The balance is due again; the receipt and its reversal both stay in the payment record, the timeline and the PDF. No money moves, and it is not a refund.
+- The student sees "Payment reversed — Recorded by mistake; no money moved", but not the reason. Download my records (export v55) includes when it was reversed.
+- A receipt is reversed once. Signed test events can't be reversed, and neither can funds that cover a recorded refund.
+- With nothing paid, the invoice can be voided and a coaching month returned and invoiced again.
+- Invoice and cash reconciliation counts a reversed receipt as no money received and no refund. Change history lists it with the invoice number and reason.
+- Issued invoices are not edited: changing a due date or terms means void and reissue.
+
+Scenarios PAYFIX-01..04: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/simple-invoice-pdf.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L346 (`tests/e2e/payment-reversal.spec.ts`, desktop and Pixel 7). Migration 147.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.
