@@ -324,3 +324,22 @@ it("PDFDL-06 the PDF prints the payment instructions exactly as the invoice hold
     ),
   ).toContain(`Offline payment ${sample}`);
 });
+it("PAYFIX-01 a reversed receipt is followed by its reversal in the PDF's payment record", async () => {
+  const text = pdfText(
+    await invoicePdf(course, [
+      {
+        kind: "receipt",
+        amountCents: 4000,
+        on: "2026-11-20",
+        evidence: "Invented e-Transfer",
+        verification: "manual_unverified",
+        reversedOn: "2026-11-21",
+        reverseReason: "Staff-only invented reason",
+      },
+    ]),
+  );
+  expect(text).toContain("Payment reversed");
+  expect(text).toContain("Recorded by mistake; no money moved");
+  expect(text).toContain("-CAD 40.00");
+  expect(text).not.toContain("Staff-only invented reason");
+});

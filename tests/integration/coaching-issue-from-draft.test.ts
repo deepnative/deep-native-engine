@@ -188,7 +188,8 @@ it("TERMS856-40 an administrator issues an ended draft month; the invoice says s
         [m.id],
       )
     ).rows.map((r) => r.action),
-  ).toEqual(["rate_set", "issued_from_draft", "coaching_invoice_issued"]);
+    // #873: logged once the invoice exists, so the entry can name it.
+  ).toEqual(["rate_set", "coaching_invoice_issued", "issued_from_draft"]);
   // A retried submit returns the same invoice and uses no second number.
   const replay = input(m);
   const other = await drafted();
@@ -370,7 +371,7 @@ it("TERMS856-46 Download my records includes the reason, without the administrat
       records[key] = [...(records[key] ?? []), ...rows];
     cursor = result.payload.page.nextCursor ?? undefined;
   } while (cursor);
-  expect(version).toBe("local-member-records-v53");
+  expect(version).toBe("local-member-records-v55");
   expect(records.coachingAdminIssues).toEqual([
     { month, reason: REASON, issuedAt: expect.any(Date) },
   ]);

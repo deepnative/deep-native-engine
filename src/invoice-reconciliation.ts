@@ -285,13 +285,16 @@ const factsSql = `SELECT i.id,COALESCE(i.document->>'number','') AS number,i.sam
      COALESCE(sum(p.amount_cents) FILTER (WHERE p.kind='refund' AND p.verification<>'manual_unverified'),0) AS simulated_refund_cents,
      to_char(min(p.received_on) FILTER (WHERE p.kind='receipt'),'YYYY-MM-DD') AS first_receipt,
      to_char(min(p.received_on) FILTER (WHERE p.kind='refund'),'YYYY-MM-DD') AS first_refund,
+     -- #871: late means recorded in a later Toronto month than received.
      count(*) FILTER (WHERE p.kind IN ('receipt','refund') AND to_char(p.recorded_at AT TIME ZONE 'America/Toronto','YYYY-MM')>to_char(p.received_on,'YYYY-MM'))::integer AS late_events,
      COALESCE(sum(p.amount_cents) FILTER (WHERE p.kind IN ('receipt','refund') AND to_char(p.recorded_at AT TIME ZONE 'America/Toronto','YYYY-MM')>to_char(p.received_on,'YYYY-MM')),0) AS late_cents,
      count(*) FILTER (WHERE p.kind='held' AND NOT EXISTS(
        SELECT 1 FROM simple_invoice_payments a
        WHERE a.provider_event_id=p.provider_event_id AND a.kind IN ('receipt','refund')
      ))::integer AS held_events
+   -- #859 PAYFIX-03: a reversed receipt is no money received and no refund.
    FROM simple_invoice_payments p WHERE p.invoice_id=i.id
+     AND NOT EXISTS(SELECT 1 FROM simple_invoice_payment_reversals r WHERE r.payment_id=p.id)
  ) e`;
 // Staff change history names a member, not an invoice, so it compares per member.
 // Signed test events have no staff actor and never belong in this comparison.
@@ -300,13 +303,15 @@ const manualSql = `WITH recorded AS (
      COALESCE(sum(p.amount_cents) FILTER (WHERE p.kind='receipt'),0) AS receipts,
      COALESCE(sum(p.amount_cents) FILTER (WHERE p.kind='refund'),0) AS refunds
    FROM simple_invoices i JOIN simple_invoice_payments p ON p.invoice_id=i.id AND p.verification='manual_unverified'
+     AND NOT EXISTS(SELECT 1 FROM simple_invoice_payment_reversals r WHERE r.payment_id=p.id)
    WHERE i.owner_id IS NOT NULL GROUP BY i.owner_id
  ),history AS (
    SELECT h.member_id,
-     COALESCE(sum(h.amount_cents) FILTER (WHERE h.action='payment_recorded'),0) AS receipts,
+     COALESCE(sum(h.amount_cents) FILTER (WHERE h.action='payment_recorded'),0)
+       -COALESCE(sum(h.amount_cents) FILTER (WHERE h.action='payment_reversed'),0) AS receipts,
      COALESCE(sum(h.amount_cents) FILTER (WHERE h.action='payment_refunded'),0) AS refunds
    FROM billing_change_events h
-   WHERE h.action IN ('payment_recorded','payment_refunded')
+   WHERE h.action IN ('payment_recorded','payment_refunded','payment_reversed')
      AND h.member_id IN (SELECT owner_id FROM simple_invoices WHERE owner_id IS NOT NULL)
    GROUP BY h.member_id
  ),compared AS (

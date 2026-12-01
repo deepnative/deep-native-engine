@@ -200,13 +200,17 @@ it("MANPAY-01/03 keeps the actor, evidence and unverified status and shows the m
   expect(own.text).not.toContain("Staff account");
   expect(own.text).not.toContain(stored[0]!.actor_id!);
   const detail = ready(await invoices.invoice(i.token, i.invoiceId));
+  // #859: the entry's id and any reversal; never the staff reason here.
   expect(detail.payments).toEqual([
     {
+      id: expect.any(String),
       kind: "receipt",
       amountCents: 1000,
       on: today,
       evidence: "Interac invented-1",
       verification: "manual_unverified",
+      reversedOn: null,
+      reverseReason: null,
     },
   ]);
 });

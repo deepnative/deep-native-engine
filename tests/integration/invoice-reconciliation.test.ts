@@ -156,7 +156,7 @@ beforeAll(async () => {
       // Dates as the product reads them (#871): a proposal can be accepted
       // until its start date in UTC, and a payment can't be dated after today
       // in Toronto. A payment dated in the previous Toronto month is always
-      // recorded in a later UTC month, so it is late at any hour.
+      // recorded in a later Toronto month, so it is late at any hour.
       `SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today,
               to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS "startsOn",
               to_char(date_trunc('month',toronto_today())-interval '1 day','YYYY-MM-DD') AS "lastMonth"`,

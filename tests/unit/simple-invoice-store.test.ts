@@ -79,6 +79,8 @@ const summary = {
 };
 const invoice: StoredInvoice = {
   id: invoiceId,
+  // #875: a current student's invoice; a deleted account's has none.
+  ownerId,
   document: {
     number: "DN-invented",
     issuedOn: "2026-10-31",
@@ -161,6 +163,8 @@ function fixture(
     replaced?: string | null;
     /** #881: the student is archived. */
     archived?: boolean;
+    /** #869: plans an administrator can still end. */
+    openPlans?: unknown[];
   } = {},
 ) {
   const result = (rows: unknown[], rowCount = rows.length) => ({
@@ -229,6 +233,8 @@ function fixture(
       return result(options.payments ?? []);
     if (sql.includes("FROM sample_service_states"))
       return result(options.services ?? []);
+    if (sql.includes("FROM simple_invoice_plans p JOIN learners"))
+      return result(options.openPlans ?? []);
     if (sql.includes("FROM simple_invoice_plans b"))
       return result(options.due ? [{ id: planId, owner_id: ownerId }] : []);
     if (sql.startsWith("SELECT 1 FROM simple_invoice_plans"))
@@ -778,8 +784,11 @@ it("INVOICELIST-01 reads each issued invoice with who it is for, its money and i
   expect(sql).toContain(
     "COALESCE(l.display_name,i.document->>'billedTo') AS student",
   );
-  expect(sql).toContain("ORDER BY i.created_at DESC LIMIT 100");
-  expect(values).toEqual([null]);
+  // #871 INVLIST-01: 100 a page, in a stable order.
+  expect(sql).toContain(
+    "ORDER BY i.created_at DESC,i.id DESC LIMIT 100 OFFSET $2",
+  );
+  expect(values).toEqual([null, 0]);
   await f.service.adminOverview(admin, ownerId);
   expect(
     f.query.mock.calls.some(
@@ -867,7 +876,7 @@ it("MANPAY-05 records a refund only within unrefunded funds and valid dates, onc
     f.query.mock.calls.find(([sql]) =>
       sql.startsWith("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual([ownerId, "payment_refunded", 100, invoiceId]);
+  ).toEqual([ownerId, "payment_refunded", 100, invoiceId, null]);
   for (const options of [
     { invoice: { ...paidInvoice, revision: 2 } },
     { invoice: { ...paidInvoice, refundedCents: 1100 } },
@@ -1144,4 +1153,230 @@ it("ARCH881-02 an archived student is offered no plan, accepts none, and gets no
   ).toContain(
     "AND NOT EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=b.owner_id)",
   );
+});
+
+// #869: an administrator withdraws an offer or cancels a monthly agreement.
+it("PLANADMIN-01/03/05 withdraws an offer or cancels a monthly agreement once, with a logged reason", async () => {
+  const input = {
+    planId,
+    operationId,
+    expectedRevision: 1,
+    reason: "  Wrong amount  ",
+  };
+  const ended = async (options: Parameters<typeof fixture>[0]) => {
+    const f = fixture(options);
+    const r = await f.service.endPlan(admin, input);
+    const calls = f.query.mock.calls as [string, unknown[]][];
+    return {
+      r,
+      update: calls.find(([sql]) =>
+        sql.startsWith("UPDATE simple_invoice_plans"),
+      )?.[1],
+      logged: calls.find(([sql]) =>
+        sql.startsWith("INSERT INTO billing_change_events"),
+      )?.[1],
+    };
+  };
+  const offer = await ended({});
+  expect(offer.r).toEqual({
+    kind: "ready",
+    value: { ownerId, state: "withdrawn" },
+  });
+  expect(offer.update).toEqual([planId, "withdrawn", ownerId, "Wrong amount"]);
+  expect(offer.logged).toEqual([
+    ownerId,
+    "plan_withdrawn",
+    ownerId,
+    null,
+    1100,
+    null,
+    "Wrong amount",
+  ]);
+  const monthly = await ended({ plan: { ...plan, state: "active" } });
+  expect(monthly.r).toEqual({
+    kind: "ready",
+    value: { ownerId, state: "cancelled" },
+  });
+  expect(monthly.logged![1]).toBe("agreement_cancelled");
+  for (const options of [
+    {
+      plan: {
+        ...plan,
+        state: "active" as const,
+        terms: { ...terms, cadence: "one_time" as const },
+      },
+    },
+    { plan: { ...plan, state: "cancelled" as const } },
+    { plan: { ...plan, state: "withdrawn" as const } },
+    { plan: { ...plan, revision: 2 } },
+  ])
+    expect((await ended(options)).r.kind).toBe("conflict");
+  expect((await ended({ plan: null })).r.kind).toBe("not-found");
+  // A replay answers from its first result and changes nothing.
+  const replayed = await ended({
+    receipt: {
+      digest: invoiceDigest({ action: "end-plan", input }),
+      result: { ownerId, state: "withdrawn" },
+    },
+  });
+  expect(replayed.r.kind).toBe("ready");
+  expect(replayed.update).toBeUndefined();
+  expect(replayed.logged).toBeUndefined();
+  expect((await ended({ role: null })).r.kind).toBe("denied");
+  const f = fixture();
+  for (const change of [
+    { planId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+    { reason: " " },
+    { reason: "x".repeat(501) },
+  ])
+    expect((await f.service.endPlan(admin, { ...input, ...change })).kind).toBe(
+      "invalid",
+    );
+  expect(
+    (await f.service.endPlan(admin, null as unknown as typeof input)).kind,
+  ).toBe("invalid");
+});
+it("PLANADMIN-01/03 lists the plans an administrator can still end, with their totals", async () => {
+  const f = fixture({
+    openPlans: [
+      {
+        id: planId,
+        state: "offered",
+        revision: 1,
+        cadence: "monthly",
+        startsOn: "2026-10-31",
+        student: "Invented student",
+        terms,
+      },
+    ],
+  });
+  const r = await f.service.adminOverview(admin);
+  if (r.kind !== "ready") throw Error(r.kind);
+  expect(r.value.openPlans).toEqual([
+    {
+      id: planId,
+      state: "offered",
+      revision: 1,
+      cadence: "monthly",
+      startsOn: "2026-10-31",
+      student: "Invented student",
+      totalCents: 1100,
+    },
+  ]);
+});
+it("PLANADMIN-02 a student can't cancel a proposal that was withdrawn", async () => {
+  expect(
+    (
+      await fixture({ plan: { ...plan, state: "withdrawn" } }).service.cancel(
+        member,
+        { planId, operationId, expectedRevision: 1 },
+      )
+    ).kind,
+  ).toBe("conflict");
+});
+// #859: an administrator reverses a staff-recorded receipt made by mistake.
+it("PAYFIX-01/04 reverses a receipt once with a reason, reopening the balance and logging it", async () => {
+  const paymentId = "55555555-5555-4555-8555-555555555555";
+  const input = {
+    invoiceId,
+    paymentId,
+    expectedRevision: 1,
+    operationId,
+    reason: "  Wrong invoice  ",
+  };
+  const paid = { ...invoice, paidCents: 400, refundedCents: 0 };
+  const receipt = [{ amountCents: "400", reversed: false }];
+  const reversed = async (options: Parameters<typeof fixture>[0]) => {
+    const f = fixture(options);
+    const r = await f.service.reversePayment(admin, input);
+    const calls = f.query.mock.calls as [string, unknown[]][];
+    const find = (start: string) =>
+      calls.find(([sql]) => sql.startsWith(start))?.[1];
+    return {
+      r,
+      inserted: find("INSERT INTO simple_invoice_payment_reversals"),
+      updated: find("UPDATE simple_invoices SET paid_cents"),
+      logged: find("INSERT INTO billing_change_events"),
+    };
+  };
+  const done = await reversed({ invoice: paid, payments: receipt });
+  expect(done.r).toEqual({ kind: "ready", value: { invoiceId } });
+  expect(done.inserted).toEqual([
+    paymentId,
+    invoiceId,
+    ownerId,
+    "Wrong invoice",
+  ]);
+  expect(done.updated).toEqual([invoiceId, 400]);
+  expect(done.logged).toEqual([
+    ownerId,
+    "payment_reversed",
+    400,
+    invoiceId,
+    "Wrong invoice",
+  ]);
+  for (const options of [
+    { invoice: paid, payments: [{ amountCents: "400", reversed: true }] },
+    { invoice: { ...paid, revision: 2 }, payments: receipt },
+    // Reversing it would leave less paid than was refunded.
+    { invoice: { ...paid, refundedCents: 100 }, payments: receipt },
+  ])
+    expect((await reversed(options)).r.kind).toBe("conflict");
+  expect((await reversed({ invoice: paid, payments: [] })).r.kind).toBe(
+    "not-found",
+  );
+  expect((await reversed({ invoice: null })).r.kind).toBe("not-found");
+  const replay = await reversed({
+    invoice: paid,
+    payments: receipt,
+    receipt: {
+      digest: invoiceDigest({ action: "reverse", input }),
+      result: { invoiceId },
+    },
+  });
+  expect(replay.r.kind).toBe("ready");
+  expect(replay.inserted).toBeUndefined();
+  expect((await reversed({ role: null })).r.kind).toBe("denied");
+  const f = fixture();
+  for (const change of [
+    { invoiceId: "bad" },
+    { paymentId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+    { reason: "" },
+    { reason: "x".repeat(501) },
+  ])
+    expect(
+      (await f.service.reversePayment(admin, { ...input, ...change })).kind,
+    ).toBe("invalid");
+  expect(
+    (await f.service.reversePayment(admin, null as unknown as typeof input))
+      .kind,
+  ).toBe("invalid");
+});
+// #875 DELINV-02: a deleted student's kept invoice is never emailed.
+it("DELINV-02 refuses to claim an email for an invoice whose account was deleted", async () => {
+  const f = fixture({ invoice: { ...emailed, ownerId: null } });
+  expect((await f.service.claimEmail(admin, action)).kind).toBe("conflict");
+  expect(
+    f.query.mock.calls.some(([sql]) =>
+      String(sql).startsWith("UPDATE simple_invoices SET delivery"),
+    ),
+  ).toBe(false);
+});
+it("INVLIST-01 reads the chosen page of invoices and refuses an impossible page", async () => {
+  const f = fixture();
+  expect((await f.service.adminOverview(admin, undefined, "all", 3)).kind).toBe(
+    "ready",
+  );
+  const [, values] = (f.query.mock.calls as [string, unknown[]][]).find(
+    ([sql]) => sql.startsWith("SELECT i.id,i.revision,i.delivery"),
+  )!;
+  expect(values).toEqual([null, 200]);
+  for (const page of [0, -1, 1.5, 100001])
+    expect(
+      (await f.service.adminOverview(admin, undefined, "all", page)).kind,
+    ).toBe("invalid");
 });

@@ -151,7 +151,7 @@ beforeAll(async () => {
   admin = await staff();
   today = (
     await pool.query<{ today: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
+      "SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today",
     )
   ).rows[0]!.today;
   month = today.slice(0, 7);
@@ -579,7 +579,7 @@ it("PERIOD832-09 Download my records carries period dates and the billing-period
       records[key] = [...(records[key] ?? []), ...list];
     cursor = result.payload.page.nextCursor ?? undefined;
   } while (cursor);
-  expect(version).toBe("local-member-records-v53");
+  expect(version).toBe("local-member-records-v55");
   expect(records.coachingMonths).toMatchObject([
     { month: m.ended, periodStart: day(-20), periodEnd: day(-7), minutes: 600 },
   ]);

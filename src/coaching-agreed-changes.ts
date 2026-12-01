@@ -13,6 +13,7 @@ import {
 } from "./simple-invoice-values.ts";
 import type { PracticeTransaction } from "./practice-session-lifetime.ts";
 import { escape } from "./views.ts";
+import { logBillingChange } from "./staff-change-history.ts";
 import { SERVICE_CONTACT } from "./demo-terms.ts";
 
 // #94 under the owner's 9 and 10 November 2026 decisions: there are no
@@ -144,6 +145,11 @@ export function coachingAgreedChangesStore(pool: Pool) {
               digest,
             ],
           );
+          // #873 HISTORY-01/03: the kind of change and its reason.
+          await logBillingChange(tx, actor, `agreed_${values.kind}`, {
+            memberId: input.ownerId,
+            reason: values.reason,
+          });
           return { kind: "ready", value: { id } };
         },
       );

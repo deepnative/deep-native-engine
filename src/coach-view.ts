@@ -54,7 +54,8 @@ export function coachViewStore(pool: Pool): CoachView {
         return { kind: "invalid" };
       try {
         const coach = await pool.query<{ today: string; assigned: number }>(
-          `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS today,
+          // #871: the coaching pages' Toronto month.
+          `SELECT to_char(toronto_today(),'YYYY-MM') AS today,
                   (SELECT count(DISTINCT a.learner_id)::integer FROM coach_assignments a
                      JOIN member_email_identities e ON e.email_hash=a.coach_email_hash
                     WHERE e.principal_id=p.id AND a.learner_id<>p.id) AS assigned

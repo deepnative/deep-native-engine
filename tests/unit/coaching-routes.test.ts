@@ -1,7 +1,10 @@
 import express from "express";
 import request from "supertest";
 import { expect, it, vi } from "vitest";
-import { mountCoachingRoutes } from "../../src/coaching-routes.ts";
+import {
+  coachingStatus,
+  mountCoachingRoutes,
+} from "../../src/coaching-routes.ts";
 import { csrf } from "../../src/session.ts";
 import type { SimpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { withLoopback } from "../support/loopback-server.ts";
@@ -3663,6 +3666,24 @@ it("ARCH881-02 an archived student's coaching package page keeps its records and
   const open = (await f.get(`/operator/coaching/${id}/package`)).text;
   expect(open).not.toContain("This student is archived.");
   expect(open).toContain(`action="/operator/coaching/${id}/agreed-change"`);
+});
+// #863 (owner, 30 November 2026): the due date, and "Overdue" with no count.
+it("STUDUE-02/03/04 Saved periods names the due date beside the amount due, and Overdue once it passed", () => {
+  const invoiced = {
+    state: "invoiced",
+    totalCents: "20340",
+    paidCents: "0",
+  };
+  expect(coachingStatus({ ...invoiced, dueOn: "2026-12-15" })).toBe(
+    "Invoiced · CAD 203.40 due 15 Dec 2026",
+  );
+  expect(
+    coachingStatus({ ...invoiced, dueOn: "2026-11-15", overdue: true }),
+  ).toBe("Invoiced · Overdue · CAD 203.40 due 15 Nov 2026");
+  // An old invoice with no due date, or one not yet sent, shows none.
+  expect(coachingStatus({ ...invoiced, dueOn: null })).toBe(
+    "Invoiced · CAD 203.40 due",
+  );
 });
 
 // #865 (owner, 30 November 2026): the student is told on the Coaching page

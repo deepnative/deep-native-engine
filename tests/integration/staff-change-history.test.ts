@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { accountRoleAdmin } from "../../src/account-role-admin.ts";
+import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts";
+import { coachingTermsStore } from "../../src/coaching-terms.ts";
 import { administratorEntry } from "../../src/administrator-entry.ts";
 import { catalogStore, seedDraftPack } from "../../src/catalog.ts";
 import { foundationImportStore } from "../../src/foundation-import.ts";
@@ -15,6 +17,7 @@ import {
   changeText,
   type ChangeHistory,
 } from "../../src/staff-change-history.ts";
+import { readInvoiceReconciliation } from "../../src/invoice-reconciliation.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
@@ -30,7 +33,10 @@ const pool = testPool(),
     issuer: "Invented issuer",
     instructions: "Sample only; do not pay.",
   },
-  invoices = simpleInvoiceStore(pool, settings);
+  invoices = simpleInvoiceStore(pool, settings),
+  real = simpleInvoiceStore(pool, { ...settings, sample: false }),
+  terms = coachingTermsStore(pool),
+  agreements = coachingAgreedChangesStore(pool);
 let tom: { token: string; id: string; credential: string },
   today: string,
   month: string;
@@ -74,6 +80,16 @@ async function history(before?: string): Promise<ChangeHistory> {
 }
 const sentences = async () =>
   (await history()).entries.map((entry) => changeText(entry));
+/** #873 HISTORY-02: an invoice's number, linked to its administrator page. */
+const linked = async (invoiceId: string) => {
+  const number = (
+    await pool.query<{ number: string }>(
+      "SELECT document->>'number' AS number FROM simple_invoices WHERE id=$1",
+      [invoiceId],
+    )
+  ).rows[0]!.number;
+  return `<a href="/operator/invoices/${invoiceId}">${number}</a>`;
+};
 const proposal = (
   ownerId: string,
   cadence: "one_time" | "monthly" = "one_time",
@@ -85,10 +101,17 @@ const proposal = (
   startsOn: today,
   taxCents: 0,
 });
-async function acceptedInvoice(ownerToken: string, ownerId: string) {
-  const plan = ready(await invoices.propose(tom.credential, proposal(ownerId)));
+async function acceptedInvoice(
+  ownerToken: string,
+  ownerId: string,
+  store = invoices,
+  cadence: "one_time" | "monthly" = "one_time",
+) {
+  const plan = ready(
+    await store.propose(tom.credential, proposal(ownerId, cadence)),
+  );
   const { invoiceId } = ready(
-    await invoices.accept(ownerToken, {
+    await store.accept(ownerToken, {
       planId: plan.planId,
       expectedRevision: 1,
       operationId: randomUUID(),
@@ -177,7 +200,7 @@ beforeAll(async () => {
   const now = (
     await pool.query<{ day: string; month: string }>(
       `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,
-              to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month`,
+              to_char(toronto_today(),'YYYY-MM') AS month`,
     )
   ).rows[0]!;
   today = now.day;
@@ -330,7 +353,7 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
       operationId: randomUUID(),
     }),
   );
-  ready(
+  const coaching = ready(
     await invoices.issueCoaching(tom.credential, {
       ownerId: third.id,
       month,
@@ -341,12 +364,12 @@ it("CHANGELOG-04 logs each staff billing change once, with its amount", async ()
   );
   expect((await sentences()).reverse()).toEqual([
     "Invented Tom offered Invented Payer a course plan of CAD 10.00.",
-    "Invented Tom recorded a payment of CAD 4.00 from Invented Payer.",
+    `Invented Tom recorded a payment of CAD 4.00 from Invented Payer for invoice ${await linked(invoiceId)}.`,
     "Invented Tom offered Invented Voided a course plan of CAD 10.00.",
-    "Invented Tom voided an invoice of CAD 10.00 for Invented Voided.",
+    `Invented Tom voided invoice ${await linked(voided.invoiceId)} of CAD 10.00 for Invented Voided. Reason: Invented private void reason`,
     `Invented Tom set the coaching rate for Invented Hours to CAD 120.00 per hour from ${month}.`,
-    `Invented Tom returned the coaching hours for Invented Hours for ${month}.`,
-    `Invented Tom issued Invented Hours a coaching invoice of CAD 120.00 for ${month}.`,
+    `Invented Tom returned the coaching hours for Invented Hours for ${month}. Reason: Invented private return reason`,
+    `Invented Tom issued Invented Hours a coaching invoice ${await linked(coaching.invoiceId)} of CAD 120.00 for ${month}.`,
   ]);
 });
 
@@ -415,7 +438,7 @@ it("CHANGELOG-05 a replay or refusal logs nothing extra, and a failed log write 
   expect(await sentences()).toHaveLength(2);
 });
 
-it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", async () => {
+it("CHANGELOG-06 the scheduled run isn't a staff change, and a student's cancelled plan is theirs (#873)", async () => {
   const m = await account("Invented Monthly");
   const { planId } = await (async () => {
     const offered = ready(
@@ -441,7 +464,7 @@ it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", as
   ).rows[0]!;
   const anchor = (
     await pool.query<{ day: string }>(
-      "SELECT to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM-DD') AS day",
+      "SELECT to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM-DD') AS day",
     )
   ).rows[0]!.day;
   const makeDue = async (owner: string) => {
@@ -474,8 +497,8 @@ it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", as
   const listed = await sentences();
   expect(listed.length).toBeGreaterThan(0);
   for (const line of listed)
-    expect(line).toBe(
-      "Invented Tom issued Invented Admin Run a monthly invoice of CAD 10.00.",
+    expect(line).toMatch(
+      /^Invented Tom issued Invented Admin Run a monthly invoice <a href="\/operator\/invoices\/[0-9a-f-]{36}">SAMPLE-\d{4}<\/a> of CAD 10\.00\.$/,
     );
 
   const cancelling = await account("Invented Canceller");
@@ -493,7 +516,9 @@ it("CHANGELOG-06 what members and the scheduled run do isn't a staff change", as
       operationId: randomUUID(),
     }),
   );
-  expect(await sentences()).toEqual([]);
+  expect(await sentences()).toEqual([
+    "Invented Canceller cancelled their one-time course plan of CAD 10.00.",
+  ]);
 });
 
 it("CHANGELOG-07 earlier plan offers, payments and voids carry over when the log is created", async () => {
@@ -618,7 +643,7 @@ it("CHANGELOG-13 a current administrator with no member profile isn't called a f
   ]);
 });
 
-it("CHANGELOG-10 shows no email, fingerprint, credential or reason", async () => {
+it("CHANGELOG-10 shows no email, fingerprint or credential", async () => {
   const address = "private-10@example.test";
   await account("Invented Holder", address);
   await admin.grant(tom.credential, { email: address, roles: ["coach"] });
@@ -647,12 +672,10 @@ it("CHANGELOG-10 shows no email, fingerprint, credential or reason", async () =>
     "nobody-10@example.test",
     hash("nobody-10@example.test"),
     "invented-recipient@example.invalid",
-    "Invented private void reason",
     tom.credential,
     tom.token,
     tom.id,
     m.id,
-    voided.invoiceId,
   ]) {
     expect(html).not.toContain(secret);
     expect(JSON.stringify(value)).not.toContain(secret);
@@ -694,4 +717,632 @@ it("CHANGELOG-11 paging neither repeats nor skips and refuses a bad link", async
     expect(await admin.changes(tom.credential, bad)).toEqual({
       kind: "invalid",
     });
+});
+
+// #873: sends, coaching terms, agreed changes and a cancelled plan are listed,
+// an invoice is named and linked, and a required reason is shown.
+const coachingTerms = {
+  priceCents: 120000,
+  startsOn: "2026-12-01",
+  endsOn: "2027-05-31",
+  renewsOn: "2027-06-01",
+  reviewMinutes: 120,
+  coachingSessions: 6,
+  aiRequests: 200,
+};
+async function email(store: typeof invoices, invoiceId: string, sent: boolean) {
+  const operationId = randomUUID(),
+    input = {
+      invoiceId,
+      expectedRevision: ready(
+        await store.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId,
+    };
+  expect(ready(await store.claimEmail(tom.credential, input)).send).toBe(true);
+  ready(await store.finishEmail(tom.credential, invoiceId, operationId, sent));
+  return input;
+}
+
+it("HISTORY-01 each listed action adds one entry", async () => {
+  const sent = await account("Invented Emailed"),
+    unsure = await account("Invented Unsure"),
+    sampled = await account("Invented Sampled"),
+    student = await account("Invented Termed"),
+    leaver = await account("Invented Leaver");
+  const realInvoice = await acceptedInvoice(sent.token, sent.id, real),
+    unsureInvoice = await acceptedInvoice(unsure.token, unsure.id, real),
+    sampleInvoice = await acceptedInvoice(sampled.token, sampled.id);
+  const monthly = await acceptedInvoice(
+    leaver.token,
+    leaver.id,
+    invoices,
+    "monthly",
+  );
+  await pool.query("TRUNCATE billing_change_events");
+  await email(real, realInvoice.invoiceId, true);
+  await email(real, unsureInvoice.invoiceId, false);
+  await email(invoices, sampleInvoice.invoiceId, true);
+  ready(
+    await terms.save(tom.credential, {
+      ...coachingTerms,
+      ownerId: student.id,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  ready(
+    await agreements.record(tom.credential, {
+      ownerId: student.id,
+      kind: "early_release",
+      agreed: "Invented end on 31 March",
+      reason: "Invented new job",
+      operationId: randomUUID(),
+    }),
+  );
+  ready(
+    await invoices.cancel(leaver.token, {
+      planId: monthly.planId,
+      expectedRevision: (
+        await pool.query<{ revision: number }>(
+          "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+          [monthly.planId],
+        )
+      ).rows[0]!.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  // Every migration re-runs at each start; the new kinds of entry survive it.
+  await migrate(pool);
+  expect((await sentences()).reverse()).toEqual([
+    `Invented Tom emailed invoice ${await linked(realInvoice.invoiceId)} of CAD 10.00 to Invented Emailed.`,
+    `Invented Tom tried to email invoice ${await linked(unsureInvoice.invoiceId)} of CAD 10.00 to Invented Unsure; it isn't known whether the email was sent.`,
+    `Invented Tom simulated emailing sample invoice ${await linked(sampleInvoice.invoiceId)} of CAD 10.00 to Invented Sampled; no email went out.`,
+    "Invented Tom saved new coaching terms for Invented Termed of CAD 1200.00 starting 2026-12-01.",
+    "Invented Tom recorded an early release agreed with Invented Termed. Reason: Invented new job",
+    "Invented Leaver cancelled their monthly course plan of CAD 10.00.",
+  ]);
+});
+
+it("HISTORY-02 an entry keeps its invoice number once the invoice is gone, without a link", async () => {
+  const m = await account("Invented Removed");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  ready(
+    await invoices.voidInvoice(tom.credential, {
+      invoiceId,
+      expectedRevision: 1,
+      operationId: randomUUID(),
+      reason: "Invented duplicate",
+    }),
+  );
+  const link = await linked(invoiceId),
+    number = link.replace(/<[^>]+>/g, "");
+  expect((await sentences())[0]).toBe(
+    `Invented Tom voided invoice ${link} of CAD 10.00 for Invented Removed. Reason: Invented duplicate`,
+  );
+  // As when retention removes it; its guards are tested in their own files.
+  await pool.query("ALTER TABLE simple_invoices DISABLE TRIGGER USER");
+  try {
+    await pool.query("DELETE FROM simple_invoices WHERE id=$1", [invoiceId]);
+  } finally {
+    await pool.query("ALTER TABLE simple_invoices ENABLE TRIGGER USER");
+  }
+  expect((await sentences())[0]).toBe(
+    `Invented Tom voided invoice ${number} of CAD 10.00 for Invented Removed. Reason: Invented duplicate`,
+  );
+});
+
+it("HISTORY-03 a required reason is shown as written text, not markup", async () => {
+  const m = await account("Invented Reasoned");
+  ready(
+    await agreements.record(tom.credential, {
+      ownerId: m.id,
+      kind: "refund",
+      agreed: "Invented half refund",
+      reason: '<b>Invented</b> "moved" & left',
+      operationId: randomUUID(),
+    }),
+  );
+  const value = await history();
+  expect(changeText(value.entries[0]!)).toBe(
+    "Invented Tom recorded a refund agreed with Invented Reasoned. Reason: &lt;b&gt;Invented&lt;/b&gt; &quot;moved&quot; &amp; left",
+  );
+  expect(changeHistoryBody(value, true)).not.toContain("<b>Invented</b>");
+});
+
+it("HISTORY-04 a retried form adds one entry", async () => {
+  const m = await account("Invented Retry"),
+    leaver = await account("Invented Retry Leaver");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id, real);
+  const monthly = await acceptedInvoice(
+    leaver.token,
+    leaver.id,
+    invoices,
+    "monthly",
+  );
+  await pool.query("TRUNCATE billing_change_events");
+  const termsInput = {
+    ...coachingTerms,
+    ownerId: m.id,
+    expectedVersion: 0,
+    operationId: randomUUID(),
+  };
+  const agreedInput = {
+    ownerId: m.id,
+    kind: "other" as const,
+    agreed: "Invented pause",
+    reason: "Invented travel",
+    operationId: randomUUID(),
+  };
+  const cancelInput = {
+    planId: monthly.planId,
+    expectedRevision: (
+      await pool.query<{ revision: number }>(
+        "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+        [monthly.planId],
+      )
+    ).rows[0]!.revision,
+    operationId: randomUUID(),
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    ready(await terms.save(tom.credential, termsInput));
+    ready(await agreements.record(tom.credential, agreedInput));
+    ready(await invoices.cancel(leaver.token, cancelInput));
+  }
+  const sent = await email(real, invoiceId, true);
+  // The retried send is answered from its first result and sends nothing.
+  expect(ready(await real.claimEmail(tom.credential, sent)).send).toBe(false);
+  expect(
+    (await real.finishEmail(tom.credential, invoiceId, sent.operationId, true))
+      .kind,
+  ).toBe("conflict");
+  expect((await sentences()).reverse()).toEqual([
+    "Invented Tom saved new coaching terms for Invented Retry of CAD 1200.00 starting 2026-12-01.",
+    "Invented Tom recorded a change agreed with Invented Retry. Reason: Invented travel",
+    "Invented Retry Leaver cancelled their monthly course plan of CAD 10.00.",
+    `Invented Tom emailed invoice ${await linked(invoiceId)} of CAD 10.00 to Invented Retry.`,
+  ]);
+});
+
+// #869: an administrator withdraws a proposal or cancels a monthly agreement.
+const planRevision = async (planId: string) =>
+  (
+    await pool.query<{ revision: number }>(
+      "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+      [planId],
+    )
+  ).rows[0]!.revision;
+
+it("PLANADMIN-01/02 a withdrawn proposal can't be accepted, and the student sees why", async () => {
+  const m = await account("Invented Withdrawn");
+  const { planId } = ready(
+    await invoices.propose(tom.credential, proposal(m.id)),
+  );
+  const input = {
+    planId,
+    expectedRevision: 1,
+    operationId: randomUUID(),
+    reason: "Invented: wrong amount",
+  };
+  expect(ready(await invoices.endPlan(tom.credential, input))).toEqual({
+    ownerId: m.id,
+    state: "withdrawn",
+  });
+  // The retried form is answered from its first result.
+  expect(ready(await invoices.endPlan(tom.credential, input)).state).toBe(
+    "withdrawn",
+  );
+  expect(
+    (
+      await invoices.accept(m.token, {
+        planId,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+        name: "Invented recipient",
+        email: "invented-recipient@example.invalid",
+      })
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await invoices.cancel(m.token, {
+        planId,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const own = ready(await invoices.overview(m.token)).plans.find(
+    (p) => p.id === planId,
+  )!;
+  expect(own).toMatchObject({
+    state: "withdrawn",
+    endReason: "Invented: wrong amount",
+  });
+  expect(
+    ready(await invoices.adminOverview(tom.credential, m.id)).openPlans,
+  ).toEqual([]);
+  // A student can't end it, and it can't be ended twice.
+  expect(
+    (await invoices.endPlan(m.token, { ...input, operationId: randomUUID() }))
+      .kind,
+  ).toBe("denied");
+  expect(
+    (
+      await invoices.endPlan(tom.credential, {
+        ...input,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  await expect(
+    pool.query("UPDATE simple_invoice_plans SET state='offered' WHERE id=$1", [
+      planId,
+    ]),
+  ).rejects.toThrow("Billing cannot resume without new consent");
+  await expect(
+    pool.query(
+      "UPDATE simple_invoice_plans SET end_reason='Rewritten' WHERE id=$1",
+      [planId],
+    ),
+  ).rejects.toThrow("How a plan ended is immutable");
+});
+
+it("PLANADMIN-03/04/05 a cancelled monthly agreement issues nothing more, keeps its invoices, and both actions are in history", async () => {
+  const m = await account("Invented Agreement");
+  const { planId, invoiceId } = await acceptedInvoice(
+    m.token,
+    m.id,
+    invoices,
+    "monthly",
+  );
+  const before = (
+    await pool.query("SELECT * FROM simple_invoices WHERE id=$1", [invoiceId])
+  ).rows[0];
+  expect(
+    ready(await invoices.adminOverview(tom.credential, m.id)).openPlans,
+  ).toMatchObject([{ id: planId, state: "active", cadence: "monthly" }]);
+  // A one-time plan that was accepted has nothing left to cancel.
+  const once = await account("Invented Once");
+  const oneTime = await acceptedInvoice(once.token, once.id);
+  expect(
+    (
+      await invoices.endPlan(tom.credential, {
+        planId: oneTime.planId,
+        expectedRevision: await planRevision(oneTime.planId),
+        operationId: randomUUID(),
+        reason: "Invented",
+      })
+    ).kind,
+  ).toBe("conflict");
+  const withdrawn = ready(
+    await invoices.propose(tom.credential, proposal(m.id)),
+  ).planId;
+  await pool.query("TRUNCATE billing_change_events");
+  ready(
+    await invoices.endPlan(tom.credential, {
+      planId: withdrawn,
+      expectedRevision: 1,
+      operationId: randomUUID(),
+      reason: "Invented: duplicate offer",
+    }),
+  );
+  ready(
+    await invoices.endPlan(tom.credential, {
+      planId,
+      expectedRevision: await planRevision(planId),
+      operationId: randomUUID(),
+      reason: "Invented: course ended",
+    }),
+  );
+  // Backdate the agreement so a later cycle would be due if it were active.
+  await pool.query(
+    "ALTER TABLE simple_invoice_plans DISABLE TRIGGER simple_invoice_terms_immutable",
+  );
+  try {
+    await pool.query(
+      "UPDATE simple_invoice_plans SET terms=jsonb_set(terms,'{startsOn}',to_jsonb(to_char(clock_timestamp()-interval '3 months','YYYY-MM-DD'))) WHERE id=$1",
+      [planId],
+    );
+  } finally {
+    await pool.query(
+      "ALTER TABLE simple_invoice_plans ENABLE TRIGGER simple_invoice_terms_immutable",
+    );
+  }
+  ready(await invoices.generateDue(tom.credential));
+  expect(
+    (
+      await pool.query("SELECT id FROM simple_invoices WHERE plan_id=$1", [
+        planId,
+      ])
+    ).rows,
+  ).toEqual([{ id: invoiceId }]);
+  expect(
+    (await pool.query("SELECT * FROM simple_invoices WHERE id=$1", [invoiceId]))
+      .rows[0],
+  ).toEqual(before);
+  const own = ready(await invoices.overview(m.token)).plans.find(
+    (p) => p.id === planId,
+  )!;
+  expect(own).toMatchObject({
+    state: "cancelled",
+    endReason: "Invented: course ended",
+  });
+  // Other students' agreements from earlier tests may come due in that run.
+  expect(
+    (await sentences())
+      .filter((line) => line.includes("Invented Agreement"))
+      .reverse(),
+  ).toEqual([
+    "Invented Tom withdrew a course proposal of CAD 10.00 for Invented Agreement. Reason: Invented: duplicate offer",
+    "Invented Tom cancelled the monthly course agreement of CAD 10.00 for Invented Agreement from its next invoice. Reason: Invented: course ended",
+  ]);
+});
+
+// #859: an administrator reverses a staff-recorded payment made by mistake.
+async function recordPayment(invoiceId: string, amountCents: number) {
+  ready(
+    await invoices.pay(tom.credential, {
+      invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      amountCents,
+      receivedOn: today,
+      evidence: "Invented bank reference",
+    }),
+  );
+  const payments = ready(
+    await invoices.invoice(tom.credential, invoiceId, true),
+  ).payments!;
+  return payments.at(-1)!.id!;
+}
+const reverseInput = async (
+  invoiceId: string,
+  paymentId: string,
+  reason = "Invented: recorded on the wrong invoice",
+) => ({
+  invoiceId,
+  paymentId,
+  expectedRevision: ready(
+    await invoices.invoice(tom.credential, invoiceId, true),
+  ).revision,
+  operationId: randomUUID(),
+  reason,
+});
+
+it("PAYFIX-01/04 a reversed payment reopens the balance, both entries stay, a retry reverses once, and history names the invoice", async () => {
+  const m = await account("Invented Reversed");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const paymentId = await recordPayment(invoiceId, 400);
+  await pool.query("TRUNCATE billing_change_events");
+  const input = await reverseInput(invoiceId, paymentId);
+  ready(await invoices.reversePayment(tom.credential, input));
+  ready(await invoices.reversePayment(tom.credential, input));
+  expect(
+    (
+      await invoices.reversePayment(tom.credential, {
+        ...(await reverseInput(invoiceId, paymentId)),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const staff = ready(await invoices.invoice(tom.credential, invoiceId, true));
+  expect(staff.paidCents).toBe(0);
+  expect(staff.payments).toMatchObject([
+    {
+      id: paymentId,
+      kind: "receipt",
+      amountCents: 400,
+      reverseReason: "Invented: recorded on the wrong invoice",
+    },
+  ]);
+  expect(staff.payments![0]!.reversedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  // The student sees the reversal, never the reason.
+  const own = ready(await invoices.invoice(m.token, invoiceId));
+  expect(own.payments![0]!.reversedOn).toBe(staff.payments![0]!.reversedOn);
+  expect(own.payments![0]!.reverseReason).toBeNull();
+  // The balance is due again: the full amount can be recorded now.
+  await recordPayment(invoiceId, 1000);
+  expect(
+    ready(await invoices.invoice(tom.credential, invoiceId, true)).paidCents,
+  ).toBe(1000);
+  expect((await sentences()).reverse()).toEqual([
+    `Invented Tom reversed a payment of CAD 4.00 from Invented Reversed on invoice ${await linked(invoiceId)} recorded by mistake; no money moved. Reason: Invented: recorded on the wrong invoice`,
+    `Invented Tom recorded a payment of CAD 10.00 from Invented Reversed for invoice ${await linked(invoiceId)}.`,
+  ]);
+  // A student can't reverse; neither can anyone reverse what was refunded.
+  expect(
+    (
+      await invoices.reversePayment(
+        m.token,
+        await reverseInput(invoiceId, paymentId),
+      )
+    ).kind,
+  ).toBe("denied");
+  await expect(
+    pool.query(
+      "UPDATE simple_invoice_payment_reversals SET reason='Rewritten' WHERE payment_id=$1",
+      [paymentId],
+    ),
+  ).rejects.toThrow("Payment reversals are immutable");
+  await expect(
+    pool.query("UPDATE simple_invoices SET paid_cents=0 WHERE id=$1", [
+      invoiceId,
+    ]),
+  ).rejects.toThrow("Recorded invoice totals cannot decrease");
+});
+
+it("PAYFIX-01 funds that were refunded can't be reversed, and a signed test receipt can't be reversed", async () => {
+  const m = await account("Invented Refunded");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const paymentId = await recordPayment(invoiceId, 1000);
+  ready(
+    await invoices.refund(tom.credential, {
+      invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      amountCents: 200,
+      refundedOn: today,
+      evidence: "Invented refund reference",
+    }),
+  );
+  expect(
+    (
+      await invoices.reversePayment(
+        tom.credential,
+        await reverseInput(invoiceId, paymentId),
+      )
+    ).kind,
+  ).toBe("conflict");
+  await expect(
+    pool.query(
+      "INSERT INTO simple_invoice_payment_reversals(payment_id,invoice_id,reason) SELECT id,invoice_id,'x' FROM simple_invoice_payments WHERE invoice_id=$1 AND kind='refund'",
+      [invoiceId],
+    ),
+  ).rejects.toThrow("Only a staff-recorded receipt can be reversed");
+});
+
+it("PAYFIX-02 an invoice whose only payment was reversed can be voided and its coaching month returned and invoiced again", async () => {
+  const m = await account("Invented Coaching Fix");
+  const revision = await coachingInvoice(m.token, m.id);
+  const issued = ready(
+    await invoices.issueCoaching(tom.credential, {
+      ownerId: m.id,
+      month,
+      expectedRevision: revision,
+      taxCents: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const paymentId = await recordPayment(issued.invoiceId, 18000);
+  ready(
+    await invoices.reversePayment(
+      tom.credential,
+      await reverseInput(issued.invoiceId, paymentId),
+    ),
+  );
+  ready(
+    await invoices.voidInvoice(tom.credential, {
+      invoiceId: issued.invoiceId,
+      expectedRevision: ready(
+        await invoices.invoice(tom.credential, issued.invoiceId, true),
+      ).revision,
+      operationId: randomUUID(),
+      reason: "Invented: wrong hours",
+    }),
+  );
+  const current = (
+    await pool.query<{ revision: number }>(
+      "SELECT revision FROM coaching_months WHERE owner_id=$1 AND month=$2",
+      [m.id, month],
+    )
+  ).rows[0]!.revision;
+  expect(
+    (
+      await invoices.returnCoaching(tom.credential, {
+        ownerId: m.id,
+        month,
+        expectedRevision: current,
+        operationId: randomUUID(),
+        reason: "Invented: correct the hours",
+      })
+    ).kind,
+  ).toBe("ready");
+});
+
+it("PAYFIX-03 a reversed payment counts as no money received and no refund in reconciliation", async () => {
+  const m = await account("Invented Reconciled");
+  const { invoiceId } = await acceptedInvoice(m.token, m.id);
+  const before = await readInvoiceReconciliation(pool);
+  const paymentId = await recordPayment(invoiceId, 600);
+  ready(
+    await invoices.reversePayment(
+      tom.credential,
+      await reverseInput(invoiceId, paymentId),
+    ),
+  );
+  const after = await readInvoiceReconciliation(pool);
+  for (const index of [0, 1] as const) {
+    expect(after.groups[index].receiptCents).toBe(
+      before.groups[index].receiptCents,
+    );
+    expect(after.groups[index].refundCents).toBe(
+      before.groups[index].refundCents,
+    );
+  }
+  expect(after.flagged.map((f) => f.id)).not.toContain(invoiceId);
+  expect(after.manual.mismatchCents).toBe(before.manual.mismatchCents);
+});
+
+// #863 (owner, 30 November 2026): the student sees the due date and Overdue.
+it("STUDUE-01..04 the student's invoices and saved periods carry the due date once sent, and overdue once it passed", async () => {
+  const m = await account("Invented Due");
+  const rate = ready(
+    await real.setCoachingRate(tom.credential, {
+      ownerId: m.id,
+      effectiveMonth: month,
+      cents: 12000,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const saved = ready(
+    await real.saveCoaching(m.token, {
+      month,
+      minutes: 60,
+      expectedRevision: 0,
+      operationId: randomUUID(),
+      name: "Invented recipient",
+      email: "invented-recipient@example.invalid",
+    }),
+  );
+  const submitted = ready(
+    await real.submitCoaching(m.token, {
+      month,
+      rateId: rate.rateId,
+      sample: false,
+      expectedRevision: saved.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  const { invoiceId } = ready(
+    await real.issueCoaching(tom.credential, {
+      ownerId: m.id,
+      month,
+      expectedRevision: submitted.revision,
+      taxCents: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const period = async () =>
+    ready(await real.coachingOverview(m.token, month)).months.find(
+      (row) => row.month === month,
+    )!;
+  // STUDUE-04: not sent yet, so no due date and never overdue.
+  expect(await period()).toMatchObject({ dueOn: null, overdue: false });
+  await pool.query("UPDATE simple_invoices SET delivery='sent' WHERE id=$1", [
+    invoiceId,
+  ]);
+  const dueOn = (
+    await pool.query<{ due: string }>(
+      "SELECT document->>'dueOn' AS due FROM simple_invoices WHERE id=$1",
+      [invoiceId],
+    )
+  ).rows[0]!.due;
+  expect(await period()).toMatchObject({ dueOn, overdue: false });
+  // A sent real invoice three days past its due date is overdue.
+  const late = randomUUID();
+  await pool.query(
+    `INSERT INTO simple_invoices(id,owner_id,cycle,document,sample,total_cents,delivery)
+     SELECT $2,owner_id,0,jsonb_set(document,'{dueOn}',to_jsonb(to_char(toronto_today()-3,'YYYY-MM-DD'))),false,total_cents,'sent'
+       FROM simple_invoices WHERE id=$1`,
+    [invoiceId, late],
+  );
+  const listed = ready(await real.overview(m.token)).invoices;
+  expect(listed.find((i) => i.id === late)!.overdueDays).toBe(3);
+  expect(listed.find((i) => i.id === invoiceId)!.overdueDays).toBeNull();
 });

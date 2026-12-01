@@ -215,7 +215,7 @@ it("TESTPAY-04/10 records a receipt, its total and a history entry with no staff
     f.query.mock.calls.find(([text]) =>
       text.startsWith("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual(["test_payment_received", "owner", 3000]);
+  ).toEqual([null, "test_payment_received", 3000, invoiceId, null]);
 });
 
 it("TESTPAY-05 returns a duplicate or a conflict before reading the invoice", async () => {
@@ -259,7 +259,7 @@ it("TESTPAY-07 logs a failure without touching a total", async () => {
     f.query.mock.calls.find(([text]) =>
       text.startsWith("INSERT INTO billing_change_events"),
     )![1],
-  ).toEqual(["test_payment_failed", "owner", 3000]);
+  ).toEqual([null, "test_payment_failed", 3000, invoiceId, null]);
 });
 
 it("TESTPAY-06 applies only the waiting refunds that still fit, each once", async () => {

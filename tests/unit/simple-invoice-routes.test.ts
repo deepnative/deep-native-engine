@@ -6,6 +6,7 @@ import {
   deliveryLabel,
   mountSimpleInvoiceRoutes,
   paymentLabel,
+  whatsNext,
 } from "../../src/simple-invoice-routes.ts";
 import type { SimpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { csrf } from "../../src/session.ts";
@@ -48,6 +49,8 @@ const doc = {
 };
 const invoice = {
   id,
+  // #875: a current student's invoice; a deleted account's has none.
+  ownerId: id,
   document: doc,
   totalCents: 1100,
   paidCents: 0,
@@ -94,6 +97,9 @@ function fixture(disabled = false, noSender = false) {
     pay: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
     refund: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
     voidInvoice: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
+    endPlan: vi
+      .fn()
+      .mockResolvedValue(ready({ ownerId: id, state: "withdrawn" })),
     generateDue: vi.fn().mockResolvedValue(ready({ created: 0 })),
     claimEmail: vi.fn().mockResolvedValue(ready({ send: true, invoice })),
     finishEmail: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
@@ -688,7 +694,7 @@ it("HOUR08 #844 LINK-01 coaching invoice controls link an unpaid correction to t
 it("ADMINCON02 preserves exact learner selection and rejects forged selection queries", async () => {
   const f = fixture();
   expect((await f.get("/operator/invoices?ownerId=" + id)).status).toBe(200);
-  expect(f.service.adminOverview).toHaveBeenLastCalledWith(token, id, "all");
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(token, id, "all", 1);
   expect((await f.get("/operator/invoices?ownerId=wrong")).status).toBe(422);
   expect((await f.get("/operator/invoices?ownerId=a&ownerId=b")).status).toBe(
     422,
@@ -1045,6 +1051,7 @@ it("LIST854-02 status views name their counts and mark the one shown", async () 
       token,
       undefined,
       view,
+      1,
     );
     expect([...shown.matchAll(/aria-current="page">([^<]+)</g)]).toHaveLength(
       1,
@@ -1128,7 +1135,8 @@ it("LIST854-06 course billing and recurring invoices sit in one closed More acti
     `<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required><option value="${id}">Mei &lt;Tanaka&gt;</option><option value="${another(2, {}).id}">Name needed</option></select>`,
   );
   expect(more).toContain(
-    '</form></section><section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="/operator/invoices/due">',
+    // #869: open proposals and agreements sit between the two.
+    '</form></section><section class="admin-section" aria-labelledby="course-plans"><h2 id="course-plans">Course proposals and agreements</h2><p>No open proposals or monthly agreements.</p></section><section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="/operator/invoices/due">',
   );
   expect(more).toContain(
     '<button class="secondary">Generate due recurring invoices</button></form></section></details></section>',
@@ -1989,6 +1997,7 @@ it("TERMS856-23 the list shows the Due column, — for old invoices, and Overdue
     token,
     undefined,
     "overdue",
+    1,
   );
 });
 it("TERMS856-24 the invoice page shows the due date, and What's next says how long it is overdue", async () => {
@@ -2135,4 +2144,471 @@ it("MAILPDF-04 a PDF too large to email is refused before the invoice is claimed
   expect(f.service.claimEmail).not.toHaveBeenCalled();
   expect(f.service.finishEmail).not.toHaveBeenCalled();
   expect(f.sender.send).not.toHaveBeenCalled();
+});
+// #869: an administrator withdraws an offer or cancels a monthly agreement.
+it("PLANADMIN-01/03 lists open plans with a form that ends each one with a reason", async () => {
+  const f = fixture();
+  f.service.adminOverview.mockResolvedValue(
+    ready({
+      ...(listed([]).value as object),
+      openPlans: [
+        {
+          id,
+          state: "offered",
+          revision: 1,
+          cadence: "one_time",
+          startsOn: "2026-12-01",
+          student: "Mei <Tanaka>",
+          totalCents: 1100,
+        },
+        {
+          id,
+          state: "active",
+          revision: 3,
+          cadence: "monthly",
+          startsOn: "2026-11-01",
+          student: null,
+          totalCents: 3000,
+        },
+      ],
+    }),
+  );
+  const main = mainHtml((await f.get(admin)).text);
+  const plans = main.slice(main.indexOf('id="course-plans"'));
+  for (const text of [
+    "Mei &lt;Tanaka&gt;</strong> · One-time · CAD 11.00 · starts 2026-12-01 · Proposed, not accepted",
+    "Reason for withdrawing this proposal",
+    "Withdraw this proposal. The student can no longer accept it and sees your reason.",
+    '<button class="secondary">Withdraw proposal</button>',
+    "Name needed</strong> · Monthly · CAD 30.00 each month · starts 2026-11-01 · Accepted, invoicing monthly",
+    "Reason for cancelling this agreement",
+    "Stop invoicing this agreement from its next cycle. Invoices already issued are unchanged, and the student sees your reason.",
+    '<button class="secondary">Cancel agreement</button>',
+    `action="${admin}/plans/${id}/end"`,
+    '<input type="hidden" name="revision" value="3">',
+  ])
+    expect(plans).toContain(text);
+  f.service.adminOverview.mockResolvedValue(
+    ready({ ...(listed([]).value as object), openPlans: [] }),
+  );
+  expect(mainHtml((await f.get(admin)).text)).toContain(
+    "No open proposals or monthly agreements.",
+  );
+});
+it("PLANADMIN-01/03 ends a plan, says so, and refuses a missing confirmation or a stale form", async () => {
+  const f = fixture();
+  const r = await f.post(`${admin}/plans/${id}/end`, {
+    reason: "Wrong amount",
+    confirm: "end",
+  });
+  expect(r.status).toBe(303);
+  expect(r.headers.location).toBe(
+    `${admin}?ownerId=${id}&ended=withdrawn#course-plans`,
+  );
+  expect(f.service.endPlan).toHaveBeenLastCalledWith(token, {
+    planId: id,
+    expectedRevision: 1,
+    operationId: expect.any(String),
+    reason: "Wrong amount",
+  });
+  expect(
+    (await f.post(`${admin}/plans/${id}/end`, { reason: "x" })).status,
+  ).toBe(422);
+  f.service.endPlan.mockResolvedValueOnce({ kind: "conflict" });
+  expect(
+    (
+      await f.post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await f.post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+        extra: "1",
+      })
+    ).status,
+  ).not.toBe(303);
+  expect(
+    mainHtml((await f.get(`${admin}?ownerId=${id}&ended=withdrawn`)).text),
+  ).toContain(
+    '<p role="status">Proposal withdrawn. The student can no longer accept it.</p>',
+  );
+  expect(
+    mainHtml((await f.get(`${admin}?ownerId=${id}&ended=cancelled`)).text),
+  ).toContain(
+    '<p role="status">Agreement cancelled. No further monthly invoices will be issued; issued invoices are unchanged.</p>',
+  );
+  for (const bad of [
+    `${admin}?ended=withdrawn`,
+    `${admin}?ownerId=${id}&ended=gone`,
+  ])
+    expect((await f.get(bad)).status).not.toBe(200);
+  expect(
+    (
+      await fixture(true).post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+      })
+    ).status,
+  ).toBe(503);
+});
+it("PLANADMIN-02/03 the student sees a withdrawn proposal or a cancelled agreement with the reason, and no form", async () => {
+  const f = fixture();
+  f.service.overview.mockResolvedValue(
+    ready({
+      plans: [
+        {
+          id,
+          terms,
+          state: "withdrawn",
+          revision: 2,
+          endReason: "Wrong <amount>",
+        },
+        {
+          id,
+          terms,
+          state: "cancelled",
+          revision: 4,
+          endReason: "Course ended",
+        },
+        { id, terms, state: "cancelled", revision: 3, endReason: null },
+      ],
+      invoices: [],
+      today: "2026-10-31",
+      unavailable: {},
+    }),
+  );
+  const main = mainHtml((await f.get(base)).text);
+  expect(main).toContain(
+    '<p role="status">Your administrator withdrew this proposal, so it can no longer be accepted. Reason: Wrong &lt;amount&gt;</p>',
+  );
+  expect(main).toContain(
+    '<p role="status">Your administrator cancelled this agreement from its next invoice. Invoices already issued are unchanged. Reason: Course ended</p>',
+  );
+  expect(main.match(/role="status">Your administrator/g)).toHaveLength(2);
+  expect(main).not.toContain("Accept courses and create invoice");
+  expect(main).not.toContain("Cancel future billing");
+});
+// #859: reverse a staff-recorded receipt made by mistake.
+it("PAYFIX-01 offers Reverse this payment for each staff receipt that can be reversed, and lists a reversal", async () => {
+  const paymentId = "55555555-5555-4555-8555-555555555555";
+  const receipt = {
+    id: paymentId,
+    kind: "receipt",
+    amountCents: 400,
+    on: "2026-11-02",
+    evidence: "Invented <transfer>",
+    verification: "manual_unverified",
+  };
+  const page = await adminPage({
+    ...invoice,
+    paidCents: 700,
+    refundedCents: 300,
+    document: { ...doc, paidCents: 700, refundedCents: 300 },
+    payments: [
+      receipt,
+      // Reversing this one would leave less paid than was refunded.
+      {
+        ...receipt,
+        id: "66666666-6666-4666-8666-666666666666",
+        amountCents: 500,
+        evidence: null,
+      },
+      {
+        ...receipt,
+        id: "77777777-7777-4777-8777-777777777777",
+        verification: "signed_test_event",
+      },
+      {
+        ...receipt,
+        id: "88888888-8888-4888-8888-888888888888",
+        kind: "refund",
+        amountCents: 300,
+      },
+    ],
+  });
+  expect(page).toContain(
+    '<li><a class="action" href="#reverse">Reverse a payment</a></li>',
+  );
+  const panel = page.match(/<section id="reverse"[\s\S]*?<\/section>/)![0];
+  expect(panel.match(/<form/g)).toHaveLength(1);
+  for (const text of [
+    "Reverse a payment recorded by mistake",
+    "It moves no money and is not a refund.",
+    "The student sees the reversal; the reason is for staff only.",
+    `action="${admin}/${id}/reverse"`,
+    `name="paymentId" value="${paymentId}"`,
+    "2 Nov 2026 · CAD 4.00 · Invented &lt;transfer&gt;",
+    "Reverse this CAD 4.00 payment. No money moves; the balance is due again.",
+    '<button class="secondary">Reverse this payment</button>',
+  ])
+    expect(panel).toContain(text);
+  const after = await adminPage({
+    ...invoice,
+    paidCents: 0,
+    payments: [
+      {
+        ...receipt,
+        evidence: null,
+        reversedOn: "2026-11-03",
+        reverseReason: "Wrong <invoice>",
+      },
+    ],
+  });
+  expect(after).not.toContain('id="reverse"');
+  expect(after).toContain(
+    "<li>3 Nov 2026 · Payment reversed · CAD 4.00 · Reason: Wrong &lt;invoice&gt;</li>",
+  );
+  expect(after).toContain(
+    "<tr><td>2026-11-03</td><td>Payment reversed</td><td>Recorded by mistake; no money moved</td><td></td><td>−CAD 4.00</td></tr>",
+  );
+  const noReason = await adminPage({
+    ...invoice,
+    payments: [{ ...receipt, reversedOn: "2026-11-03", reverseReason: null }],
+  });
+  expect(noReason).toContain("· Payment reversed · CAD 4.00 · Reason: </li>");
+});
+it("PAYFIX-01 the student sees the reversal but not the reason", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValueOnce(
+    ready({
+      ...invoice,
+      payments: [
+        {
+          id,
+          kind: "receipt",
+          amountCents: 400,
+          on: "2026-11-02",
+          evidence: "Invented transfer",
+          verification: "manual_unverified",
+          reversedOn: "2026-11-03",
+        },
+      ],
+    }),
+  );
+  const page = mainHtml((await f.get(`${base}/invoices/${id}`)).text);
+  expect(page).toContain(
+    "<tr><td>2026-11-03</td><td>Payment reversed</td><td>Recorded by mistake; no money moved</td><td>−CAD 4.00</td></tr>",
+  );
+  expect(page).not.toContain("Reason");
+});
+it("PAYFIX-01 reverses through the store and refuses a missing confirmation or a stale form", async () => {
+  const f = fixture();
+  (f.service as Record<string, unknown>).reversePayment = vi
+    .fn()
+    .mockResolvedValueOnce(ready({ invoiceId: id }))
+    .mockResolvedValueOnce({ kind: "conflict" });
+  const fields = { paymentId: id, reason: "Wrong invoice", confirm: "reverse" };
+  const r = await f.post(`${admin}/${id}/reverse`, fields);
+  expect(r.status).toBe(303);
+  expect(r.headers.location).toBe(`${admin}/${id}`);
+  expect(
+    (f.service as unknown as { reversePayment: ReturnType<typeof vi.fn> })
+      .reversePayment,
+  ).toHaveBeenCalledWith(token, {
+    invoiceId: id,
+    paymentId: id,
+    expectedRevision: 1,
+    operationId: expect.any(String),
+    reason: "Wrong invoice",
+  });
+  expect((await f.post(`${admin}/${id}/reverse`, fields)).status).toBe(409);
+  expect(
+    (await f.post(`${admin}/${id}/reverse`, { ...fields, confirm: "no" }))
+      .status,
+  ).toBe(422);
+  expect(
+    (await fixture(true).post(`${admin}/${id}/reverse`, fields)).status,
+  ).toBe(503);
+});
+it("PAYFIX-01 What's next dates a paid invoice by its last receipt that wasn't reversed", () => {
+  const receipt = {
+    kind: "receipt" as const,
+    amountCents: 1100,
+    evidence: null,
+    verification: "manual_unverified" as const,
+  };
+  expect(
+    whatsNext(
+      {
+        ...invoice,
+        paidCents: 1100,
+        payments: [
+          { ...receipt, on: "2026-11-02" },
+          { ...receipt, on: "2026-11-04", reversedOn: "2026-11-05" },
+        ],
+      },
+      { canEmail: false },
+    ).text,
+  ).toBe("Paid in full on 2 Nov 2026.");
+});
+it("PAYFIX-01 a receipt with no reference can be reversed, and an unexpected field is refused", async () => {
+  const page = await adminPage({
+    ...invoice,
+    paidCents: 400,
+    payments: [
+      {
+        id,
+        kind: "receipt",
+        amountCents: 400,
+        on: "2026-11-02",
+        evidence: null,
+        verification: "manual_unverified",
+      },
+    ],
+  });
+  expect(page).toContain("2 Nov 2026 · CAD 4.00 · No reference");
+  const f = fixture();
+  expect(
+    (
+      await f.post(`${admin}/${id}/reverse`, {
+        paymentId: id,
+        reason: "x",
+        confirm: "reverse",
+        amount: "4.00",
+      })
+    ).status,
+  ).not.toBe(303);
+});
+// #875 (owner, 30 November 2026): payment, refund and void stay; send doesn't.
+it("DELINV-01/03 a deleted student's invoice says so, offers no send and keeps payment, refund and void", async () => {
+  const page = await adminPage({ ...invoice, ownerId: null });
+  expect(page).toContain(
+    `<p role="status" class="invoice-deleted-account">The student's account was deleted. This invoice is kept for the tax record: payments, refunds and voids can still be recorded, but it can't be emailed.</p>`,
+  );
+  expect(page).not.toContain('id="send"');
+  expect(page).toContain('id="payment"');
+  expect(page).toContain('id="void"');
+  expect(page).toContain(
+    "The student&#39;s account was deleted, so it can&#39;t be emailed. Record a payment when it arrives.",
+  );
+  const paid = await adminPage({ ...paidInvoice, ownerId: null });
+  expect(paid).toContain('id="refund"');
+  expect(await adminPage(invoice)).not.toContain("invoice-deleted-account");
+});
+it("DELINV-02 the send route refuses a deleted student's invoice before claiming it", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValueOnce(ready({ ...invoice, ownerId: null }));
+  const r = await f.post(`${admin}/${id}/email`, { confirm: "send" });
+  expect(r.status).toBe(409);
+  expect(r.text).toContain(
+    "The student's account was deleted, so this invoice can't be emailed. Nothing was sent.",
+  );
+  expect(f.service.claimEmail).not.toHaveBeenCalled();
+  expect(f.sender.send).not.toHaveBeenCalled();
+});
+// #871: 100 invoices a page, and Outstanding counts the money its lines age.
+it("INVLIST-01 pages the invoice list 100 at a time within the chosen view and student", async () => {
+  const f = fixture();
+  const many = (all: number) =>
+    ready({
+      ...(listed([listRow]).value as object),
+      summary: { ...zero, all, unpaid: 250 },
+    });
+  f.service.adminOverview.mockResolvedValue(many(250));
+  const first = mainHtml((await f.get(admin)).text);
+  expect(first).toContain(
+    `<nav class="invoice-pages" aria-label="Invoice pages"><p>Showing 1–100 of 250</p> <a href="${admin}?page=2">Older invoices</a></nav>`,
+  );
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "all",
+    1,
+  );
+  const last = mainHtml((await f.get(`${admin}?page=3`)).text);
+  expect(last).toContain(
+    `<p>Showing 201–250 of 250</p><a href="${admin}?page=2">Newer invoices</a></nav>`,
+  );
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "all",
+    3,
+  );
+  const second = mainHtml(
+    (await f.get(`${admin}?ownerId=${id}&status=unpaid&page=2`)).text,
+  );
+  expect(second).toContain(
+    `<a href="${admin}?ownerId=${id}&amp;status=unpaid">Newer invoices</a> <a href="${admin}?ownerId=${id}&amp;status=unpaid&amp;page=3">Older invoices</a>`,
+  );
+  const beyond = mainHtml((await f.get(`${admin}?page=9`)).text);
+  expect(beyond).toContain(
+    `<p>No invoices on page 9</p><a href="${admin}?page=3">Newer invoices</a></nav>`,
+  );
+  f.service.adminOverview.mockResolvedValue(many(100));
+  expect(mainHtml((await f.get(admin)).text)).not.toContain("invoice-pages");
+  for (const bad of ["0", "-1", "x", "1234567", "01"])
+    expect((await f.get(`${admin}?page=${bad}`)).status).not.toBe(200);
+});
+it("INVAGE-01 Outstanding is real money, aged in its lines; unpaid samples are named apart", async () => {
+  const f = fixture();
+  f.service.adminOverview.mockResolvedValue(
+    ready({
+      ...(listed([listRow]).value as object),
+      summary: {
+        ...zero,
+        outstandingCents: 3000,
+        notYetDueCents: 1000,
+        overdue1to30Cents: 1500,
+        overdueOver30Cents: 500,
+        sampleOutstandingCents: 1100,
+      },
+    }),
+  );
+  const main = mainHtml((await f.get(admin)).text);
+  expect(main).toContain(
+    '<span>Outstanding</span> <strong>CAD 30.00</strong><span class="invoice-aging">Not yet due CAD 10.00</span><span class="invoice-aging">1–30 days overdue CAD 15.00</span><span class="invoice-aging">Over 30 days overdue CAD 5.00</span><span class="invoice-aging">Samples, not money CAD 11.00</span>',
+  );
+  f.service.adminOverview.mockResolvedValue(listed([listRow], zero));
+  expect(mainHtml((await f.get(admin)).text)).not.toContain(
+    "Samples, not money",
+  );
+});
+// #863 (owner, 30 November 2026): the student's list shows the due date and Overdue.
+it("STUDUE-01/03/04 the student's list names a sent invoice's due date and says Overdue without a count", async () => {
+  const f = fixture();
+  const sent = {
+    ...invoice,
+    delivery: "sent" as const,
+    document: { ...doc, dueOn: "2026-11-15" },
+  };
+  f.service.overview.mockResolvedValue(
+    ready({
+      plans: [],
+      invoices: [
+        { ...sent, overdueDays: 12 },
+        {
+          ...sent,
+          overdueDays: null,
+          document: { ...sent.document, dueOn: "2026-12-15" },
+        },
+        { ...sent, paidCents: 100, overdueDays: 3 },
+        // Not yet sent, or from before due dates: no date, never overdue.
+        { ...invoice, document: { ...doc, dueOn: "2026-11-15" } },
+        { ...sent, document: doc },
+        { ...sent, paidCents: 1100 },
+      ],
+      today: "2026-11-27",
+      unavailable: {},
+    }),
+  );
+  const items = [
+    ...mainHtml((await f.get(base)).text).matchAll(
+      /<li><a [^>]+>([\s\S]*?)<\/li>/g,
+    ),
+  ].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+  expect(items.map((i) => i.split(" — ").slice(2).join(" — "))).toEqual([
+    "Overdue · due 15 Nov 2026",
+    "Unpaid · due 15 Dec 2026",
+    "Partially paid · Overdue · due 15 Nov 2026",
+    "Unpaid",
+    "Unpaid",
+    "Paid",
+  ]);
+  expect(items.join()).not.toMatch(/\d+ days?/);
 });

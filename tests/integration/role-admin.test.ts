@@ -220,7 +220,7 @@ it("DEFCOACH-01/04 an administrator sets each learner's coaches; each coach sees
   const bo = await fixture("bo@example.test", "Invented Bo");
   const month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
     )
   ).rows[0]!.month;
   for (const [learner, minutes] of [

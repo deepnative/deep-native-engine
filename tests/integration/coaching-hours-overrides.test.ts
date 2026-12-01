@@ -139,7 +139,7 @@ beforeAll(async () => {
   admin = await staff();
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
     )
   ).rows[0]!.month;
 });
@@ -678,7 +678,7 @@ it("OVR832-07 the student reads the change with their earlier figure, it is in D
       records[key] = [...(records[key] ?? []), ...rows];
     cursor = result.payload.page.nextCursor ?? undefined;
   } while (cursor);
-  expect(version).toBe("local-member-records-v53");
+  expect(version).toBe("local-member-records-v55");
   expect(records.coachingHoursOverrides).toEqual([
     {
       month,

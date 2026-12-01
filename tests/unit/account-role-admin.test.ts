@@ -17,6 +17,8 @@ import { emailHash } from "../../src/member-email-access.ts";
 import {
   changeHistoryBody,
   changeText,
+  logBillingChange,
+  logInvoiceChange,
   type ChangeHistoryResult,
 } from "../../src/staff-change-history.ts";
 import { mainHtml } from "../support/portal-layout.ts";
@@ -1102,7 +1104,7 @@ it("CHANGELOG-02/04 words every kind of change", () => {
   expect(said("hours_returned", { amountCents: null })).toBe(
     "Ada returned the coaching hours for Bo for 2026-11.",
   );
-  // OVR832-08: who changed a student's hours; the reason is not in this log.
+  // OVR832-08: who changed a student's hours.
   expect(said("hours_overridden", { amountCents: null })).toBe(
     "Ada changed the coaching hours Bo reported for 2026-11.",
   );
@@ -1145,7 +1147,7 @@ it("CHANGELOG-02/04 words every kind of change", () => {
   expect(said("billing_period_set", { amountCents: null, month: null })).toBe(
     "Ada set the coaching billing period for Bo.",
   );
-  // #856: issuing from a student's draft; the reason is not in this log.
+  // #856: issuing from a student's draft.
   expect(said("issued_from_draft", { amountCents: null })).toBe(
     "Ada issued the invoice for Bo for 2026-11 from their saved draft.",
   );
@@ -1192,6 +1194,159 @@ it("CHANGELOG-02/04 words every kind of change", () => {
   expect(roleSaid("cleared")).toBe(
     "Ada removed Bo as a coach for a deleted account.",
   );
+});
+
+it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows the reason (#873)", () => {
+  const billing = {
+    ...changeEntry,
+    source: "billing" as const,
+    actorName: "Ada",
+    personFound: true,
+    personName: "Bo",
+    role: null,
+    month: null,
+    amountCents: 12000,
+  };
+  const id = "11111111-1111-4111-8111-111111111111",
+    link = `<a href="/operator/invoices/${id}">INV-0007</a>`;
+  const said = (action: string, extra = {}) =>
+    changeText({ ...billing, action, ...extra });
+  const invoice = { invoiceNumber: "INV-0007", invoiceId: id };
+  expect(said("invoice_emailed", invoice)).toBe(
+    `Ada emailed invoice ${link} of CAD 120.00 to Bo.`,
+  );
+  expect(said("invoice_email_unconfirmed", invoice)).toBe(
+    `Ada tried to email invoice ${link} of CAD 120.00 to Bo; it isn't known whether the email was sent.`,
+  );
+  expect(said("invoice_email_simulated", invoice)).toBe(
+    `Ada simulated emailing sample invoice ${link} of CAD 120.00 to Bo; no email went out.`,
+  );
+  // HISTORY-02: a removed invoice keeps its number, with nothing to link to.
+  expect(
+    said("invoice_voided", {
+      invoiceNumber: "INV-<7>",
+      invoiceId: null,
+      reason: "Duplicate",
+    }),
+  ).toBe(
+    "Ada voided invoice INV-&lt;7&gt; of CAD 120.00 for Bo. Reason: Duplicate",
+  );
+  expect(said("payment_recorded", invoice)).toBe(
+    `Ada recorded a payment of CAD 120.00 from Bo for invoice ${link}.`,
+  );
+  expect(said("payment_refunded", invoice)).toBe(
+    `Ada recorded a refund of CAD 120.00 to Bo on invoice ${link}.`,
+  );
+  for (const [action, what] of [
+    ["test_payment_received", "a simulated test payment"],
+    ["test_payment_failed", "a simulated failed test payment"],
+    ["test_refund_recorded", "a simulated test refund"],
+  ])
+    expect(said(action!, invoice)).toBe(
+      `A signed test event recorded ${what} of CAD 120.00 for Bo on invoice ${link}; no money moved.`,
+    );
+  expect(said("monthly_invoice_issued", invoice)).toBe(
+    `Ada issued Bo a monthly invoice ${link} of CAD 120.00.`,
+  );
+  expect(said("coaching_invoice_issued", invoice)).toBe(
+    `Ada issued Bo an invoice ${link} for their coaching terms of CAD 120.00.`,
+  );
+  expect(
+    said("issued_from_draft", {
+      ...invoice,
+      amountCents: null,
+      month: "2026-11",
+      reason: "Student away",
+    }),
+  ).toBe(
+    `Ada issued the invoice ${link} for Bo for 2026-11 from their saved draft. Reason: Student away`,
+  );
+  expect(
+    said("hours_overridden", {
+      amountCents: null,
+      month: "2026-11",
+      reason: "Two sessions cancelled",
+    }),
+  ).toBe(
+    "Ada changed the coaching hours Bo reported for 2026-11. Reason: Two sessions cancelled",
+  );
+  expect(said("terms_saved", { month: "2026-12-01" })).toBe(
+    "Ada saved new coaching terms for Bo of CAD 120.00 starting 2026-12-01.",
+  );
+  expect(said("terms_saved")).toBe(
+    "Ada saved new coaching terms for Bo of CAD 120.00.",
+  );
+  for (const [action, what] of [
+    ["agreed_early_release", "an early release"],
+    ["agreed_refund", "a refund"],
+    ["agreed_other", "a change"],
+  ])
+    expect(said(action!, { amountCents: null, reason: "Moved" })).toBe(
+      `Ada recorded ${what} agreed with Bo. Reason: Moved`,
+    );
+  // #859 PAYFIX-04: a reversal names the invoice and shows the reason.
+  expect(
+    said("payment_reversed", { ...invoice, reason: "Wrong invoice" }),
+  ).toBe(
+    `Ada reversed a payment of CAD 120.00 from Bo on invoice ${link} recorded by mistake; no money moved. Reason: Wrong invoice`,
+  );
+  expect(said("payment_reversed")).toBe(
+    "Ada reversed a payment of CAD 120.00 from Bo recorded by mistake; no money moved.",
+  );
+  // #869 PLANADMIN-05: an administrator ended a plan, with the reason.
+  expect(said("plan_withdrawn", { reason: "Wrong amount" })).toBe(
+    "Ada withdrew a course proposal of CAD 120.00 for Bo. Reason: Wrong amount",
+  );
+  expect(said("agreement_cancelled", { reason: "Course ended" })).toBe(
+    "Ada cancelled the monthly course agreement of CAD 120.00 for Bo from its next invoice. Reason: Course ended",
+  );
+  // HISTORY-01: the student cancelled their own plan, so no staff member is named.
+  expect(said("monthly_plan_cancelled", { actorFound: false })).toBe(
+    "Bo cancelled their monthly course plan of CAD 120.00.",
+  );
+  expect(said("one_time_plan_cancelled", { personFound: false })).toBe(
+    "a deleted account cancelled their one-time course plan of CAD 120.00.",
+  );
+});
+
+it("HISTORY-02/03 copies the invoice number onto the entry and keeps a trimmed reason (#873)", async () => {
+  const calls: unknown[][] = [];
+  const tx = {
+    query: async (text: string, values?: unknown[]) => {
+      calls.push([text, values]);
+      return {};
+    },
+  };
+  await logBillingChange(tx, "actor", "hours_returned", {
+    memberId: "member",
+    month: "2026-11",
+    reason: "  Wrong month  ",
+  });
+  await logBillingChange(tx, "actor", "plan_offered", {
+    memberId: "member",
+    amountCents: 100,
+    invoiceId: "invoice",
+    reason: "   ",
+  });
+  await logInvoiceChange(tx, null, "test_payment_failed", "invoice", 5);
+  await logInvoiceChange(
+    tx,
+    "actor",
+    "invoice_voided",
+    "invoice",
+    5,
+    " Duplicate ",
+  );
+  expect(calls.map(([, values]) => values)).toEqual([
+    ["actor", "hours_returned", "member", "2026-11", null, null, "Wrong month"],
+    ["actor", "plan_offered", "member", null, 100, "invoice", null],
+    [null, "test_payment_failed", 5, "invoice", null],
+    ["actor", "invoice_voided", 5, "invoice", "Duplicate"],
+  ]);
+  expect(String(calls[0]![0])).toContain(
+    "(SELECT document->>'number' FROM simple_invoices WHERE id=$6)",
+  );
+  expect(String(calls[2]![0])).toContain("document->>'number'");
 });
 
 it("CHANGELOG-11 refuses a position with an impossible time", async () => {

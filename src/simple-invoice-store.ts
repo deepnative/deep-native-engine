@@ -23,6 +23,7 @@ import {
   type InvoiceTerms,
 } from "./simple-invoice-values.ts";
 import { normalizedEmail } from "./member-email-access.ts";
+import { logBillingChange, logInvoiceChange } from "./staff-change-history.ts";
 import {
   DEFAULT_PAYMENT_TERMS,
   PAYMENT_TERMS,
@@ -111,6 +112,8 @@ const VIEW_SQL: Record<InvoiceView, string> = {
   paid: PAID_SQL,
   void: VOID_SQL,
 };
+/** #871 INVLIST-01: invoices listed per page. */
+export const INVOICE_PAGE = 100;
 /** #854: totals across every matching invoice, not only the listed 100. */
 export interface InvoiceSummary {
   outstandingCents: number;
@@ -120,7 +123,12 @@ export interface InvoiceSummary {
   paid: number;
   void: number;
   hoursToReview: number;
-  /** #856: overdue invoices, and unpaid real money by age. */
+  /**
+   * #856: overdue invoices, and unpaid real money by age. #871 INVAGE-01:
+   * Outstanding is that same real money, so its aging lines add up to it;
+   * unpaid samples are counted apart and are never money.
+   */
+  sampleOutstandingCents?: number;
   overdue: number;
   notYetDueCents: number;
   overdue1to30Cents: number;
@@ -130,23 +138,12 @@ export interface InvoicePlan {
   id: string;
   ownerId: string;
   terms: InvoiceTerms;
-  state: "offered" | "active" | "cancelled";
+  state: "offered" | "active" | "cancelled" | "withdrawn";
+  /** #869: the reason an administrator gave for withdrawing or cancelling it. */
+  endReason?: string | null;
   revision: number;
   nextCycle: number;
 }
-type BillingChangeAction =
-  | "plan_offered"
-  | "rate_set"
-  | "hours_returned"
-  | "hours_overridden"
-  | "hours_entered"
-  | "billing_period_set"
-  | "coaching_invoice_issued"
-  | "issued_from_draft"
-  | "monthly_invoice_issued"
-  | "payment_recorded"
-  | "payment_refunded"
-  | "invoice_voided";
 export interface StoredInvoice {
   id: string;
   /** #844 LINK-01: the student it was issued to; absent once they are gone. */
@@ -169,12 +166,28 @@ export type SampleService =
   | { state: "ready" | "withdrawn"; since: string };
 /** Staff-entered or a signed test event. Never a payment-provider confirmation. */
 export interface InvoicePaymentEvent {
+  /** #859: the entry, so a staff-recorded receipt can be reversed by it. */
+  id?: string;
   kind: "receipt" | "refund" | "failure" | "held";
+  /** #859 PAYFIX-01: when a mistaken receipt was reversed. */
+  reversedOn?: string | null;
+  /** #859: why, for staff only; never read for the student. */
+  reverseReason?: string | null;
   amountCents: number;
   on: string;
   evidence: string | null;
   verification: "manual_unverified" | "signed_test_event";
   recordedBy?: string;
+}
+/** #869: a plan an administrator can withdraw or cancel. */
+export interface OpenPlan {
+  id: string;
+  state: "offered" | "active";
+  revision: number;
+  cadence: "one_time" | "monthly";
+  startsOn: string;
+  student: string | null;
+  totalCents: number;
 }
 export interface InvoiceOverview {
   plans: InvoicePlan[];
@@ -231,7 +244,7 @@ async function issueDates(tx: PracticeTransaction, terms: PaymentTerms) {
   };
 }
 const planColumns =
-  'id,owner_id AS "ownerId",terms,state,revision,next_cycle AS "nextCycle"';
+  'id,owner_id AS "ownerId",terms,state,revision,next_cycle AS "nextCycle",end_reason AS "endReason"';
 const invoiceColumns =
   'id,document,total_cents AS "totalCents",paid_cents AS "paidCents",refunded_cents AS "refundedCents",revision,delivery,void_reason AS "voidReason"';
 const decodeInvoice = (row: StoredInvoice): StoredInvoice => ({
@@ -292,6 +305,9 @@ export interface SavedCoachingMonth {
   overridden?: boolean;
   /** #868 NOHOURS-02: an administrator entered this period's hours. */
   entered?: boolean;
+  /** #863 STUDUE-02/03: the invoice's due date once sent, and whether it is overdue. */
+  dueOn?: string | null;
+  overdue?: boolean;
   /** #865 STUNOTE-01: why an administrator returned the hours, if they did. */
   returnReason?: string | null;
   /** #865 STUNOTE-02: the current invoice was issued from the saved draft. */
@@ -444,33 +460,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return { kind: "ready", value };
   }
   /** #40 CHANGELOG-04: inside the change's transaction, so neither happens alone. */
-  const logChange = (
-    tx: PracticeTransaction,
-    actor: string,
-    action: BillingChangeAction,
-    change: { memberId: string; month?: string; amountCents?: number },
-  ) =>
-    tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,month,amount_cents) VALUES($1,$2,$3,$4,$5)",
-      [
-        actor,
-        action,
-        change.memberId,
-        change.month ?? null,
-        change.amountCents ?? null,
-      ],
-    );
-  const logInvoiceChange = (
-    tx: PracticeTransaction,
-    actor: string,
-    action: BillingChangeAction,
-    invoiceId: string,
-    amountCents: number,
-  ) =>
-    tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,amount_cents) SELECT $1,$2,owner_id,$3 FROM simple_invoices WHERE id=$4",
-      [actor, action, amountCents, invoiceId],
-    );
+  const logChange = logBillingChange;
   // Course IDs in these terms that are no longer offered to this member as
   // the exact published version and title they were proposed with.
   async function unofferedCourses(
@@ -559,7 +549,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
   ): Promise<InvoiceResult<{ created: number }>> {
     const candidates = (
       await tx.query<{ id: string; owner_id: string }>(
-        `SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=(clock_timestamp() AT TIME ZONE 'UTC')::date AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("b.owner_id")} ORDER BY b.owner_id,b.id LIMIT 50`,
+        `SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=toronto_today() AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("b.owner_id")} ORDER BY b.owner_id,b.id LIMIT 50`,
       )
     ).rows;
     let created = 0;
@@ -576,18 +566,16 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
       ).rows[0];
       if (!plan || plan.state !== "active" || plan.nextCycle > 1200) continue;
+      // #871 INVDATE-02: a cycle falls due on its first day in Toronto, the
+      // day the invoice is dated, so it is never dated before its period.
       const period = invoicePeriod(plan.terms.startsOn, plan.nextCycle),
-        today = (
-          await tx.query<{ today: string }>(
-            "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
-          )
-        ).rows[0]!.today;
+        today = await torontoToday(tx);
       if (
         period.start > today ||
         !(await coursesEligible(tx, plan.ownerId, plan.terms, false))
       )
         continue;
-      await issue(
+      const invoiceId = await issue(
         tx,
         plan,
         plan.name,
@@ -599,17 +587,21 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "monthly_invoice_issued", {
           memberId: plan.ownerId,
           amountCents: invoiceTotal(plan.terms),
+          invoiceId,
         });
       created++;
     }
     return { kind: "ready", value: { created } };
   }
   const rateColumns = 'id,effective_month AS "effectiveMonth",cents,version';
-  /** The database clock's UTC month and date; periods follow the date. */
+  /**
+   * The Toronto month and date; periods follow the date. #871: UTC put the
+   * coaching pages a day, and on the 1st a month, ahead in the evening.
+   */
   async function coachingClock(tx: PracticeTransaction) {
     return (
       await tx.query<{ month: string; date: string }>(
-        "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS date",
+        "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS date",
       )
     ).rows[0]!;
   }
@@ -620,7 +612,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return (
       await tx.query<BillingSchedule>(
         `SELECT version,unit,days,to_char(starts_on,'YYYY-MM-DD') AS "startsOn",
-                to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS "setOn"
+                to_char(created_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "setOn"
          FROM coaching_billing_schedules WHERE owner_id=$1 ORDER BY version`,
         [ownerId],
       )
@@ -788,6 +780,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     await logChange(tx, actor, "hours_entered", {
       memberId: input.ownerId,
       month: input.month,
+      reason: input.reason,
     });
     return remember(tx, actor, input.operationId, digest, {
       month: input.month,
@@ -894,6 +887,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       memberId: input.ownerId,
       month: input.month,
       amountCents: total,
+      invoiceId,
     });
     return invoiceId;
   }
@@ -959,6 +953,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                      WHERE s.owner_id=m.owner_id AND s.month=m.month AND s.revision=m.submitted_revision) AS "submittedCents",
                     m.invoice_id AS "invoiceId",i.total_cents::text AS "totalCents",
                     i.paid_cents::text AS "paidCents",i.refunded_cents::text AS "refundedCents",i.voided_at IS NOT NULL AS voided,
+                    CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS "dueOn",
+                    COALESCE(${overdueSql("i.")},false) AS overdue,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered,
                     m.return_reason AS "returnReason",
@@ -1410,6 +1406,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "hours_returned", {
           memberId: input.ownerId,
           month: input.month,
+          reason: input.reason,
         });
         return remember(tx, actor, input.operationId, digest, {
           month: input.month,
@@ -1621,6 +1618,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "hours_overridden", {
           memberId: input.ownerId,
           month: input.month,
+          reason: input.reason,
         });
         return remember(tx, actor, input.operationId, digest, {
           month: input.month,
@@ -1678,9 +1676,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
           return fail("conflict");
         // PERIOD832-03: a defined period is invoiced only after its last day.
+        // #871 INVDATE-01: in Toronto, as issuing from a draft decides it.
         if (
           input.month.length === 10 &&
-          entry.periodEnd >= (await coachingClock(tx)).date
+          entry.periodEnd >= (await torontoToday(tx))
         )
           return fail("invalid");
         const money = await coachingInvoiceMoney(tx, input, entry.snapshot);
@@ -1790,10 +1789,6 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "INSERT INTO coaching_admin_issues(owner_id,month,revision,reason,actor_id) VALUES($1,$2,$3,$4,$5)",
           [input.ownerId, input.month, revision, input.reason.trim(), actor],
         );
-        await logChange(tx, actor, "issued_from_draft", {
-          memberId: input.ownerId,
-          month: input.month,
-        });
         const invoiceId = await writeCoachingInvoice(
           tx,
           actor,
@@ -1803,6 +1798,12 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           money,
           true,
         );
+        await logChange(tx, actor, "issued_from_draft", {
+          memberId: input.ownerId,
+          month: input.month,
+          invoiceId,
+          reason: input.reason,
+        });
         return remember(tx, actor, input.operationId, digest, { invoiceId });
       });
     },
@@ -1958,6 +1959,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await logChange(tx, actor, "coaching_invoice_issued", {
           memberId: input.ownerId,
           amountCents: total,
+          invoiceId,
         });
         return remember(tx, actor, input.operationId, digest, { invoiceId });
       });
@@ -1974,7 +1976,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         ).rows;
         const invoices = (
           await tx.query<StoredInvoice>(
-            `SELECT ${invoiceColumns} FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
+            // #863 STUDUE-03: overdue as staff see it, without the day count.
+            `SELECT ${invoiceColumns},${overdueDaysSql("")} AS "overdueDays" FROM simple_invoices WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100`,
             [actor],
           )
         ).rows.map(decodeInvoice);
@@ -1997,10 +2000,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       token: string,
       ownerId?: string,
       view: InvoiceView = "all",
+      /** #871 INVLIST-01: which 100 invoices of the view, from 1. */
+      page = 1,
     ) {
       if (
         (ownerId !== undefined && !invoiceUuid(ownerId)) ||
-        !INVOICE_VIEWS.includes(view)
+        !INVOICE_VIEWS.includes(view) ||
+        !Number.isSafeInteger(page) ||
+        page < 1 ||
+        page > 100000
       )
         return fail("invalid");
       return run(token, true, async (tx) => {
@@ -2008,7 +2016,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         const members = (
           await tx.query<{ id: string; displayName: string | null }>(
             // #881: an archived student is offered no plan.
-            `SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")} AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.id LIMIT 100`,
+            // #871 INVLIST-01: every active student, by name.
+            `SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")} AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.display_name NULLS LAST,l.id`,
             [ownerId ?? null],
           )
         ).rows;
@@ -2031,14 +2040,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                COALESCE((i.document->>'sample')::boolean,false) AS sample,
                i.document->>'dueOn' AS "dueOn",${OVERDUE_DAYS_SQL} AS "overdueDays"
              FROM simple_invoices i LEFT JOIN learners l ON l.id=i.owner_id
-             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${VIEW_SQL[view]} ORDER BY i.created_at DESC LIMIT 100`,
-            [ownerId ?? null],
+             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${VIEW_SQL[view]} ORDER BY i.created_at DESC,i.id DESC LIMIT ${INVOICE_PAGE} OFFSET $2`,
+            [ownerId ?? null, (page - 1) * INVOICE_PAGE],
           )
         ).rows;
         const summary = (
           await tx.query<InvoiceSummary>(
             `SELECT
-               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL}),0)::float8 AS "outstandingCents",
+               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND NOT i.sample),0)::float8 AS "outstandingCents",
+               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND i.sample),0)::float8 AS "sampleOutstandingCents",
                count(*)::integer AS "all",
                count(*) FILTER (WHERE ${UNPAID_SQL})::integer AS unpaid,
                count(*) FILTER (WHERE ${NOT_SENT_SQL})::integer AS "notSent",
@@ -2061,13 +2071,38 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             periodEnd: string;
             displayName: string | null;
           }>(
-            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND NOT ${archivedStudent("owner_id")} AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id LIMIT 100`,
+            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND NOT ${archivedStudent("owner_id")} AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id,month`,
             [ownerId ?? null],
           )
         ).rows;
+        // #869 PLANADMIN-01/03: proposals not yet accepted and monthly
+        // agreements still running, which an administrator can end.
+        const openPlans = (
+          await tx.query<
+            Omit<OpenPlan, "totalCents"> & { terms: InvoiceTerms }
+          >(
+            `SELECT p.id,p.state,p.revision,p.terms->>'cadence' AS cadence,p.terms->>'startsOn' AS "startsOn",
+               COALESCE(l.display_name,p.recipient_name) AS student,p.terms
+             FROM simple_invoice_plans p JOIN learners l ON l.id=p.owner_id
+             WHERE (p.state='offered' OR (p.state='active' AND p.terms->>'cadence'='monthly'))
+               AND ($1::uuid IS NULL OR p.owner_id=$1)
+             ORDER BY p.created_at DESC,p.id LIMIT 100`,
+            [ownerId ?? null],
+          )
+        ).rows.map(({ terms, ...plan }) => ({
+          ...plan,
+          totalCents: invoiceTotal(terms),
+        }));
         return {
           kind: "ready",
-          value: { members, courses, invoices, coachingPending, summary },
+          value: {
+            members,
+            courses,
+            invoices,
+            coachingPending,
+            summary,
+            openPlans,
+          },
         };
       });
     },
@@ -2389,8 +2424,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           )
         ).rows[0];
         if (!plan) return fail("not-found");
+        // #869: a withdrawn proposal is already closed.
         if (
           plan.state === "cancelled" ||
+          plan.state === "withdrawn" ||
           plan.revision !== input.expectedRevision
         )
           return fail("conflict");
@@ -2398,8 +2435,84 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "UPDATE simple_invoice_plans SET state='cancelled',revision=revision+1 WHERE id=$1",
           [plan.id],
         );
+        // #873 HISTORY-01: the student acted, so the entry names them.
+        await logChange(
+          tx,
+          actor,
+          plan.terms.cadence === "monthly"
+            ? "monthly_plan_cancelled"
+            : "one_time_plan_cancelled",
+          { memberId: actor, amountCents: invoiceTotal(plan.terms) },
+        );
         return remember(tx, actor, input.operationId, digest, {
           cancelled: true,
+        });
+      });
+    },
+    /**
+     * #869 PLANADMIN-01..05: an administrator withdraws a proposal the student
+     * hasn't accepted, or cancels an accepted monthly agreement so no further
+     * cycle is invoiced. Issued invoices are untouched; a replay changes nothing.
+     */
+    async endPlan(
+      token: string,
+      input: {
+        planId: string;
+        expectedRevision: number;
+        operationId: string;
+        reason: string;
+      },
+    ): Promise<
+      InvoiceResult<{ ownerId: string; state: "withdrawn" | "cancelled" }>
+    > {
+      if (
+        !input ||
+        !invoiceUuid(input.planId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceText(input.reason, 500)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "end-plan", input }),
+          previous = await replay<{
+            ownerId: string;
+            state: "withdrawn" | "cancelled";
+          }>(tx, actor, input.operationId, digest);
+        if (previous) return previous;
+        const plan = (
+          await tx.query<InvoicePlan>(
+            `SELECT ${planColumns} FROM simple_invoice_plans WHERE id=$1 FOR UPDATE`,
+            [input.planId],
+          )
+        ).rows[0];
+        if (!plan) return fail("not-found");
+        const state =
+          plan.state === "offered"
+            ? "withdrawn"
+            : plan.state === "active" && plan.terms.cadence === "monthly"
+              ? "cancelled"
+              : null;
+        if (!state || plan.revision !== input.expectedRevision)
+          return fail("conflict");
+        const reason = input.reason.trim();
+        await tx.query(
+          "UPDATE simple_invoice_plans SET state=$2,revision=revision+1,ended_by=$3,end_reason=$4,ended_at=clock_timestamp() WHERE id=$1",
+          [plan.id, state, actor, reason],
+        );
+        await logChange(
+          tx,
+          actor,
+          state === "withdrawn" ? "plan_withdrawn" : "agreement_cancelled",
+          {
+            memberId: plan.ownerId,
+            amountCents: invoiceTotal(plan.terms),
+            reason,
+          },
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          ownerId: plan.ownerId,
+          state,
         });
       });
     },
@@ -2420,13 +2533,16 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (!row) return fail("not-found");
         const payments = (
           await tx.query<InvoicePaymentEvent>(
-            `SELECT p.kind,p.amount_cents AS "amountCents",to_char(p.received_on,'YYYY-MM-DD') AS "on",
+            `SELECT p.id,p.kind,p.amount_cents AS "amountCents",to_char(p.received_on,'YYYY-MM-DD') AS "on",
                     p.evidence_reference AS evidence,p.verification,
+                    to_char(r.reversed_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "reversedOn",
+                    CASE WHEN $2::boolean THEN r.reason END AS "reverseReason",
                     CASE WHEN NOT $2::boolean THEN NULL
                          WHEN p.verification='signed_test_event' THEN 'Signed test event'
                          WHEN p.actor_id IS NULL THEN 'Removed staff account'
                          ELSE 'Staff account '||left(p.actor_id::text,8) END AS "recordedBy"
-             FROM simple_invoice_payments p WHERE p.invoice_id=$1
+             FROM simple_invoice_payments p LEFT JOIN simple_invoice_payment_reversals r ON r.payment_id=p.id
+             WHERE p.invoice_id=$1
                AND NOT (p.kind='held' AND EXISTS(SELECT 1 FROM simple_invoice_payments a
                  WHERE a.provider_event_id=p.provider_event_id AND a.kind='refund'))
              ORDER BY p.received_on,p.recorded_at,p.id`,
@@ -2473,6 +2589,86 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             ...(service ? { service } : {}),
           },
         };
+      });
+    },
+    /**
+     * #859 PAYFIX-01: an administrator reverses a staff-recorded receipt that
+     * was a mistake, with a reason. The balance is due again; the receipt and
+     * its reversal both stay. Funds already refunded can't be reversed.
+     */
+    async reversePayment(
+      token: string,
+      input: {
+        invoiceId: string;
+        paymentId: string;
+        expectedRevision: number;
+        operationId: string;
+        reason: string;
+      },
+    ): Promise<InvoiceResult<{ invoiceId: string }>> {
+      if (
+        !input ||
+        !invoiceUuid(input.invoiceId) ||
+        !invoiceUuid(input.paymentId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceText(input.reason, 500)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "reverse", input }),
+          previous = await replay<{ invoiceId: string }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        const row = (
+          await tx.query<StoredInvoice>(
+            `SELECT ${invoiceColumns} FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+            [input.invoiceId],
+          )
+        ).rows[0];
+        if (!row) return fail("not-found");
+        const invoice = decodeInvoice(row);
+        const payment = (
+          await tx.query<{ amountCents: string; reversed: boolean }>(
+            `SELECT p.amount_cents AS "amountCents",
+               EXISTS(SELECT 1 FROM simple_invoice_payment_reversals r WHERE r.payment_id=p.id) AS reversed
+             FROM simple_invoice_payments p
+             WHERE p.id=$1 AND p.invoice_id=$2 AND p.kind='receipt' AND p.verification='manual_unverified'`,
+            [input.paymentId, invoice.id],
+          )
+        ).rows[0];
+        if (!payment) return fail("not-found");
+        const amount = Number(payment.amountCents);
+        if (
+          payment.reversed ||
+          invoice.revision !== input.expectedRevision ||
+          invoice.paidCents - amount < invoice.refundedCents!
+        )
+          return fail("conflict");
+        const reason = input.reason.trim();
+        await tx.query(
+          "INSERT INTO simple_invoice_payment_reversals(payment_id,invoice_id,actor_id,reason) VALUES($1,$2,$3,$4)",
+          [input.paymentId, invoice.id, actor, reason],
+        );
+        await tx.query(
+          "UPDATE simple_invoices SET paid_cents=paid_cents-$2,revision=revision+1 WHERE id=$1",
+          [invoice.id, amount],
+        );
+        await logInvoiceChange(
+          tx,
+          actor,
+          "payment_reversed",
+          invoice.id,
+          amount,
+          reason,
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          invoiceId: invoice.id,
+        });
       });
     },
     async pay(
@@ -2688,6 +2884,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           "invoice_voided",
           row.id,
           Number(row.totalCents),
+          input.reason,
         );
         return remember(tx, actor, input.operationId, digest, {
           invoiceId: row.id,
@@ -2740,7 +2937,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           if (previous && previous.kind !== "ready") return previous;
           const row = (
             await tx.query<StoredInvoice>(
-              `SELECT ${invoiceColumns} FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+              `SELECT ${invoiceColumns},owner_id AS "ownerId" FROM simple_invoices WHERE id=$1 FOR UPDATE`,
               [input.invoiceId],
             )
           ).rows[0];
@@ -2750,10 +2947,12 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               kind: "ready",
               value: { send: false, invoice: decodeInvoice(row) },
             };
+          // #875 DELINV-02: nothing is emailed once the student's account is gone.
           if (
             row.voidReason !== null ||
             row.revision !== input.expectedRevision ||
-            row.delivery !== "not_sent"
+            row.delivery !== "not_sent" ||
+            !row.ownerId
           )
             return fail("conflict");
           // #842 NOEMAIL-03: nothing to send to without an email.
@@ -2793,13 +2992,24 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           )
         ).rowCount;
         if (!receipt) return fail("denied");
-        const updated = await tx.query(
-          "UPDATE simple_invoices SET delivery=$3,revision=revision+1 WHERE id=$1 AND delivery_operation=$2 AND delivery='sending' RETURNING id",
+        const updated = await tx.query<{ sample: boolean; total: string }>(
+          "UPDATE simple_invoices SET delivery=$3,revision=revision+1 WHERE id=$1 AND delivery_operation=$2 AND delivery='sending' RETURNING sample,total_cents AS total",
           [invoiceId, operationId, sent ? "sent" : "unconfirmed"],
         );
-        return updated.rowCount
-          ? { kind: "ready", value: { invoiceId } }
-          : fail("conflict");
+        if (!updated.rowCount) return fail("conflict");
+        // #873 HISTORY-01: a sample invoice's email goes nowhere.
+        await logInvoiceChange(
+          tx,
+          actor,
+          !sent
+            ? "invoice_email_unconfirmed"
+            : updated.rows[0]!.sample
+              ? "invoice_email_simulated"
+              : "invoice_emailed",
+          invoiceId,
+          Number(updated.rows[0]!.total),
+        );
+        return { kind: "ready", value: { invoiceId } };
       });
     },
     async generateDue(

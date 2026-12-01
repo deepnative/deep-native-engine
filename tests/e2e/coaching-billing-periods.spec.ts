@@ -19,7 +19,7 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
   try {
     const today = (
       await f.pool.query<{ today: string }>(
-        "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
+        "SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today",
       )
     ).rows[0]!.today;
     const day = (offset: number) => addDays(today, offset);

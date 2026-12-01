@@ -6,6 +6,7 @@ import {
   type PracticeTransaction,
 } from "./practice-session-lifetime.ts";
 import type { InvoiceResult } from "./simple-invoice-store.ts";
+import { logInvoiceChange } from "./staff-change-history.ts";
 import {
   invoiceCents,
   invoiceDigest,
@@ -167,7 +168,7 @@ export function testProviderEventStore(pool: Pool) {
     await tx.query(
       `INSERT INTO simple_invoice_payments(id,invoice_id,amount_cents,received_on,kind,verification,evidence_reference,
          provider_event_id,provider_payment_ref,provider_event_type,provider_event_digest,provider_occurred_at)
-       VALUES($1,$2,$3,($4::timestamptz AT TIME ZONE 'UTC')::date,$5,'signed_test_event',$6,$7,$8,$9,$10,$4::timestamptz)`,
+       VALUES($1,$2,$3,($4::timestamptz AT TIME ZONE 'America/Toronto')::date,$5,'signed_test_event',$6,$7,$8,$9,$10,$4::timestamptz)`,
       [
         randomUUID(),
         invoiceId,
@@ -187,9 +188,13 @@ export function testProviderEventStore(pool: Pool) {
         `UPDATE simple_invoices SET ${kind === "receipt" ? "paid_cents=paid_cents" : "refunded_cents=refunded_cents"}+$2,revision=revision+1 WHERE id=$1`,
         [invoiceId, event.amountCents],
       );
-    await tx.query(
-      "INSERT INTO billing_change_events(actor_id,action,member_id,amount_cents) VALUES(NULL,$1,$2,$3)",
-      [HISTORY[kind], ownerId, event.amountCents],
+    // #873 HISTORY-02: the entry names the sample invoice it reached.
+    await logInvoiceChange(
+      tx,
+      null,
+      HISTORY[kind],
+      invoiceId,
+      event.amountCents,
     );
   }
   async function read(tx: PracticeTransaction, invoiceId: string) {

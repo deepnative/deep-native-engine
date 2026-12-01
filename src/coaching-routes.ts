@@ -197,6 +197,9 @@ export function coachingStatus(m: {
   paidCents?: string | number | null;
   refundedCents?: string | number | null;
   voided?: boolean | null;
+  /** #863 STUDUE-02/03: once sent, the due date, and whether it has passed. */
+  dueOn?: string | null;
+  overdue?: boolean | null;
 }) {
   const total = m.totalCents == null ? null : Number(m.totalCents);
   const paid = Number(m.paidCents ?? 0),
@@ -212,7 +215,7 @@ export function coachingStatus(m: {
             : "Invoiced · Partly refunded"
           : paid >= total
             ? "Invoiced · Paid"
-            : `Invoiced · ${money(total - paid)} due`;
+            : `Invoiced · ${m.overdue ? "Overdue · " : ""}${money(total - paid)} due${m.dueOn ? ` ${dayLabel(m.dueOn)}` : ""}`;
   if (m.state === "submitted") return "Awaiting review";
   return m.returned ? "Returned for correction" : "Draft";
 }

@@ -549,8 +549,8 @@ it("CONSOLEMONTHS-01..03 lists this month, last month and the latest earlier mon
   const [busy, older, idle] = await learners(3);
   const { current, previous } = (
     await pool.query<{ current: string; previous: string }>(
-      `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS current,
-       to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM') AS previous`,
+      `SELECT to_char(toronto_today(),'YYYY-MM') AS current,
+       to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM') AS previous`,
     )
   ).rows[0]!;
   const save = (
