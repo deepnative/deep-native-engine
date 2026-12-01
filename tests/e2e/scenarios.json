@@ -3056,6 +3056,15 @@
       "critical": false
     },
     {
+      "id": "L344",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented student, rate, billing details and reason, port0 server; desktop/mobile Chromium",
+      "steps": "RECIP-01/02/03: the administrator sets a rate; the student saves billing details A and a draft period; follows Change to billing details and saves B; reopens Coaching and requests the invoice; the administrator opens the period; the student saves billing details C; the administrator reopens the period and returns it for correction; the student reopens Coaching and requests the invoice again; the administrator opens the period",
+      "expected": "The draft first shows Invoice to A, then B with no trace of A, fitting the page width; the requested period is addressed to B; changing to C leaves the submitted period addressed to B; the returned period shows C and its new request is addressed to C",
+      "issues": [864],
+      "critical": false
+    },
+    {
       "id": "L348",
       "actor": "Platform administrator who is also a student",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, invented addresses, administrator session expired in the database, port0 server; desktop/mobile Chromium",
