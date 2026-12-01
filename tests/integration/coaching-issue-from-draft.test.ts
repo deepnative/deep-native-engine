@@ -120,7 +120,9 @@ beforeAll(async () => {
   );
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
+      // #871: a coaching period has ended once its last day is before today
+      // in Toronto, so months are counted in Toronto too.
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;
   current = clock.month;
