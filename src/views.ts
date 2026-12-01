@@ -28,7 +28,7 @@ import type { LandingNotice } from "./landing-notice.ts";
 import {
   BACKUP_RETENTION,
   BACKUP_RETENTION_DAYS,
-  BILLING_RETAINED_FIELDS,
+  billingRetainedFields,
   BILLING_RETENTION,
   BILLING_RETENTION_YEARS,
   billingRetainedUntil,
@@ -134,7 +134,7 @@ export function escape(value: string) {
 }
 // #40 ERASE-06: the records listed in MEMBER-DELETION-RETENTION.md, in plain words.
 export function deletionKept() {
-  return `<div id="deletion-kept"><p>Deleting removes your profile, learning records, saved work, files and sharing choices, and signs you out on every browser.</p><p>Some records stay after deletion:</p><ul><li>${BILLING_RETENTION} ${BILLING_RETAINED_FIELDS}</li><li>Change history entries for staff changes to your coaches or billing, with your student reference and any amount, but no name or email.</li><li>A note that an administrator looked up your email address, which keeps a fingerprint of the address, not the address.</li><li>Counts that limit repeated sign-in and email attempts, tied to a fingerprint of your email address. Later sign-in activity on the site clears them once they are a day or 30 days old.</li><li>A coach or administrator role you were given stays with your email address until an administrator removes it.</li></ul><p>${BACKUP_RETENTION}</p></div>`;
+  return `<div id="deletion-kept"><p>Deleting removes your profile, learning records, saved work, files and sharing choices, and signs you out on every browser.</p><p>Some records stay after deletion:</p><ul><li>${BILLING_RETENTION} ${billingRetainedFields()}</li><li>Change history entries for staff changes to your coaches or billing, with your student reference and any amount, but no name or email.</li><li>A note that an administrator looked up your email address, which keeps a fingerprint of the address, not the address.</li><li>Counts that limit repeated sign-in and email attempts, tied to a fingerprint of your email address. Later sign-in activity on the site clears them once they are a day or 30 days old.</li><li>A coach or administrator role you were given stays with your email address until an administrator removes it.</li></ul><p>${BACKUP_RETENTION}</p></div>`;
 }
 // ACCOUNT-01 (#846): two periods beside the control; the full list is one
 // click away, still ahead of the confirmation.

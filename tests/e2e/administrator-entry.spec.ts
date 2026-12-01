@@ -1776,7 +1776,7 @@ test("[L282] required names identify learners while legacy work and administrato
     await closeLoopback(f.server);
   }
 });
-test("[L353] #874 WORDING-01/04 a coach-only account lands on its students; dead links and a signed-out Coaching visit lead to sign-in", async ({
+test("[L355] #874 WORDING-01/04 a coach-only account lands on its students; dead links and a signed-out Coaching visit lead to sign-in", async ({
   page,
 }) => {
   const coach = await fixture(page, "coach-348@example.test");

@@ -5,6 +5,7 @@ import { listenLoopback, closeLoopback } from "../support/loopback-server.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AdministratorDiagnostics } from "../../src/administrator-diagnostics.ts";
 import type { WorkWaiting } from "../../src/administrator-work-waiting.ts";
+import { withHosting } from "../../src/hosting-presentation.ts";
 import {
   waitedFor,
   workQueueTools,
@@ -1376,4 +1377,24 @@ it("ADMINEXP-01 tells an owner to end the earlier session and offers the button"
     `<form method="post" action="/admin/end"><input type="hidden" name="csrf" value="${csrf(token, secret)}"><button type="submit">End administration for this sign-in</button></form>`,
   );
   expect(r.text).not.toContain("Administration unavailable");
+});
+
+// #860 follow-up: the hosted site lists only the administrator's own support
+// desk; feedback, workflow and contribution queues belong to hidden roles.
+it("STAFFHIDE-05 the hosted work-waiting card lists only support requests", () => {
+  const all = {
+    support: true,
+    feedback: true,
+    workflow: true,
+    contributions: true,
+  };
+  const hosted = withHosting(true, () => workWaitingCard(invented, all));
+  expect(hosted).toContain('data-work-queue="support"');
+  expect(hosted).toContain('href="/operator/support-assignment/inbox"');
+  for (const key of ["feedback", "workflow", "contributions"])
+    expect(hosted).not.toContain(`data-work-queue="${key}"`);
+  expect(hosted).not.toContain("Workflow review references");
+  const local = workWaitingCard(invented, all);
+  for (const key of ["support", "feedback", "workflow", "contributions"])
+    expect(local).toContain(`data-work-queue="${key}"`);
 });

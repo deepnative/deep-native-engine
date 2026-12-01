@@ -113,7 +113,7 @@ test("[L310] ADMSUP-01..04 an administrator answers a member's support request t
 // #874 HOSTEDADMIN-01/02: L310 passed while the hosted site hid the support
 // desk, because loopback http is never detected as hosted. This journey runs
 // the administrator's own pages with the hosted presentation.
-test("[L354] HOSTEDADMIN-01/02 on the hosted presentation an administrator enters, opens Students, Invoices, Roles and History, and answers a support request", async ({
+test("[L356] HOSTEDADMIN-01/02 on the hosted presentation an administrator enters, opens Students, Invoices, Roles and History, and answers a support request", async ({
   page,
   browser,
 }) => {
