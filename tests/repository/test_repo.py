@@ -1330,3 +1330,58 @@ class AzureReleasePreservation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostedBrowserSettings(unittest.TestCase):
+    """#874: a setting enabled for the browser tests is enabled on the hosted site too."""
+
+    # Settings the browser tests may enable that the hosted site never has,
+    # each with the reason it is left out.
+    TEST_ONLY = {
+        "DNE_TEST_AI_FAULTS": "marked invented text makes the local AI step fail; test fault injection only",
+        "DNE_TEST_EVIDENCE_CLOCK": "a test clock for evidence timestamps; test only",
+    }
+
+    @staticmethod
+    def browser_enabled(text):
+        import re
+
+        return set(re.findall(r'\b(DNE_[A-Z0-9_]+): "(?:enabled|1)"', text))
+
+    def hosted(self):
+        import re
+
+        release = AzureReleasePreservation.release()
+        released = {
+            key
+            for group in (release.CONFIG, release.INVOICE, release.DEMO, release.FEATURES)
+            for key, value in group.items()
+            if value == "enabled"
+        }
+        infra = set(re.findall(r'(DNE_[A-Z0-9_]+)\s*=\s*"enabled"', (SOURCE / "infra/app.tf").read_text()))
+        return released, infra
+
+    def test_every_browser_setting_is_hosted_or_a_listed_exception(self):
+        released, infra = self.hosted()
+        for config in ("playwright.config.ts", "playwright.provisional.config.ts", "playwright.full.config.ts", "playwright.cross-browser.config.ts"):
+            enabled = self.browser_enabled((SOURCE / config).read_text())
+            missing = sorted(enabled - released - set(self.TEST_ONLY))
+            self.assertEqual(missing, [], f"{config} enables settings the release script does not")
+            missing = sorted(enabled - infra - set(self.TEST_ONLY))
+            self.assertEqual(missing, [], f"{config} enables settings infra/app.tf does not")
+
+    def test_the_two_hosted_off_pages_stay_off_in_the_browser_tests(self):
+        text = (SOURCE / "playwright.config.ts").read_text()
+        for key in ("DNE_SUPPORT_TIME_GRANT_ADMINISTRATION", "DNE_LOCAL_AI_HOLD_INSPECTION"):
+            self.assertNotIn(key, text)
+
+    def test_a_missing_setting_is_reported(self):
+        released, _ = self.hosted()
+        enabled = self.browser_enabled('env: { DNE_INVENTED_PAGE: "enabled", DNE_TEST_AI_FAULTS: "enabled" }')
+        self.assertEqual(sorted(enabled - released - set(self.TEST_ONLY)), ["DNE_INVENTED_PAGE"])
+
+    def test_every_exception_is_still_used(self):
+        used = set()
+        for config in SOURCE.glob("playwright*.config.ts"):
+            used |= self.browser_enabled(config.read_text())
+        self.assertEqual(sorted(set(self.TEST_ONLY) - used), [])

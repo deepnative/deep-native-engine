@@ -36,8 +36,8 @@ export default defineConfig({
       DNE_SAMPLE_ASSIGNMENT_ADMINISTRATION: "enabled",
       DNE_REVIEW_TIME_WRITES: "enabled",
       DNE_REVIEW_TIME_GRANT_ADMINISTRATION: "enabled",
-      DNE_SUPPORT_TIME_GRANT_ADMINISTRATION: "enabled",
-      DNE_LOCAL_AI_HOLD_INSPECTION: "enabled",
+      // #874 (owner, 30 November 2026): support-time grant administration and
+      // local AI hold inspection stay off, as on the hosted site.
       DNE_TEST_AI_FAULTS: "enabled",
       DNE_PRIVATE_STORAGE_ROOT: process.env.DNE_TEST_PRIVATE_STORAGE_ROOT!,
     },
