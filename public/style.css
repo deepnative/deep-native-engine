@@ -1605,6 +1605,14 @@ footer {
 .coach-hours td:last-child {
   white-space: normal;
 }
+/* #862: the period, assignment date and administrator notes each sit on
+   their own line under the name or status. */
+.coach-hours td > span {
+  display: block;
+}
+.coach-hours .coach-note {
+  margin: 4px 0 0;
+}
 @media (max-width: 480px) {
   .coach-hours th,
   .coach-hours td {

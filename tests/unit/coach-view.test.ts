@@ -42,40 +42,68 @@ it("ROLES-03/04 the coach summary checks the coach role, then reads hours only",
       rows: [
         {
           displayName: "Ada",
+          assignedOn: "2026-10-01",
           minutes: 90,
           state: "draft",
-          returned: false,
+          returnReason: null,
+          overrideReason: null,
+          overrideState: null,
           key: "2026-11",
           start: "2026-11-01",
           end: "2026-11-30",
         },
+        // #862 COACHVIEW-03: returned with the administrator's reason.
         {
           displayName: null,
+          assignedOn: "2026-10-02",
           minutes: 30,
           state: "draft",
-          returned: true,
+          returnReason: "Split the two sessions",
+          overrideReason: null,
+          overrideState: null,
           key: "2026-11",
           start: "2026-11-01",
           end: "2026-11-30",
         },
+        // #862 COACHVIEW-03: changed while submitted, then the latest reason.
         {
           displayName: "Bo",
+          assignedOn: "2026-10-03",
           minutes: 60,
           state: "submitted",
-          returned: false,
+          returnReason: null,
+          overrideReason: "One session was 30 minutes",
+          overrideState: "submitted",
           key: "2026-11",
           start: "2026-11-01",
           end: "2026-11-30",
         },
-        // #832: a two-week period that ends in the month, named by its dates.
+        // #832: a two-week period that ends in the month, named by its dates;
+        // #862: hours an administrator entered for the student.
         {
           displayName: "Cy",
+          assignedOn: "2026-10-04",
           minutes: 15,
           state: "invoiced",
-          returned: false,
+          returnReason: null,
+          overrideReason: "Entered from the coach's log",
+          overrideState: "new",
           key: "2026-11-02",
           start: "2026-11-02",
           end: "2026-11-15",
+        },
+        // #862 COACHVIEW-02: an assigned student with nothing saved.
+        {
+          displayName: "Di",
+          assignedOn: "2026-10-05",
+          minutes: null,
+          state: null,
+          returnReason: null,
+          overrideReason: null,
+          overrideState: null,
+          key: null,
+          start: null,
+          end: null,
         },
       ],
     });
@@ -87,22 +115,52 @@ it("ROLES-03/04 the coach summary checks the coach role, then reads hours only",
       today: "2026-11",
       assigned: 4,
       rows: [
-        { name: "Ada", minutes: 90, status: "Draft" },
-        { name: null, minutes: 30, status: "Returned for changes" },
-        { name: "Bo", minutes: 60, status: "Submitted" },
+        {
+          name: "Ada",
+          assignedOn: "2026-10-01",
+          minutes: 90,
+          status: "Draft",
+          notes: [],
+        },
+        {
+          name: null,
+          assignedOn: "2026-10-02",
+          minutes: 30,
+          status: "Returned for changes",
+          notes: [{ kind: "returned", reason: "Split the two sessions" }],
+        },
+        {
+          name: "Bo",
+          assignedOn: "2026-10-03",
+          minutes: 60,
+          status: "Submitted",
+          notes: [{ kind: "changed", reason: "One session was 30 minutes" }],
+        },
         {
           name: "Cy",
+          assignedOn: "2026-10-04",
           minutes: 15,
           status: "Reviewed",
           period: { key: "2026-11-02", start: "2026-11-02", end: "2026-11-15" },
+          notes: [{ kind: "entered", reason: "Entered from the coach's log" }],
+        },
+        {
+          name: "Di",
+          assignedOn: "2026-10-05",
+          minutes: null,
+          status: "No hours saved",
+          notes: [],
         },
       ],
     },
   });
   const sql = String(query.mock.calls.at(-1)![0]);
   expect(sql).not.toMatch(/rate|cents|invoice|INSERT|UPDATE |DELETE/i);
-  // #684 COACHLINK-02: only learners assigned to this coach are read.
+  // #684 COACHLINK-02 / #862 COACHVIEW-02: every learner assigned to this
+  // coach, and no one else, with their saved periods if any.
   expect(sql).toContain("FROM coach_assignments a");
+  expect(sql).toContain("c.token_hash=$2");
+  expect(sql).toContain("LEFT JOIN coaching_months m");
   // #696 ROLE-LABEL-03: the role check also counts this coach's learners.
   expect(String(query.mock.calls.at(-2)![0])).toContain(
     "count(DISTINCT a.learner_id)::integer FROM coach_assignments",
@@ -131,14 +189,28 @@ it("ROLES-03 Coaching lists each person's hours and status with no billing", asy
       today: "2026-11",
       assigned: 2,
       rows: [
-        { name: "Ada <Lovelace>", minutes: 90, status: "Submitted" },
-        { name: null, minutes: 45, status: "Draft" },
+        {
+          name: "Ada <Lovelace>",
+          assignedOn: "2026-09-01",
+          minutes: 90,
+          status: "Submitted",
+          notes: [],
+        },
+        {
+          name: null,
+          assignedOn: "2026-09-02",
+          minutes: 45,
+          status: "Draft",
+          notes: [],
+        },
         // #832: a billing period that ends in the month, named by its dates.
         {
           name: "Bo",
+          assignedOn: "2026-09-03",
           minutes: 60,
           status: "Submitted",
           period: { key: "2026-10-05", start: "2026-10-05", end: "2026-10-18" },
+          notes: [],
         },
       ],
     },
@@ -151,11 +223,13 @@ it("ROLES-03 Coaching lists each person's hours and status with no billing", asy
   expect(r.text).toContain("<h1>Coaching</h1>");
   expect(r.text).toContain("October 2026");
   expect(r.text).toContain(
-    "<td>Ada &lt;Lovelace&gt;</td><td>1h 30m</td><td>Submitted</td>",
+    '<td>Ada &lt;Lovelace&gt;<span class="small">Assigned to you 1 Sept 2026</span></td><td>1h 30m</td><td>Submitted</td>',
   );
-  expect(r.text).toContain("<td>Name needed</td><td>0h 45m</td><td>Draft</td>");
   expect(r.text).toContain(
-    "<td>Bo<span>5 Oct 2026 to 18 Oct 2026</span></td><td>1h</td><td>Submitted</td>",
+    '<td>Name needed<span class="small">Assigned to you 2 Sept 2026</span></td><td>0h 45m</td><td>Draft</td>',
+  );
+  expect(r.text).toContain(
+    '<td>Bo<span>5 Oct 2026 to 18 Oct 2026</span><span class="small">Assigned to you 3 Sept 2026</span></td><td>1h</td><td>Submitted</td>',
   );
   expect(r.text).toContain(
     "A billing period shorter or longer than a calendar month is listed in the month it ends.",
@@ -171,6 +245,65 @@ it("ROLES-03 Coaching lists each person's hours and status with no billing", asy
   expect(r.text).toContain(
     '<caption class="visually-hidden">Coaching hours for October 2026</caption>',
   );
+});
+
+it("#862 COACHVIEW-02/03 every assigned student is listed, and administrator changes show with their reason", async () => {
+  const f = fixture({
+    kind: "ready",
+    value: {
+      month: "2026-11",
+      today: "2026-11",
+      assigned: 4,
+      rows: [
+        {
+          name: "Ada",
+          assignedOn: "2026-10-01",
+          minutes: null,
+          status: "No hours saved",
+          notes: [],
+        },
+        // Two students with one name are told apart by their assignment date.
+        {
+          name: "Ada",
+          assignedOn: "2026-10-20",
+          minutes: 60,
+          status: "Returned for changes",
+          notes: [{ kind: "returned", reason: "Split <the> sessions" }],
+        },
+        {
+          name: "Bo",
+          assignedOn: "2026-10-02",
+          minutes: 30,
+          status: "Submitted",
+          notes: [{ kind: "changed", reason: "One was 30 minutes" }],
+        },
+        {
+          name: "Cy",
+          assignedOn: "2026-10-03",
+          minutes: 120,
+          status: "Submitted",
+          notes: [{ kind: "entered", reason: "From the log" }],
+        },
+      ],
+    },
+  });
+  const r = await (await f.http()).get("/coach").set("Cookie", member);
+  expect(r.text).toContain(
+    "Every student assigned to you, with the coaching hours they have saved.",
+  );
+  expect(r.text).toContain(
+    '<td>Ada<span class="small">Assigned to you 1 Oct 2026</span></td><td>—</td><td>No hours saved</td>',
+  );
+  expect(r.text).toContain(
+    '<td>Ada<span class="small">Assigned to you 20 Oct 2026</span></td><td>1h</td><td>Returned for changes<p class="small coach-note">Returned to the student for changes. Reason: Split &lt;the&gt; sessions</p></td>',
+  );
+  expect(r.text).toContain(
+    '<td>Submitted<p class="small coach-note">Hours changed by an administrator. Reason: One was 30 minutes</p></td>',
+  );
+  expect(r.text).toContain(
+    '<td>Submitted<p class="small coach-note">Hours entered by an administrator. Reason: From the log</p></td>',
+  );
+  expect(r.text).not.toMatch(/\$|CAD|cents|per hour|rate/i);
 });
 
 it("ROLES-03 the current month has no next link and an empty month says so", async () => {

@@ -882,7 +882,7 @@ it("GAPS-03 tells the administrator to set a missing rate, and the student to as
   f.service.coachingOverview.mockResolvedValue(none);
   const member = (await f.get("/account/coaching")).text;
   expect(member).toContain(
-    "Ask your coach or administrator to set it, then come back here to request the invoice.",
+    "Ask an administrator to set it, then come back here to request the invoice.",
   );
   expect(member).toContain("Rate: not set yet");
   const staff = (await f.get(`/operator/coaching/${id}`)).text;
@@ -2002,7 +2002,7 @@ it("NEXTSTEP-02 names one plain next action for each state of the month", async 
   expect(currentStep(text)).toBe("Request invoice");
   expect(card(text)).toContain('<li class="done">Save hours</li>');
   expect(card(text)).toContain(
-    "Your 1 hour 30 minutes are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it, then come back here to request the invoice.",
+    "Your 1 hour 30 minutes are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask an administrator to set it, then come back here to request the invoice.",
   );
   expect(card(text)).not.toContain('class="button"');
   // Rate set, no invoice email: #842 NOEMAIL-02 still ready to request.
@@ -2307,7 +2307,7 @@ it("ONEPAGE-03 with no rate shows the request button unavailable and says to ask
   );
   const form = hoursForm(mainHtml((await f.get("/account/coaching")).text));
   expect(form).toContain(
-    "<h3>Request the invoice</h3><p class=\"rate-missing\">Your hourly rate for October 2026 isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it. You can save your hours now and request the invoice here once it's set.</p>",
+    "<h3>Request the invoice</h3><p class=\"rate-missing\">Your hourly rate for October 2026 isn't set yet, so the invoice can't be requested. Ask an administrator to set it. You can save your hours now and request the invoice here once it's set.</p>",
   );
   expect(form).toContain(
     '<div class="form-actions"><button name="action" value="save">Save draft</button><button type="button" disabled>Save and request invoice</button></div>',
@@ -2326,7 +2326,7 @@ it("ONEPAGE-03 confirms a save with no rate by saying what to ask for", async ()
     (await f.get(`/account/coaching?month=${month}&done=saved`)).text,
   );
   expect(text).toContain(
-    '<p class="notice" role="status">Saved 1 hour 30 minutes for October 2026. Ask your coach or administrator to set your hourly rate, then request the invoice here.</p>',
+    '<p class="notice" role="status">Saved 1 hour 30 minutes for October 2026. Ask an administrator to set your hourly rate, then request the invoice here.</p>',
   );
 });
 it("ADMINEXP-02 says the administrator session ended when a coaching action is refused for it", async () => {
@@ -2408,7 +2408,7 @@ it("ONEPAGE-02 covers the request's remaining refusals and the first-visit wordi
     ready({ ...value, entry: null, rate: null, rates: [] }),
   );
   expect(mainHtml((await f.get("/account/coaching")).text)).toContain(
-    "Enter your coaching hours for October 2026 below and save them. Your hourly rate isn't set yet; ask your coach or administrator to set it, then request the invoice here.",
+    "Enter your coaching hours for October 2026 below and save them. Your hourly rate isn't set yet; ask an administrator to set it, then request the invoice here.",
   );
   const disabled = fixture(true);
   expect(

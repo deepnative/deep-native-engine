@@ -256,7 +256,7 @@ function studentNextStep(s: {
     [step, status] = [0, "Nothing saved yet"];
     message = rate
       ? `Enter your coaching hours for ${label} below, then choose Save and request invoice.`
-      : `Enter your coaching hours for ${label} below and save them. Your hourly rate isn't set yet; ask your coach or administrator to set it, then request the invoice here.`;
+      : `Enter your coaching hours for ${label} below and save them. Your hourly rate isn't set yet; ask an administrator to set it, then request the invoice here.`;
   } else if (e.state === "submitted") {
     [step, status] = [2, "Awaiting review"];
     message = `Your invoice request is with your administrator for review. The invoice appears here once it is issued; nothing is charged on this site.${s.periodEnd ? ` The invoice can be issued after this ${s.unit} ends on ${dayLabel(s.periodEnd)}.` : ""}`;
@@ -273,7 +273,7 @@ function studentNextStep(s: {
     message = `Your administrator returned these hours: ${escape(e.returnReason)}. Correct them below and choose Save and request invoice.`;
   } else if (!rate) {
     [step, status] = [1, "Draft, not sent yet"];
-    message = `Your ${hours} are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it, then come back here to request the invoice.`;
+    message = `Your ${hours} are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask an administrator to set it, then come back here to request the invoice.`;
   } else if (amount === null) {
     [step, status] = [1, "Draft, not sent yet"];
     message =
@@ -625,7 +625,7 @@ export function mountCoachingRoutes(
       // NEXTSTEP-03: a plain confirmation after the student's save or request.
       const done =
         !admin && e && req.query.done === "saved"
-          ? `Saved ${coachingDuration(e.minutes)} for ${label}.${v.rate ? "" : " Ask your coach or administrator to set your hourly rate, then request the invoice here."}`
+          ? `Saved ${coachingDuration(e.minutes)} for ${label}.${v.rate ? "" : " Ask an administrator to set your hourly rate, then request the invoice here."}`
           : !admin && req.query.done === "requested"
             ? `Invoice requested for ${label}. Your administrator will review it.`
             : "";
@@ -697,7 +697,7 @@ export function mountCoachingRoutes(
           fields = `${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", e?.revision ?? 0)}${hidden("month", v.month)}${e ? hidden("saved", draftPrint(e.minutes, e.name, e.email, e.company ?? "")) : ""}`,
           request = rate
             ? `<h3>Request the invoice</h3><p>The subtotal is your hours × your hourly rate, before ${hst ? `${escape(hst.label)}. ${escape(hst.label)} at ${taxRate(hst)} is added when the invoice is issued` : "tax"}.</p>${e && amount === 0 ? "<p>A zero-total submission creates no invoice.</p>" : ""}${e && amount === null ? '<p role="alert">The saved duration at this rate exceeds the invoice amount limit. Correct the draft or ask the administrator to review the rate.</p>' : ""}<label class="check"><input type="checkbox" name="confirm" value="submit" required><span>I confirm these hours, recipient and the rate ${money(rate.cents)} per hour for ${label}. ${v.sample ? "This is a sample, not payable." : "I submit for configured offline invoicing; issued financial records may be retained after account deletion."}</span></label>${hidden("rateId", rate.id)}${hidden("sample", String(v.sample))}<div class="form-actions"><button class="secondary" name="action" value="save" formnovalidate>Save draft</button><button name="action" value="request" formaction="${base}/request">Save and request invoice</button></div>`
-            : `<h3>Request the invoice</h3><p class="rate-missing">Your hourly rate for ${label} isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it. You can save your hours now and request the invoice here once it's set.</p><div class="form-actions"><button name="action" value="save">Save draft</button><button type="button" disabled>Save and request invoice</button></div>`;
+            : `<h3>Request the invoice</h3><p class="rate-missing">Your hourly rate for ${label} isn't set yet, so the invoice can't be requested. Ask an administrator to set it. You can save your hours now and request the invoice here once it's set.</p><div class="form-actions"><button name="action" value="save">Save draft</button><button type="button" disabled>Save and request invoice</button></div>`;
         body += `<h2>Your hours</h2><form id="hours-form" method="post" action="${base}/save">${fields}<div class="duration-fields"><label>Hours<input name="hours" type="number" min="0" max="${defined ? period.days * 24 : 744}" step="1" value="${Math.floor((e?.minutes ?? 0) / 60)}" required></label><label>Minutes<input name="minutes" type="number" min="0" max="59" step="1" value="${(e?.minutes ?? 0) % 60}" required></label></div>${hidden("name", to.name)}${hidden("email", to.email)}${hidden("company", to.company)}<p class="invoice-to">Invoice to: <strong>${escape(to.name)}</strong>${to.company ? ` · ${escape(to.company)}` : ""}${to.email ? ` · ${escape(to.email)}` : ""}. <a href="/account/billing">Change</a>${to.email ? "" : '<br><span class="small">The invoice will be under Invoices.</span>'}</p>${request}</form>`;
       }
       if (e?.invoiceId)

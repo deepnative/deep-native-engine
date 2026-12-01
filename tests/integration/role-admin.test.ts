@@ -233,9 +233,15 @@ it("DEFCOACH-01/04 an administrator sets each learner's coaches; each coach sees
     );
   const shiHash = hash("shi@deepnative.io"),
     tomHash = hash("tom@deepnative.io");
+  // #862: the roster also lists the other default coach, who is a learner
+  // here with nothing saved; these checks follow the students with hours.
   const rows = async (token: string) => {
     const r = await coach.summary(token);
-    return r.kind === "ready" ? r.value.rows.map((row) => row.name) : r.kind;
+    return r.kind === "ready"
+      ? r.value.rows
+          .filter((row) => row.minutes !== null)
+          .map((row) => row.name)
+      : r.kind;
   };
 
   // DEFCOACH-03: new learners start with both default coaches.

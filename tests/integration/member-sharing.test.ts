@@ -103,7 +103,7 @@ it("WHOSEES-01 a new member has nothing shared", async () => {
     eventPermissions: 0,
     openSupport: 0,
     publishedContributions: 0,
-    coaches: expect.any(Number) as number,
+    coaches: expect.any(Array) as (string | null)[],
     staffWithAccess: 0,
   });
 });
@@ -292,22 +292,36 @@ it("WHOSEES-05 published contributions are counted", async () => {
   expect((await summary(token)).publishedContributions).toBe(1);
 });
 
-it("WHOSEES-06 default coaches count from the start and a removed coach stops counting", async () => {
+it("WHOSEES-06 / #862 default coaches are listed from the start and a removed coach is not", async () => {
   await pool.query(
     `INSERT INTO account_roles(email_hash,role)
      SELECT email_hash,'coach' FROM default_coaches ON CONFLICT DO NOTHING`,
   );
   const { token, id } = await member();
   const defaults = await pool.query("SELECT 1 FROM default_coaches");
-  expect((await summary(token)).coaches).toBe(defaults.rowCount);
+  // Default coaches who have not signed up have no display name yet.
+  expect((await summary(token)).coaches).toEqual(
+    Array(defaults.rowCount).fill(null),
+  );
   await pool.query("DELETE FROM coach_assignments WHERE learner_id=$1", [id]);
-  expect((await summary(token)).coaches).toBe(0);
+  expect((await summary(token)).coaches).toEqual([]);
   await seed(
     `INSERT INTO coach_assignments(learner_id,coach_email_hash,assigned_by)
      VALUES($1,$2,$3)`,
     [id, hash("invented-coach@example.test"), randomUUID()],
   );
-  expect((await summary(token)).coaches).toBe(1);
+  expect((await summary(token)).coaches).toEqual([null]);
+  // #862: once the coach has an account, the student sees its display name.
+  const coach = await member();
+  await pool.query(
+    "UPDATE learners SET display_name='Invented Coach' WHERE id=$1",
+    [coach.id],
+  );
+  await seed(
+    "INSERT INTO member_email_identities(email_hash,principal_id) VALUES($1,$2)",
+    [hash("invented-coach@example.test"), coach.id],
+  );
+  expect((await summary(token)).coaches).toEqual(["Invented Coach"]);
 });
 
 it("WHOSEES-07 a member reads only their own page and departed members are denied", async () => {

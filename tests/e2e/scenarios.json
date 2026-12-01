@@ -3045,6 +3045,15 @@
       "expected": "An archive needs a reason; the archived student's page says so and offers no rate form; Students hides them and Show archived students lists them; the student sees coaching paused and no Save draft; unarchiving restores the list entry and the forms; a delete needs the confirmation; the account is deleted; Change history shows the archive and the deletion with their reasons, the deletion without the student's name; the student's page says the account is not found",
       "issues": [881],
       "critical": false
+    },
+    {
+      "id": "L345",
+      "actor": "Student, coach and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, invented coach, students and reason, port0 server; desktop/mobile Chromium",
+      "steps": "COACHVIEW-01/02/03/04: three people register; one gets the coach role; the administrator makes her one student's only coach; the coach opens Coaching; the student saves hours with no rate set; the coach reloads; the administrator changes the hours with a reason; the coach reloads; the student opens Who can see my work",
+      "expected": "The coach sees her assigned student before any hours are saved and never the unassigned one; the student is told only an administrator sets the rate; the coach then sees the saved hours, and after the change the new figure with the administrator's reason and no billing; the student sees the coach's name; no sideways scroll",
+      "issues": [862],
+      "critical": false
     }
   ],
   "fullMvp": [
