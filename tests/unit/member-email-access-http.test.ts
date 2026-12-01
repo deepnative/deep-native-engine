@@ -652,3 +652,39 @@ it("NAV-01 sign-out GET never mutates an expired or malformed request", async ()
   ).toBe(400);
   expect(email.signOut).not.toHaveBeenCalled();
 });
+
+// #867 WORDING-01/02 (owner, 30 November 2026): each refusal page links to
+// its next step and names the page where the form now is.
+it("#867 WORDING-01 Link unavailable and Session expired link to the next step", async () => {
+  const { application, email } = fixture();
+  for (const response of [
+    await get(application, "/email/confirm?code=bad"),
+    await (async () => {
+      email.consume.mockResolvedValueOnce({ kind: "unavailable" } as never);
+      return post(application, "/email/confirm", { code });
+    })(),
+    await post(fixture(true, false).application, "/email/confirm", { code }),
+  ]) {
+    expect(response.text).toContain("<h1>Link unavailable</h1>");
+    expect(response.text).toContain(
+      '<p><a href="/email/sign-in">Get a new sign-in link</a> · <a href="/account">Link an email from My account</a></p>',
+    );
+  }
+  const expired = await post(fixture(false).application, "/email/attach", {
+    email: "x@example.com",
+  });
+  expect(expired.status).toBe(401);
+  expect(expired.text).toContain(
+    '<p><a href="/learn">Open your learning path</a> · <a href="/email/sign-in">Sign in</a></p>',
+  );
+});
+it("#867 WORDING-02 Sign-out unavailable points to the sign-out page, not a form on My account", async () => {
+  const { application } = fixture();
+  const response = await post(application, "/account/sign-out?x=1", {});
+  expect(response.status).toBe(400);
+  expect(response.text).toContain(
+    "This sign-out request wasn’t accepted. Open the sign-out page and try again.",
+  );
+  expect(response.text).toContain('<a href="/account/sign-out">Sign out</a>');
+  expect(response.text).not.toContain("use its sign-out form");
+});

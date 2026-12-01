@@ -6158,9 +6158,10 @@ export function app(
           errorPage(
             "Confirm before deleting",
             hostingText(
-              "Check the confirmation box on your learning path before deleting this preview.",
-              "Check the confirmation box on your learning path before deleting your account.",
+              "Check the confirmation box under Your data on My account before deleting this preview.",
+              "Check the confirmation box under Your data on My account before deleting your account.",
             ),
+            { href: "/account#your-data", label: "Return to My account" },
           ),
         );
       return;
