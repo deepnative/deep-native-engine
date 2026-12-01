@@ -89,7 +89,7 @@ beforeAll(async () => {
   );
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
     )
   ).rows[0]!.month;
   today = (
@@ -146,8 +146,10 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
     }),
   );
   const value = ready(await invoices.adminOverview(admin, m.id));
+  // #871 INVAGE-01: these are samples, so they are not Outstanding money.
   expect(value.summary).toEqual({
-    outstandingCents: 72000,
+    outstandingCents: 0,
+    sampleOutstandingCents: 72000,
     all: 3,
     unpaid: 1,
     notSent: 1,
@@ -168,6 +170,7 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
   const none = await member();
   expect(ready(await invoices.adminOverview(admin, none.id)).summary).toEqual({
     outstandingCents: 0,
+    sampleOutstandingCents: 0,
     all: 0,
     unpaid: 0,
     notSent: 0,
@@ -201,7 +204,8 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
     const value = ready(await invoices.adminOverview(admin, m.id, view));
     expect(value.invoices.map((i) => i.id)).toEqual(expected[view]);
     expect(value.summary).toMatchObject({
-      outstandingCents: 79500,
+      outstandingCents: 0,
+      sampleOutstandingCents: 79500,
       all: 4,
       unpaid: 2,
       notSent: 2,
@@ -212,14 +216,14 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
   // Every student's invoices are counted when no student is chosen.
   const everyone = ready(await invoices.adminOverview(admin)).summary;
   expect(everyone.all).toBeGreaterThanOrEqual(7);
-  expect(everyone.outstandingCents).toBeGreaterThanOrEqual(72000 + 79500);
+  expect(everyone.sampleOutstandingCents).toBeGreaterThanOrEqual(72000 + 79500);
 });
 it("SUMMARY854-03 counts every unpaid invoice even when the list shows only 100", async () => {
   const m = await member();
   for (let n = 0; n < 101; n += 1) await issued(m.id, { totalCents: 100 });
   const value = ready(await invoices.adminOverview(admin, m.id, "unpaid"));
   expect(value.summary.unpaid).toBe(101);
-  expect(value.summary.outstandingCents).toBe(10100);
+  expect(value.summary.sampleOutstandingCents).toBe(10100);
   expect(value.invoices).toHaveLength(100);
 });
 
@@ -265,8 +269,10 @@ it("TERMS856-20 splits outstanding money by age: not yet due, 1–30 and over 30
   const m = await aging();
   const value = ready(await invoices.adminOverview(admin, m.id));
   expect(value.summary).toMatchObject({
-    // Every unpaid invoice, the sample included, as before.
-    outstandingCents: 10000 + 7500 + 1000 + 4000 + 10000 * 3 + 500,
+    // #871 INVAGE-01: every unpaid real invoice, so the lines add up; the
+    // sample is counted apart.
+    outstandingCents: 10000 + 7500 + 1000 + 4000 + 10000 * 3,
+    sampleOutstandingCents: 500,
     overdue: 3,
     // Due today, unsent, unconfirmed and the old one with no due date.
     notYetDueCents: 10000 * 4,

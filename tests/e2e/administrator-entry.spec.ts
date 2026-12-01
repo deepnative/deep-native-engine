@@ -739,8 +739,8 @@ test("[L287] ADMINHOME-01/ADMINTABLE-01..05 an administrator reads hours awaitin
     // CONSOLEMONTHS-01: the months the table should name, from the same clock.
     const { current, previous } = (
       await pool.query<{ current: string; previous: string }>(
-        `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS current,
-         to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM') AS previous`,
+        `SELECT to_char(toronto_today(),'YYYY-MM') AS current,
+         to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM') AS previous`,
       )
     ).rows[0]!;
     const label = (month: string) =>
@@ -1013,7 +1013,7 @@ test("[L290] ROLES-01..05 each account type lands on its own view and an owner s
     );
     await pool.query(
       `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision)
-       VALUES($1,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM'),90,'Invented Coachee','shi@deepnative.io','submitted',1,1)`,
+       VALUES($1,to_char(toronto_today(),'YYYY-MM'),90,'Invented Coachee','shi@deepnative.io','submitted',1,1)`,
       [owner.id],
     );
     // #684/#689: a coach sees only assigned learners; Shi is a default coach.
@@ -1169,7 +1169,7 @@ test("[L292] ROLEADMIN/COACHLINK/DEFCOACH an administrator grants a coach role, 
     );
     await pool.query(
       `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision)
-       VALUES($1,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM'),90,'Invented Ada','ada@example.test','draft',1)`,
+       VALUES($1,to_char(toronto_today(),'YYYY-MM'),90,'Invented Ada','ada@example.test','draft',1)`,
       [adaId],
     );
 

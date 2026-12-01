@@ -120,7 +120,7 @@ beforeAll(async () => {
   );
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;
   // Last calendar month has ended in both UTC and Toronto.

@@ -139,7 +139,7 @@ beforeAll(async () => {
   admin = await staff();
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
     )
   ).rows[0]!.month;
 });

@@ -219,7 +219,7 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
           // #881 ARCH881-01: archived students are listed only on request.
           const matching = `${learners} AND ${view.archived ? "" : "NOT "}${archivedStudent("l.id")}
              AND ($1::text IS NULL OR l.display_name ILIKE $1 OR l.id=$2::uuid)`;
-          // CONSOLEMONTHS-01: months follow the coaching pages' UTC clock.
+          // CONSOLEMONTHS-01: months follow the coaching pages' Toronto clock (#871).
           const { total, ...months } = (
             await tx.query<{
               total: number;
@@ -227,8 +227,8 @@ export function administratorEntry(pool: Pool): AdministratorEntry {
               previous: string;
             }>(
               `SELECT count(*)::int AS total,
-                 to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS current,
-                 to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM') AS previous
+                 to_char(toronto_today(),'YYYY-MM') AS current,
+                 to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM') AS previous
                ${matching}`,
               filter,
             )

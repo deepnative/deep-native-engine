@@ -571,11 +571,14 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return { kind: "ready", value: { created } };
   }
   const rateColumns = 'id,effective_month AS "effectiveMonth",cents,version';
-  /** The database clock's UTC month and date; periods follow the date. */
+  /**
+   * The Toronto month and date; periods follow the date. #871: UTC put the
+   * coaching pages a day, and on the 1st a month, ahead in the evening.
+   */
   async function coachingClock(tx: PracticeTransaction) {
     return (
       await tx.query<{ month: string; date: string }>(
-        "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS date",
+        "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS date",
       )
     ).rows[0]!;
   }
@@ -586,7 +589,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return (
       await tx.query<BillingSchedule>(
         `SELECT version,unit,days,to_char(starts_on,'YYYY-MM-DD') AS "startsOn",
-                to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS "setOn"
+                to_char(created_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "setOn"
          FROM coaching_billing_schedules WHERE owner_id=$1 ORDER BY version`,
         [ownerId],
       )

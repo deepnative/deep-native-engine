@@ -151,7 +151,7 @@ beforeAll(async () => {
   admin = await staff();
   today = (
     await pool.query<{ today: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
+      "SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today",
     )
   ).rows[0]!.today;
   month = today.slice(0, 7);

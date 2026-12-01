@@ -200,7 +200,7 @@ beforeAll(async () => {
   const now = (
     await pool.query<{ day: string; month: string }>(
       `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,
-              to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month`,
+              to_char(toronto_today(),'YYYY-MM') AS month`,
     )
   ).rows[0]!;
   today = now.day;
@@ -464,7 +464,7 @@ it("CHANGELOG-06 the scheduled run isn't a staff change, and a student's cancell
   ).rows[0]!;
   const anchor = (
     await pool.query<{ day: string }>(
-      "SELECT to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM-DD') AS day",
+      "SELECT to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM-DD') AS day",
     )
   ).rows[0]!.day;
   const makeDue = async (owner: string) => {
