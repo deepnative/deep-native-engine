@@ -6,6 +6,7 @@ import {
   deliveryLabel,
   mountSimpleInvoiceRoutes,
   paymentLabel,
+  whatsNext,
 } from "../../src/simple-invoice-routes.ts";
 import type { SimpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { csrf } from "../../src/session.ts";
@@ -2370,4 +2371,25 @@ it("PAYFIX-01 reverses through the store and refuses a missing confirmation or a
   expect(
     (await fixture(true).post(`${admin}/${id}/reverse`, fields)).status,
   ).toBe(503);
+});
+it("PAYFIX-01 What's next dates a paid invoice by its last receipt that wasn't reversed", () => {
+  const receipt = {
+    kind: "receipt" as const,
+    amountCents: 1100,
+    evidence: null,
+    verification: "manual_unverified" as const,
+  };
+  expect(
+    whatsNext(
+      {
+        ...invoice,
+        paidCents: 1100,
+        payments: [
+          { ...receipt, on: "2026-11-02" },
+          { ...receipt, on: "2026-11-04", reversedOn: "2026-11-05" },
+        ],
+      },
+      { canEmail: false },
+    ).text,
+  ).toBe("Paid in full on 2 Nov 2026.");
 });

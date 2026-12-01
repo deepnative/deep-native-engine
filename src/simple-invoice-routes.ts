@@ -230,7 +230,10 @@ export function whatsNext(
         text: `${refunded === i.paidCents ? "Refunded in full" : "Partly refunded"}; nothing is due.`,
         open: null,
       };
-    const last = (i.payments ?? []).filter((p) => p.kind === "receipt").at(-1);
+    // #859: a reversed receipt didn't pay it.
+    const last = (i.payments ?? [])
+      .filter((p) => p.kind === "receipt" && !p.reversedOn)
+      .at(-1);
     return {
       text: last ? `Paid in full on ${dayLabel(last.on)}.` : "Paid in full.",
       open: null,
