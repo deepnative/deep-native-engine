@@ -158,12 +158,14 @@ beforeAll(async () => {
   // Dates the way the product reads them (#871): a proposal can be accepted
   // until its start date in UTC, an offline payment can't be dated after
   // today in Toronto, and a payment is late when it is recorded in a later
-  // UTC month than the one it is dated in.
+  // Toronto month than the one it is dated in. A signed test event is dated
+  // on its Toronto day, so "this month" is now, never a UTC midnight that is
+  // still last month in Toronto.
   ({ today, startsOn, thisMonth } = (
     await pool.query<{ today: string; startsOn: string; thisMonth: string }>(
       `SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today,
               to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS "startsOn",
-              to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC'),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "thisMonth"`,
+              to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "thisMonth"`,
     )
   ).rows[0]!);
 });
