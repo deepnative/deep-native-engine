@@ -76,6 +76,9 @@ function fixture(
     else if (sql.includes("AS today")) rows = [{ today: "2026-11-10" }];
     // #856: the next number in the invoice's series.
     else if (sql.includes("simple_invoice_numbers")) rows = [{ issued: 7 }];
+    // #906: the Toronto year's counter for real invoices.
+    else if (sql.includes("allocate_invoice_number"))
+      rows = [{ number: "DN-2026-0007" }];
     return { rows, rowCount: rows.length };
   });
   vi.mocked(practiceTransaction).mockImplementation(async (_pool, use) =>
@@ -271,12 +274,14 @@ it("TERMS856-03/04 a coaching-terms invoice takes a real number and the chosen t
   ).toBe("ready");
   const insert = sql(f, "INSERT INTO simple_invoices(")!;
   expect(JSON.parse(String(insert[1]![2]))).toMatchObject({
-    number: "INV-0007",
+    number: "DN-2026-0007",
     issuedOn: "2026-11-10",
     terms: "net_30",
     dueOn: "2026-12-10",
   });
-  expect(sql(f, "UPDATE simple_invoice_numbers")![1]).toEqual(["real"]);
+  // #906 INVNUM-01: one counter row per Toronto year, inside the issue.
+  expect(sql(f, "SELECT allocate_invoice_number")).toBeTruthy();
+  expect(sql(f, "UPDATE simple_invoice_numbers")).toBeUndefined();
   const refused = fixture();
   expect(
     (
@@ -301,7 +306,14 @@ it("ITEM-05 an edited line becomes the terms invoice's line; a malformed one iss
   ).toBe("ready");
   expect(
     JSON.parse(sql(f, "INSERT INTO simple_invoices")![1]![2] as string).lines,
-  ).toEqual([{ description: "Mentoring · Winter terms", amountCents: 120000 }]);
+  ).toEqual([
+    {
+      description: "Mentoring · Winter terms",
+      item: "Mentoring",
+      detail: "Winter terms",
+      amountCents: 120000,
+    },
+  ]);
   const g = fixture();
   expect(
     (

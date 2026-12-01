@@ -990,7 +990,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150,
+    148, 149, 150, 151,
   ]);
   const owner = await member();
   const profile = ready(
@@ -1007,7 +1007,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150,
+    148, 149, 150, 151,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1216,11 +1216,13 @@ it("TERMS856-08 recurring course-billing invoice gets a short number and net_15"
     billing: { kind: "recurring" },
   });
   const real = simpleInvoiceStore(pool, { ...settings, sample: false }),
-    first = (
-      await pool.query<{ next: number }>(
-        "SELECT next FROM simple_invoice_numbers WHERE series='real'",
-      )
-    ).rows[0]!.next;
+    // #906: real invoices count per Toronto year.
+    first =
+      (
+        await pool.query<{ next: number }>(
+          "SELECT next FROM simple_invoice_year_numbers WHERE year=extract(year FROM toronto_today())",
+        )
+      ).rows[0]?.next ?? 1;
   const r = await accepted("monthly", real);
   expect(
     (
@@ -1229,7 +1231,7 @@ it("TERMS856-08 recurring course-billing invoice gets a short number and net_15"
       ])
     ).rows[0]!.document,
   ).toMatchObject({
-    number: `INV-${String(first).padStart(4, "0")}`,
+    number: `DN-${toronto.slice(0, 4)}-${String(first).padStart(4, "0")}`,
     terms: "net_15",
   });
 });
@@ -1261,11 +1263,11 @@ it("PDFDL-01/04/05 only an administrator downloads the invoice PDF; everyone els
   const text = pdfText(res.body as Buffer);
   for (const expected of [
     "SAMPLE · NOT PAYABLE",
-    `Invoice ${number}`,
+    `# ${number}`,
     "Invented invoice issuer",
     "? · Invented student",
-    "Payment terms: Net 15",
-    "Due ",
+    "Terms : Net 15",
+    "Due Date : ",
     "Total CAD 30.00",
     "Sample only; do not pay.",
   ])
@@ -1363,7 +1365,7 @@ it("MAILPDF-01 the invoice email carries the invoice PDF with its number and tot
   const attached = sentPdfs.at(-1)!;
   expect(attached.name).toBe(`${number}.pdf`);
   const text = pdfText(attached.content);
-  expect(text).toContain(`Invoice ${number}`);
+  expect(text).toContain(`# ${number}`);
   expect(text).toContain("Total CAD 30.00");
   expect(text).toContain("SAMPLE · NOT PAYABLE");
   expect(ready(await invoices.invoice(m.token, m.invoiceId)).delivery).toBe(

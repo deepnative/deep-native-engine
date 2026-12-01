@@ -90,13 +90,21 @@ const issueInput = (
     ...(sample ? { taxCents: 0 } : {}),
     ...extra,
   }) as Parameters<Service["issueCoaching"]>[1];
+// #906: real invoices count per Toronto year (DN-YYYY-NNNN); samples keep
+// the SAMPLE- series.
 const counter = async (series: "real" | "sample") =>
-  (
-    await pool.query<{ next: number }>(
-      "SELECT next FROM simple_invoice_numbers WHERE series=$1",
-      [series],
-    )
-  ).rows[0]!.next;
+  series === "real"
+    ? ((
+        await pool.query<{ next: number }>(
+          "SELECT next FROM simple_invoice_year_numbers WHERE year=extract(year FROM toronto_today())",
+        )
+      ).rows[0]?.next ?? 1)
+    : (
+        await pool.query<{ next: number }>(
+          "SELECT next FROM simple_invoice_numbers WHERE series=$1",
+          [series],
+        )
+      ).rows[0]!.next;
 const documentOf = async (id: string) =>
   (
     await pool.query<{
@@ -130,7 +138,7 @@ beforeAll(async () => {
 });
 afterAll(() => pool.end());
 
-it("TERMS856-01 new coaching invoice is INV-0001 then INV-0002, dated Toronto today, Net 15 dueOn = +15d", async () => {
+it("TERMS856-01 #906 INVNUM-01 a new coaching invoice is DN-YYYY-0001 then 0002 for the Toronto year, dated Toronto today, Net 15 dueOn = +15d", async () => {
   // A fresh database starts the real series at one; other files in this lane
   // may already have used numbers, so the run reads where the counter stands.
   const start = await counter("real");
@@ -143,13 +151,13 @@ it("TERMS856-01 new coaching invoice is INV-0001 then INV-0002, dated Toronto to
     await configured.issueCoaching(admin, issueInput(b, {}, false)),
   );
   expect(await documentOf(first.invoiceId)).toMatchObject({
-    number: numbered("INV", start),
+    number: numbered(`DN-${toronto.slice(0, 4)}`, start),
     issuedOn: toronto,
     terms: "net_15",
     dueOn: addDays(toronto, 15),
   });
   expect((await documentOf(second.invoiceId)).number).toBe(
-    numbered("INV", start + 1),
+    numbered(`DN-${toronto.slice(0, 4)}`, start + 1),
   );
   expect(await counter("real")).toBe(start + 2);
 });
@@ -223,7 +231,7 @@ it("TERMS856-03 due_on_receipt dueOn = issuedOn; net_30 = +30, on coaching and c
     }),
   );
   expect(await documentOf(packaged.invoiceId)).toMatchObject({
-    number: numbered("INV", start),
+    number: numbered(`DN-${toronto.slice(0, 4)}`, start),
     issuedOn: toronto,
     terms: "net_30",
     dueOn: addDays(toronto, 30),
@@ -342,6 +350,111 @@ it("TERMS856-07 concurrent issues get distinct consecutive numbers", async () =>
     (await documentOf(ready(x).invoiceId)).number,
     (await documentOf(ready(y).invoiceId)).number,
   ].sort();
-  expect(numbers).toEqual([numbered("INV", start), numbered("INV", start + 1)]);
+  const year = `DN-${toronto.slice(0, 4)}`;
+  expect(numbers).toEqual([numbered(year, start), numbered(year, start + 1)]);
   expect(await counter("real")).toBe(start + 2);
+});
+
+// #906 (owner, 1 December 2026): real invoices are numbered DN-YYYY-NNNN per
+// Toronto issue year, inside the issuing transaction, never reused.
+it("INVNUM-01/03 real invoices take consecutive DN-YYYY numbers; a voided invoice's number is not reused and its reissue gets the next", async () => {
+  const year = toronto.slice(0, 4),
+    start = await counter("real");
+  const a = await submitted(configured);
+  const first = ready(
+    await configured.issueCoaching(admin, issueInput(a, {}, false)),
+  );
+  const number = (await documentOf(first.invoiceId)).number;
+  expect(number).toBe(numbered(`DN-${year}`, start));
+  expect(number).toMatch(/^DN-\d{4}-\d{4}$/);
+  // Void it and return the period; the reissue takes the next number.
+  const shown = ready(await configured.invoice(admin, first.invoiceId, true));
+  ready(
+    await configured.voidInvoice(admin, {
+      invoiceId: first.invoiceId,
+      expectedRevision: shown.revision,
+      reason: "Invented: wrong hours",
+      operationId: randomUUID(),
+    }),
+  );
+  const entry = ready(
+    await configured.coachingOverview(admin, month, a.id),
+  ).entry!;
+  const returned = ready(
+    await configured.returnCoaching(admin, {
+      ownerId: a.id,
+      month,
+      expectedRevision: entry.revision,
+      reason: "Invented: correct the hours",
+      operationId: randomUUID(),
+    }),
+  );
+  const rate = ready(await configured.coachingOverview(a.token, month)).rate!;
+  const again = ready(
+    await configured.submitCoaching(a.token, {
+      month,
+      rateId: rate.id,
+      sample: false,
+      expectedRevision: returned.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  const reissued = ready(
+    await configured.issueCoaching(
+      admin,
+      issueInput({ id: a.id, revision: again.revision }, {}, false),
+    ),
+  );
+  expect((await documentOf(reissued.invoiceId)).number).toBe(
+    numbered(`DN-${year}`, start + 1),
+  );
+  // The voided invoice keeps its own number.
+  expect((await documentOf(first.invoiceId)).number).toBe(number);
+  expect(
+    (
+      await pool.query(
+        "SELECT count(*)::int AS n FROM simple_invoices WHERE document->>'number'=$1",
+        [number],
+      )
+    ).rows[0]!.n,
+  ).toBe(1);
+});
+
+it("INVNUM-02 a new Toronto year starts at 0001 and leaves this year's counter alone", async () => {
+  const before = await counter("real");
+  const allocate = async (on: string) =>
+    (
+      await pool.query<{ number: string }>(
+        "SELECT allocate_invoice_number($1::date) AS number",
+        [on],
+      )
+    ).rows[0]!.number;
+  // A year no other test issues in.
+  expect(await allocate("2099-01-01")).toBe("DN-2099-0001");
+  expect(await allocate("2099-12-31")).toBe("DN-2099-0002");
+  expect(await counter("real")).toBe(before);
+  // The database keeps the counter within four digits.
+  await expect(
+    pool.query(
+      "INSERT INTO simple_invoice_year_numbers(year,next) VALUES(2098,10001)",
+    ),
+  ).rejects.toThrow(/check constraint/);
+  await pool.query("DELETE FROM simple_invoice_year_numbers WHERE year=2099");
+});
+
+it("INVNUM-04 an issued invoice keeps its number: the database refuses a renumbering, and restarting changes none", async () => {
+  const m = await submitted(configured);
+  const issued = ready(
+    await configured.issueCoaching(admin, issueInput(m, {}, false)),
+  );
+  const number = (await documentOf(issued.invoiceId)).number;
+  await expect(
+    pool.query(
+      "UPDATE simple_invoices SET document=jsonb_set(document,'{number}','\"INV-0042\"') WHERE id=$1",
+      [issued.invoiceId],
+    ),
+  ).rejects.toThrow("Issued invoice snapshot is immutable");
+  // Restarting re-runs every migration; numbers already issued stay.
+  await migrate(pool);
+  expect((await documentOf(issued.invoiceId)).number).toBe(number);
 });
