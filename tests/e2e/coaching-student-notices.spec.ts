@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import { openInvoicePanel } from "../support/invoice-panels.ts";
 import { reviewedContentFixture } from "../support/reviewed-content-browser.ts";
+import {
+  defaultPeriods,
+  saveBillingDetails,
+} from "../support/billing-details-browser.ts";
 
 // #865 (owner, 30 November 2026): the student is told on Coaching and by a
 // marker on the header link when an administrator acts, with no email, and
@@ -20,8 +24,12 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
     const s = await f.member();
     await s.goto(f.origin + "/account");
     const id = await s.locator("code").first().innerText();
+    // #903: billing details first; #902: the previous two-week period, which
+    // has ended so it can be invoiced.
+    await saveBillingDetails(s, f.origin);
+    const { previous } = await defaultPeriods(f.pool);
     const a = (await f.staff("platform_admin")).page;
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await a.getByLabel("Hourly rate (CAD)").fill("120.00");
     await a.getByRole("button", { name: "Save hourly rate" }).click();
     await expect(a.locator(".rate-now")).toContainText("CAD 120.00 per hour");
@@ -29,7 +37,7 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: /^Coaching/ });
     const request = async (hours: string) => {
-      await s.goto(f.origin + "/account/coaching");
+      await s.goto(`${f.origin}/account/coaching?month=${previous}`);
       await s.getByLabel("Hours", { exact: true }).fill(hours);
       await s.getByLabel("Minutes", { exact: true }).fill("0");
       await s.getByRole("checkbox", { name: /I confirm these hours/ }).check();
@@ -55,13 +63,14 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
 
     // 2. STUNOTE-05: a stale recall is refused in the student's words and
     //    returns to the same period. The administrator returns the month.
-    await a.reload();
+    // The rate form returns to the current period; open the previous one.
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await a.getByText("Return for correction", { exact: true }).click();
     await a
       .getByLabel("Correction reason")
       .fill("Invented: split the two sessions");
     await a
-      .getByRole("button", { name: "Return month for correction" })
+      .getByRole("button", { name: "Return period for correction" })
       .click();
     await s.getByRole("button", { name: "Recall request" }).click();
     await expect(s.getByRole("alert")).toContainText(
@@ -69,7 +78,7 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
     );
     await expect(s.getByText(/Inspect original operation/)).toHaveCount(0);
     await s.getByRole("link", { name: "Return to coaching hours" }).click();
-    await expect(s).toHaveURL(/\/account\/coaching\?month=\d{4}-\d{2}$/);
+    await expect(s).toHaveURL(/\/account\/coaching\?month=\d{4}-\d{2}-\d{2}$/);
 
     // 3. STUNOTE-01: the header link carries a marker on any page, and
     //    Coaching lists the returned month with the reason first.
@@ -97,7 +106,7 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
     //    which is due, then voids it. STUNOTE-03: the month reads as void.
     await request("2");
     await expect(coachingLink.locator(".nav-marker")).toHaveCount(0);
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await a.getByLabel("Invented sample tax (CAD)").fill("0.00");
     await a
       .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
@@ -106,7 +115,7 @@ test("[L351] STUNOTE-01/03/04/05 a student recalls a request, then sees a return
     await expect(
       a.getByRole("heading", { name: "Invoice", exact: true }),
     ).toBeVisible();
-    await s.goto(f.origin + "/account/coaching");
+    await s.goto(`${f.origin}/account/coaching?month=${previous}`);
     await expect(attention).toContainText("invoice issued, CAD 240.00 due.");
     await expect(s.getByRole("button", { name: "Recall request" })).toHaveCount(
       0,

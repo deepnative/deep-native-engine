@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import {
+  billingItem,
+  DEFAULT_BILLING_ITEM,
   invoiceCompany,
   invoiceDate,
   invoiceEvidence,
@@ -189,4 +191,23 @@ it("RECIPIENT-04 reads an optional one-line company, blank as none", () => {
   expect(invoiceCompany("a".repeat(200))).toBe("a".repeat(200));
   for (const value of [3, "a".repeat(201), "Two\nlines", "Bad\u0000Co"])
     expect(invoiceCompany(value)).toBeUndefined();
+});
+it("ITEM-04 a billing item is one trimmed line of 1 to 100 characters; the default is Coaching services", () => {
+  expect(DEFAULT_BILLING_ITEM).toBe("Coaching services");
+  expect(billingItem("  AI engineering coaching ")).toBe(
+    "AI engineering coaching",
+  );
+  expect(billingItem("a".repeat(100))).toBe("a".repeat(100));
+  for (const value of [
+    undefined,
+    null,
+    7,
+    "",
+    "   ",
+    "a".repeat(101),
+    "Two\nlines",
+    "Tab\there",
+    "Bad\u0000",
+  ])
+    expect(billingItem(value)).toBeUndefined();
 });

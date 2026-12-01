@@ -223,21 +223,17 @@ it("FOLD-02 billing details are a short form on My account posting to the billin
     'name="name" autocomplete="name" maxlength="200" value="Mei &quot;T&quot; &lt;Tanaka&gt;" required>',
   );
   expect(section).toContain(
-    'name="company" autocomplete="organization" maxlength="200" value="Tanaka &amp; Co">',
+    'name="company" autocomplete="organization" maxlength="200" value="Tanaka &amp; Co" required>',
   );
-  // The invoice email is never forced.
+  // #903 REQBILL-01: the company name and invoice email are required.
   const email = section.match(/<input type="email"[^>]*>/)![0];
   expect(email).toContain('value="mei@example.test"');
-  expect(email).not.toContain("required");
+  expect(email).toContain("required");
   expect(
     [...section.matchAll(/<label for="[^"]+">([^<]+)<\/label>/g)].map(
       (m) => m[1],
     ),
-  ).toEqual([
-    "Invoice recipient name",
-    "Company name (optional)",
-    "Invoice email (optional)",
-  ]);
+  ).toEqual(["Invoice recipient name", "Company name", "Invoice email"]);
   expect(section).toContain(
     '<button type="submit">Save billing details</button>',
   );
@@ -251,6 +247,19 @@ it("FOLD-02 billing details are a short form on My account posting to the billin
   expect(section).toMatch(
     /<input type="email"[^>]*aria-describedby="billing-email-help"><p id="billing-email-help" class="small">[^<]*Never enter card or bank details\.<\/p>/,
   );
+  // REQBILL-02: before anything is saved the email is the sign-in email.
+  expect(section).not.toContain("starts as your sign-in email");
+  const fresh = main(
+    accountPage(member, token, "linked", false, false, {
+      billing: {
+        profile: { name: "Mei", email: "mei@example.test", revision: 0 },
+      },
+    }),
+  );
+  expect(fresh).toContain('value="mei@example.test" required');
+  expect(fresh).toContain(
+    "This starts as your sign-in email; change it if your invoices should go to another address. You need a company name and invoice email to request a coaching invoice.",
+  );
 });
 
 it.each([
@@ -258,14 +267,13 @@ it.each([
   [
     "invalid",
     "alert",
-    "Billing details not saved. Enter a name and a valid email address.",
+    "Billing details not saved. Enter a recipient name, a company name and a valid invoice email.",
   ],
   [
     "conflict",
     "alert",
     "Billing details not saved because they changed in another window.",
   ],
-  ["email", "alert", "Add an email to save billing details."],
 ] as const)(
   "FOLD-02 the %s outcome is announced in the billing section",
   (outcome, role, text) => {
@@ -282,7 +290,16 @@ it.each([
 );
 
 it("FOLD-02 only known outcomes are announced", () => {
-  for (const value of [undefined, "", "toString", "<script>", ["saved"], 1])
+  // #903: "email" (a blank email with none known) is gone; blank is invalid.
+  for (const value of [
+    undefined,
+    "",
+    "email",
+    "toString",
+    "<script>",
+    ["saved"],
+    1,
+  ])
     expect(billingOutcome(value)).toBeUndefined();
 });
 

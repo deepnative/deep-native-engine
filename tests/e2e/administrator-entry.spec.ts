@@ -578,18 +578,20 @@ test("[L280] BILLPROFILE01–04 saves a private billing recipient, resumes the s
       .getByLabel("Invoice recipient name")
       .fill("Invented original recipient");
     await page
-      .getByLabel("Invoice email (optional)", { exact: true })
+      .getByLabel("Invoice email", { exact: true })
       .fill("billing@example.invalid");
-    // RECIPIENT-04: the optional company is saved with the recipient.
-    await page.getByLabel("Company name (optional)").fill("Invented Co Ltd");
+    // RECIPIENT-04, #903 REQBILL-01: the company is saved with the recipient.
+    await page
+      .getByLabel("Company name", { exact: true })
+      .fill("Invented Co Ltd");
     await page.getByRole("button", { name: "Save billing details" }).click();
     await expect(page.locator('input[name="revision"]')).toHaveValue("1");
     await page.waitForLoadState("load");
     await page.reload();
-    await expect(
-      page.getByLabel("Invoice email (optional)", { exact: true }),
-    ).toHaveValue("billing@example.invalid");
-    await expect(page.getByLabel("Company name (optional)")).toHaveValue(
+    await expect(page.getByLabel("Invoice email", { exact: true })).toHaveValue(
+      "billing@example.invalid",
+    );
+    await expect(page.getByLabel("Company name", { exact: true })).toHaveValue(
       "Invented Co Ltd",
     );
     // RECIPIENT-02: the saved recipient wins over the registered name.
@@ -605,7 +607,7 @@ test("[L280] BILLPROFILE01–04 saves a private billing recipient, resumes the s
       .getByLabel("Invoice recipient name")
       .fill("Invented coaching recipient");
     await page
-      .getByLabel("Company name (optional)")
+      .getByLabel("Company name", { exact: true })
       .fill("Invented Coaching Co");
     await page.getByRole("button", { name: "Save billing details" }).click();
     await expect(page.locator('input[name="revision"]')).toHaveValue("2");
@@ -629,7 +631,7 @@ test("[L280] BILLPROFILE01–04 saves a private billing recipient, resumes the s
     await expect(page.getByLabel("Invoice recipient name")).toHaveValue(
       "Invented coaching recipient",
     );
-    await expect(page.getByLabel("Company name (optional)")).toHaveValue(
+    await expect(page.getByLabel("Company name", { exact: true })).toHaveValue(
       "Invented Coaching Co",
     );
     await expect(page.locator('input[name="revision"]')).toHaveValue("2");
@@ -1484,6 +1486,11 @@ test("[L348] ADMINEXP-03/04/05/06 a form left open after the administrator sessi
         input.value = "0".repeat(64);
     });
     await page.getByLabel("Invoice recipient name").fill("Invented recipient");
+    // #903: the company name and invoice email are required fields now.
+    await page.getByLabel("Company name", { exact: true }).fill("Invented Co");
+    await page
+      .getByLabel("Invoice email", { exact: true })
+      .fill("recipient@example.invalid");
     await page.getByRole("button", { name: "Save billing details" }).click();
     await expect(
       page.getByRole("heading", { name: "Your form needs a refresh" }),

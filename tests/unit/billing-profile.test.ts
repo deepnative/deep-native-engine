@@ -18,6 +18,8 @@ const pool = {} as Pool,
   profile = {
     name: "陳 Invented",
     email: " RECIPIENT@EXAMPLE.INVALID ",
+    // #903 REQBILL-01: a saved profile needs a company name.
+    company: "Invented Co",
     revision: 0,
   };
 let member: unknown,
@@ -59,13 +61,13 @@ it("BILLPROFILE02 reads only the authenticated member profile and normalizes a s
     value: {
       ...profile,
       email: "recipient@example.invalid",
-      company: null,
+      company: "Invented Co",
       revision: 1,
     },
   });
   expect(query).toHaveBeenLastCalledWith(
     expect.stringContaining("INSERT INTO billing_profiles"),
-    ["owned", profile.name, "recipient@example.invalid", null, 1],
+    ["owned", profile.name, "recipient@example.invalid", "Invented Co", 1],
   );
   current = { ...profile, email: "recipient@example.invalid", revision: 1 };
   expect(await s.read(token)).toEqual({ kind: "ready", value: current });
@@ -87,6 +89,11 @@ it("BILLPROFILE02 rejects malformed credentials and details before touching stor
     { ...profile, name: "a".repeat(201) },
     { ...profile, email: null },
     { ...profile, email: "bad" },
+    // #903 REQBILL-01: blank or missing company and email save nothing.
+    { ...profile, email: "  " },
+    { ...profile, company: undefined },
+    { ...profile, company: null },
+    { ...profile, company: " " },
     { ...profile, revision: -1 },
     { ...profile, revision: NaN },
   ])
@@ -161,7 +168,7 @@ it("RECIPIENT-01/02 suggests the registered name until a recipient is saved, and
   member = null;
   expect(await s.suggest(token)).toEqual({ kind: "denied" });
 });
-it("RECIPIENT-04 saves an optional trimmed company and treats blank as none", async () => {
+it("RECIPIENT-04 saves a trimmed company; #903 REQBILL-01 a blank one saves nothing", async () => {
   const s = billingProfileStore(pool);
   expect(
     await s.save(token, { ...profile, company: "  Invented Co  " }),
@@ -178,15 +185,8 @@ it("RECIPIENT-04 saves an optional trimmed company and treats blank as none", as
     expect.stringContaining("INSERT INTO billing_profiles"),
     ["owned", profile.name, "recipient@example.invalid", "Invented Co", 1],
   );
-  expect((await s.save(token, { ...profile, company: " " })).kind).toBe(
-    "ready",
-  );
-  expect(query).toHaveBeenLastCalledWith(
-    expect.stringContaining("INSERT INTO billing_profiles"),
-    ["owned", profile.name, "recipient@example.invalid", null, 1],
-  );
   query.mockClear();
-  for (const company of ["a".repeat(201), "Bad\u0000Co", 7])
+  for (const company of [" ", "a".repeat(201), "Bad\u0000Co", 7])
     expect(
       await s.save(token, { ...profile, company } as typeof profile),
     ).toEqual({ kind: "invalid" });

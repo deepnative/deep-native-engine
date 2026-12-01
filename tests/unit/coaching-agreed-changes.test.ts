@@ -324,6 +324,11 @@ const overview = {
   periods: [],
   date: "2026-10-20",
   billing: { schedules: [], version: 0, nextStart: null },
+  // #902/#904: no started periods and no billing item set.
+  years: [],
+  year: 2026,
+  current: null,
+  billingItem: { item: "Coaching services", revision: 0 },
   sample: true,
 };
 function routes(agreed?: Partial<CoachingAgreedChangesStore>) {

@@ -384,6 +384,11 @@ const overview = {
   periods: [],
   date: "2026-10-20",
   billing: { schedules: [], version: 0, nextStart: null },
+  // #902/#904: no started periods and no billing item set.
+  years: [],
+  year: 2026,
+  current: null,
+  billingItem: { item: "Coaching services", revision: 0 },
   sample: true,
 };
 function routes(
@@ -575,6 +580,23 @@ it("TERMSINV318-07 the terms-invoice section explains each state and only offers
     "Issue an invoice for terms version 2: CAD 1,200.00 plus HST (13%) CAD 156.00, total CAD 1,356.00, to Invented &lt;Student&gt; · s@example.test.",
   );
   expect(ready).toContain('<form method="post" action="/a"><x>');
+  // #904 ITEM-05: the line is prefilled, default item first.
+  expect(ready).toContain(
+    'name="item" maxlength="100" value="Coaching services"',
+  );
+  expect(ready).toMatch(
+    /name="description" maxlength="200" value="[^"]+ · terms version 2"/,
+  );
+  expect(
+    adminTermsInvoiceSection(
+      { terms, recipient, invoiceId: null, earlier: [] },
+      "/a",
+      "",
+      hst,
+      false,
+      "AI <coaching>",
+    ),
+  ).toContain('name="item" maxlength="100" value="AI &lt;coaching&gt;"');
   expect(ready).not.toContain('name="tax"');
   expect(ready).not.toContain("already invoiced");
   // TERMSINV318-08: an earlier version's live invoice is named above the form.
@@ -712,6 +734,21 @@ it("TERMSINV318-04 the terms-invoice route checks the form, passes the version a
     version: 1,
     operationId: key,
   });
+  // #904 ITEM-05: the edited line is passed; a half-sent one is refused.
+  issue.mockClear();
+  expect(
+    (await send(hst, { item: "Mentoring", description: "Winter terms" }))
+      .status,
+  ).toBe(303);
+  expect(issue).toHaveBeenCalledWith(token, {
+    ownerId: id,
+    version: 1,
+    operationId: key,
+    line: { item: "Mentoring", description: "Winter terms" },
+  });
+  issue.mockClear();
+  expect((await send(hst, { item: "Mentoring" })).status).toBe(422);
+  expect(issue).not.toHaveBeenCalled();
   // Without invoicing configured, nothing can be issued.
   const off = express();
   off.use(express.urlencoded({ extended: false }));

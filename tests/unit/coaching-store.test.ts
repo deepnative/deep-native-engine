@@ -11,6 +11,7 @@ import {
   type PracticeTransaction,
 } from "../../src/practice-session-lifetime.ts";
 import { invoiceDigest } from "../../src/simple-invoice-values.ts";
+import { defaultSchedule } from "../../src/coaching-values.ts";
 import { hash } from "../../src/store.ts";
 import type {
   CoachingMonth,
@@ -44,6 +45,8 @@ const draft: CoachingMonth = {
   minutes: 90,
   name: snapshot.name,
   email: snapshot.email,
+  // #903: a request needs the company name and invoice email.
+  company: "Invented Co",
   state: "draft",
   revision: 1,
   submittedRevision: null,
@@ -119,12 +122,16 @@ function fixture(
     raced?: boolean;
     /** #881: the student is archived. */
     archived?: boolean;
+    /** #904: the student's billing item. */
+    item?: { item: string; revision: number };
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
     let rows: unknown[] = [];
     // #856: the next number in the invoice's series.
     if (sql.includes("simple_invoice_numbers")) rows = [{ issued: 7 }];
+    else if (sql.includes("FROM coaching_billing_items"))
+      rows = o.item ? [o.item] : [];
     else if (sql.includes(" AS archived"))
       rows = [{ archived: o.archived ?? false }];
     else if (sql.includes("AS student_present"))
@@ -603,9 +610,9 @@ it("DASH-01/02 maps one month's records to manager figures and contractor status
       },
       rows: [
         row({}),
-        row({ state: "draft", periodKey: "2026-09-07", scheduled: true }),
+        row({ state: "draft", periodKey: "2026-09-07" }),
         row({ state: "draft", returned: true, periodKey: "2026-09" }),
-        row({ state: null, scheduled: true }),
+        row({ state: null }),
         row({ state: "submitted" }),
         row({ state: "invoiced", invoiceId: id }),
         row({
@@ -650,10 +657,10 @@ it("DASH-01/02 maps one month's records to manager figures and contractor status
     ["invoiced", true, 0],
     ["invoiced", false, 11000],
   ]);
-  // PERIOD832-08: a name opens the period shown, else the calendar month,
-  // else (a student on defined periods with none here) their current period.
+  // PERIOD832-08: a name opens the period shown, else (#902: every student
+  // has periods) their current period.
   expect(result.value.contractors.slice(0, 4).map((c) => c.periodKey)).toEqual([
-    "2026-09",
+    null,
     "2026-09-07",
     "2026-09",
     null,
@@ -781,13 +788,18 @@ it("RECIPIENT-03/05 a saved draft keeps an optional company, updates the reusabl
   expect(
     JSON.parse(sql(s, "INSERT INTO coaching_submissions")![1]![3] as string),
   ).toMatchObject({ company: "Invented Co" });
-  const plain = fixture();
-  await plain.service.submitCoaching(token, submit);
-  expect(
-    JSON.parse(
-      sql(plain, "INSERT INTO coaching_submissions")![1]![3] as string,
-    ),
-  ).not.toHaveProperty("company");
+  // #903 REQBILL-03: without a company or an invoice email nothing is requested.
+  for (const missing of [
+    { company: undefined },
+    { company: "" },
+    { email: "" },
+  ]) {
+    const plain = fixture({ entry: { ...draft, ...missing } });
+    expect((await plain.service.submitCoaching(token, submit)).kind).toBe(
+      "invalid",
+    );
+    expect(sql(plain, "INSERT INTO coaching_submissions")).toBeUndefined();
+  }
   const i = fixture({
     admin: true,
     entry: submitted,
@@ -821,7 +833,7 @@ it("WALK44-01 an administrator's overview of a student reference no account has 
     own.query.mock.calls.some(([sql]) => sql.includes("AS student_present")),
   ).toBe(false);
 });
-it("DRAFTEMAIL-01/02 NOEMAIL-02 saves and submits hours without an invoice email, keeping the reusable recipient", async () => {
+it("DRAFTEMAIL-01/02 saves hours without an invoice email, keeping the reusable recipient; #903 a request needs one", async () => {
   const f = fixture();
   expect(
     (await f.service.saveCoaching(token, { ...save, email: "  " })).kind,
@@ -836,14 +848,10 @@ it("DRAFTEMAIL-01/02 NOEMAIL-02 saves and submits hours without an invoice email
       sql.startsWith("INSERT INTO billing_profiles"),
     ),
   ).toBe(false);
-  // #842 NOEMAIL-02: no email is still submitted; the snapshot keeps it empty.
+  // #903 REQBILL-03 supersedes #842 NOEMAIL-02: the draft saves, but a
+  // request needs an invoice email.
   const g = fixture({ entry: { ...draft, email: "" } });
-  expect((await g.service.submitCoaching(token, submit)).kind).toBe("ready");
-  expect(
-    g.query.mock.calls.some(([sql]) =>
-      sql.startsWith("INSERT INTO coaching_submissions"),
-    ),
-  ).toBe(true);
+  expect((await g.service.submitCoaching(token, submit)).kind).toBe("invalid");
 });
 
 const override = {
@@ -1458,13 +1466,20 @@ it("PERIOD832-02/05 the overview opens the current period, lists started periods
     periods: [],
     billing: { nextStart: null },
   });
-  // With no setting at all, the calendar month as before.
+  // #902 (replaces the calendar month with no setting): before the default
+  // periods start on 1 November 2026, the calendar month.
   const legacy = await open(undefined, []);
   expect(legacy.kind === "ready" && legacy.value).toMatchObject({
     month: "2026-10",
     period: { key: "2026-10", days: 31 },
     periods: [],
-    billing: { version: 0, nextStart: null, schedules: [] },
+    years: [],
+    billing: {
+      version: 0,
+      defaulted: true,
+      nextStart: null,
+      schedules: [defaultSchedule()],
+    },
   });
 });
 it("PERIOD832-02/06 hours are saved for a started period within its length, and submitted at the rate for its first day", async () => {
@@ -1572,7 +1587,10 @@ it("PERIOD832-03 a defined period is invoiced only after its last day, and the i
   )![1]!;
   expect(inserted.at(-1)).toBe("2026-10-19");
   expect(JSON.parse(inserted[2] as string)).toMatchObject({
-    lines: [{ description: "Coaching · 2026-10-19 to 2026-11-01" }],
+    // #904 ITEM-01: the default item, the dates and the hours.
+    lines: [
+      { description: "Coaching services · 19 Oct – 1 Nov 2026 · 1 h 30 min" },
+    ],
     coaching: {
       month: snapshot.month,
       periodStart: "2026-10-19",
@@ -1590,7 +1608,9 @@ it("PERIOD832-03 a defined period is invoiced only after its last day, and the i
       q.includes("INSERT INTO simple_invoices"),
     )![1]![2] as string,
   );
-  expect(document.lines[0].description).toBe("Coaching · 2026-10");
+  expect(document.lines[0].description).toBe(
+    "Coaching services · October 2026 · 1 h 30 min",
+  );
   expect(document.coaching).not.toHaveProperty("periodStart");
   // Returning a period for correction takes its key like any other.
   expect(
@@ -1684,6 +1704,7 @@ it("TERMS856-40..44 issuing from a draft checks the draft, then writes the submi
     subtotalCents: 18000,
     name: draft.name,
     email: draft.email,
+    company: "Invented Co",
     sample: true,
   });
   expect(calls[at("UPDATE coaching_months SET state='submitted'")]![1]).toEqual(
@@ -1991,4 +2012,358 @@ it("#865 STUNOTE-01 a period needs attention when returned, changed, void or wit
     false,
   );
   expect(needsAttention({ ...base, state: "draft" })).toBe(false);
+});
+
+// #902 WEEK-01/02/03/05: the default two-week periods and the year choice.
+const periods = { entry: null, date: "2026-12-01" };
+it("WEEK-01 a student with no setting opens the current company-wide two-week period, and can report any started one", async () => {
+  const r = await fixture(periods).service.coachingOverview(token);
+  if (r.kind !== "ready") throw Error("Expected overview");
+  expect(r.value).toMatchObject({
+    month: "2026-11-29",
+    period: { start: "2026-11-29", end: "2026-12-12", days: 14 },
+    current: { key: "2026-11-29" },
+    years: [2026],
+    year: 2026,
+    billing: {
+      defaulted: true,
+      version: 0,
+      nextStart: "2026-12-13",
+      schedules: [defaultSchedule()],
+    },
+  });
+  expect(r.value.periods.map((p) => p.key)).toEqual([
+    "2026-11-29",
+    "2026-11-15",
+    "2026-11-01",
+  ]);
+  // Hours save for a started period, within fourteen days.
+  const f = fixture(periods);
+  const input = {
+    ...save,
+    month: "2026-11-15",
+    minutes: 14 * 1440,
+    expectedRevision: 0,
+  };
+  expect((await f.service.saveCoaching(token, input)).kind).toBe("ready");
+  expect(
+    f.query.mock.calls
+      .find(([q]) => q.startsWith("INSERT INTO coaching_months"))![1]!
+      .slice(-2),
+  ).toEqual(["2026-11-15", "2026-11-28"]);
+  // Not a period's first day, not started, too long, or a covered month.
+  for (const change of [
+    { month: "2026-11-16" },
+    { month: "2026-12-13" },
+    { minutes: 14 * 1440 + 1 },
+    { month: "2026-11" },
+  ])
+    expect(
+      (
+        await fixture(periods).service.saveCoaching(token, {
+          ...input,
+          ...change,
+        })
+      ).kind,
+    ).toBe("invalid");
+  // Calendar months saved before #902 move the first default period on.
+  const legacy = await fixture({
+    ...periods,
+    lastSaved: "2026-11-30",
+  }).service.coachingOverview(token);
+  expect(legacy.kind === "ready" && legacy.value.billing.schedules).toEqual([
+    defaultSchedule("2026-12-13"),
+  ]);
+});
+it("WEEK-02 a year opens its latest started period; a year with none, or with a period too, is refused", async () => {
+  const f = fixture({ ...periods, date: "2027-01-13" });
+  const r = await f.service.coachingOverview(token, undefined, undefined, 2026);
+  if (r.kind !== "ready") throw Error("Expected overview");
+  expect(r.value).toMatchObject({ month: "2026-12-27", year: 2026 });
+  expect(r.value.years).toEqual([2026, 2027]);
+  expect(r.value.periods.map((p) => p.key)).toEqual([
+    "2026-12-27",
+    "2026-12-13",
+    "2026-11-29",
+    "2026-11-15",
+    "2026-11-01",
+  ]);
+  const next = await f.service.coachingOverview(
+    token,
+    undefined,
+    undefined,
+    2027,
+  );
+  expect(next.kind === "ready" && next.value.periods.map((p) => p.key)).toEqual(
+    ["2027-01-10"],
+  );
+  for (const [month, year] of [
+    [undefined, 2028],
+    [undefined, 2025],
+    ["2026-12-27", 2026],
+    [undefined, 1.5],
+    [undefined, 0],
+    [undefined, 10000],
+  ] as const)
+    expect(
+      (await f.service.coachingOverview(token, month, undefined, year)).kind,
+    ).toBe("invalid");
+});
+it("WEEK-03/05 the administrator's first setting applies from its first day; default periods the student used stay theirs", async () => {
+  const f = fixture({ ...periods, admin: true, schedules: [] });
+  expect(
+    await f.service.setBillingSchedule(token, {
+      ...setting,
+      days: 7,
+      startsOn: "2026-12-13",
+    }),
+  ).toEqual({ kind: "ready", value: { version: 2, startsOn: "2026-12-13" } });
+  expect(
+    f.query.mock.calls
+      .filter(([q]) => q.includes("INSERT INTO coaching_billing_schedules"))
+      .map(([, args]) => args!.slice(2, 6)),
+  ).toEqual([
+    [1, "days", 14, "2026-11-29"],
+    [2, "days", 7, "2026-12-13"],
+  ]);
+  // From the first period with saved hours, when that is earlier.
+  const saved = fixture({ ...periods, admin: true });
+  saved.query.mockImplementation(
+    ((original) => async (sql: string, args?: unknown[]) =>
+      sql.includes("min(period_start)")
+        ? { rows: [{ first: "2026-11-01" }], rowCount: 1 }
+        : original(sql, args))(saved.query.getMockImplementation()!),
+  );
+  expect(
+    await saved.service.setBillingSchedule(token, {
+      ...setting,
+      startsOn: "2026-12-13",
+    }),
+  ).toEqual({ kind: "ready", value: { version: 2, startsOn: "2026-12-13" } });
+  expect(
+    saved.query.mock.calls
+      .find(([q]) => q.includes("INSERT INTO coaching_billing_schedules"))![1]!
+      .slice(2, 6),
+  ).toEqual([1, "days", 14, "2026-11-01"]);
+  // A first day on or before the current period replaces the default outright.
+  expect(
+    await fixture({ ...periods, admin: true }).service.setBillingSchedule(
+      token,
+      { ...setting, startsOn: "2026-11-23" },
+    ),
+  ).toEqual({ kind: "ready", value: { version: 1, startsOn: "2026-11-23" } });
+  // Default periods not yet started (after months saved before #902) too.
+  const early = fixture({ ...periods, admin: true, lastSaved: "2026-11-30" });
+  expect(
+    await early.service.setBillingSchedule(token, {
+      ...setting,
+      startsOn: "2026-12-13",
+    }),
+  ).toEqual({ kind: "ready", value: { version: 1, startsOn: "2026-12-13" } });
+});
+
+// #904 ITEM-01..04: the student's billing item.
+const itemInput = {
+  ownerId: id,
+  item: "  AI engineering coaching  ",
+  expectedRevision: 0,
+  operationId: key,
+};
+it("ITEM-02/04 an administrator sets a student's billing item, logged in change history", async () => {
+  const f = fixture({ admin: true });
+  expect(await f.service.setBillingItem(token, itemInput)).toEqual({
+    kind: "ready",
+    value: { item: "AI engineering coaching", revision: 1 },
+  });
+  expect(
+    f.query.mock.calls.find(([q]) =>
+      q.startsWith("INSERT INTO coaching_billing_items"),
+    )![1],
+  ).toEqual([id, "AI engineering coaching", 1, id]);
+  expect(
+    f.query.mock.calls.find(([q]) =>
+      q.includes("INSERT INTO billing_change_events"),
+    )![1],
+  ).toEqual([
+    id,
+    "billing_item_set",
+    id,
+    null,
+    null,
+    null,
+    "AI engineering coaching",
+  ]);
+  // The same words again change nothing and log nothing.
+  const same = fixture({
+    admin: true,
+    item: { item: "AI engineering coaching", revision: 3 },
+  });
+  expect(
+    await same.service.setBillingItem(token, {
+      ...itemInput,
+      expectedRevision: 3,
+    }),
+  ).toEqual({
+    kind: "ready",
+    value: { item: "AI engineering coaching", revision: 3 },
+  });
+  expect(
+    same.query.mock.calls.some(([q]) =>
+      q.includes("INSERT INTO billing_change_events"),
+    ),
+  ).toBe(false);
+  // A stale form, an archived student and a replay.
+  expect(
+    (
+      await fixture({
+        admin: true,
+        item: { item: "Other", revision: 2 },
+      }).service.setBillingItem(token, itemInput)
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await fixture({ admin: true, archived: true }).service.setBillingItem(
+        token,
+        itemInput,
+      )
+    ).kind,
+  ).toBe("conflict");
+  const receipt = {
+    digest: invoiceDigest({ action: "billing-item", input: itemInput }),
+    result: { item: "AI engineering coaching", revision: 1 },
+  };
+  expect(
+    await fixture({ admin: true, receipt }).service.setBillingItem(
+      token,
+      itemInput,
+    ),
+  ).toEqual({ kind: "ready", value: receipt.result });
+  // ITEM-04: blank, too long, more than one line, or malformed input.
+  for (const change of [
+    null,
+    { item: "" },
+    { item: "   " },
+    { item: "a".repeat(101) },
+    { item: "Line one\nLine two" },
+    { item: 7 },
+    { ownerId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+  ])
+    expect(
+      (
+        await fixture({ admin: true }).service.setBillingItem(
+          token,
+          change === null
+            ? (null as never)
+            : ({ ...itemInput, ...change } as never),
+        )
+      ).kind,
+    ).toBe("invalid");
+  expect(
+    (
+      await fixture({ admin: true }).service.setBillingItem(token, {
+        ...itemInput,
+        item: "a".repeat(100),
+      })
+    ).kind,
+  ).toBe("ready");
+});
+it("ITEM-01/02 a new coaching invoice line starts with the student's item, else Coaching services, then the dates and hours", async () => {
+  const line = async (o: Parameters<typeof fixture>[0]) => {
+    const f = fixture({ admin: true, entry: submitted, ...o });
+    expect((await f.service.issueCoaching(token, action)).kind).toBe("ready");
+    return JSON.parse(
+      f.query.mock.calls.find(([q]) =>
+        q.includes("INSERT INTO simple_invoices"),
+      )![1]![2] as string,
+    ).lines[0].description;
+  };
+  expect(await line({})).toBe("Coaching services · October 2026 · 1 h 30 min");
+  expect(
+    await line({ item: { item: "AI engineering coaching", revision: 1 } }),
+  ).toBe("AI engineering coaching · October 2026 · 1 h 30 min");
+  // The overview carries the item for the administrator's form.
+  const r = await fixture({
+    admin: true,
+    item: { item: "AI engineering coaching", revision: 4 },
+  }).service.coachingOverview(token, month, id);
+  expect(r.kind === "ready" && r.value.billingItem).toEqual({
+    item: "AI engineering coaching",
+    revision: 4,
+  });
+});
+// #904 ITEM-05: the administrator edits the line of one invoice while issuing.
+it("ITEM-05 an edited item and description are that invoice's line only; a malformed one issues nothing", async () => {
+  const line = {
+    item: " Mentoring ",
+    description: " Two sessions in October ",
+  };
+  const f = fixture({
+    admin: true,
+    entry: submitted,
+    item: { item: "AI engineering coaching", revision: 1 },
+  });
+  expect((await f.service.issueCoaching(token, { ...action, line })).kind).toBe(
+    "ready",
+  );
+  expect(
+    JSON.parse(
+      f.query.mock.calls.find(([q]) =>
+        q.includes("INSERT INTO simple_invoices"),
+      )![1]![2] as string,
+    ).lines[0].description,
+  ).toBe("Mentoring · Two sessions in October");
+  // The student's own item is not written.
+  expect(
+    f.query.mock.calls.some(([q]) =>
+      q.startsWith("INSERT INTO coaching_billing_items"),
+    ),
+  ).toBe(false);
+  for (const bad of [
+    { item: "", description: "x" },
+    { item: "x", description: "" },
+    { item: "x", description: "a".repeat(201) },
+    { item: "x", description: "Two\nlines" },
+    { item: "a".repeat(101), description: "x" },
+    { item: "x" },
+    "Mentoring",
+    null,
+  ]) {
+    const g = fixture({ admin: true, entry: submitted });
+    expect(
+      (
+        await g.service.issueCoaching(token, {
+          ...action,
+          line: bad as never,
+        })
+      ).kind,
+    ).toBe("invalid");
+    expect(
+      (
+        await g.service.issueCoachingFromDraft(token, {
+          ...action,
+          reason: "Invented",
+          line: bad as never,
+        })
+      ).kind,
+    ).toBe("invalid");
+    expect(
+      g.query.mock.calls.some(([q]) =>
+        q.includes("INSERT INTO simple_invoices"),
+      ),
+    ).toBe(false);
+  }
+  expect(
+    (
+      await fixture({ admin: true, entry: submitted }).service.issueCoaching(
+        token,
+        {
+          ...action,
+          line: { item: "a".repeat(100), description: "a".repeat(200) },
+        },
+      )
+    ).kind,
+  ).toBe("ready");
 });

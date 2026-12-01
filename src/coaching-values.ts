@@ -205,20 +205,94 @@ export function periodContaining(
   const end = addDays(next, -1);
   return { key: start, start, end, days: daysBetween(start, end) + 1 };
 }
-/** Up to `limit` periods that have started by `today`, newest first. */
-export function recentPeriods(
+/**
+ * #902 (owner, 1 December 2026): a student no administrator has set a billing
+ * period for reports hours per two weeks, Sunday to Saturday, on one
+ * company-wide calendar whose first period starts on Sunday 1 November 2026:
+ * 1–14 Nov, 15–28 Nov, 29 Nov – 12 Dec and so on. `startsOn` is later only
+ * when the student saved calendar months past that day before #902.
+ */
+export const DEFAULT_PERIODS_FROM = "2026-11-01";
+export const DEFAULT_PERIOD_DAYS = 14;
+export function defaultSchedule(
+  startsOn = DEFAULT_PERIODS_FROM,
+): BillingSchedule {
+  // Version 0 is never stored; an administrator's first setting is version 1.
+  return {
+    version: 0,
+    unit: "days",
+    days: DEFAULT_PERIOD_DAYS,
+    startsOn,
+    setOn: "0001-01-01",
+  };
+}
+/** The first company-wide default period starting after `date`. */
+export function defaultPeriodAfter(date: string) {
+  if (date < DEFAULT_PERIODS_FROM) return DEFAULT_PERIODS_FROM;
+  const k = Math.floor(
+    daysBetween(DEFAULT_PERIODS_FROM, date) / DEFAULT_PERIOD_DAYS,
+  );
+  return addDays(DEFAULT_PERIODS_FROM, (k + 1) * DEFAULT_PERIOD_DAYS);
+}
+/** WEEK-01/02: each year from the first period's to today's, oldest first. */
+export function periodYears(schedules: BillingSchedule[], today: string) {
+  const first = effectiveSchedules(schedules)[0]?.startsOn;
+  if (!first || first > today) return [];
+  const years: number[] = [];
+  for (let y = Number(first.slice(0, 4)); y <= Number(today.slice(0, 4)); y++)
+    years.push(y);
+  return years;
+}
+/** WEEK-02: the periods starting in `year` that have started by `today`, newest first. */
+export function periodsInYear(
   schedules: BillingSchedule[],
+  year: number,
   today: string,
-  limit: number,
 ) {
-  const periods: CoachingPeriod[] = [];
+  const end = `${year}-12-31`,
+    periods: CoachingPeriod[] = [];
   for (
-    let p = periodContaining(schedules, today);
-    p && periods.length < limit;
+    let p = periodContaining(schedules, end < today ? end : today);
+    p && Number(p.start.slice(0, 4)) === year;
     p = periodContaining(schedules, addDays(p.start, -1))
   )
     periods.push(p);
   return periods;
+}
+/** "30 Nov – 6 Dec 2026", "1 – 7 Dec 2026" or "28 Dec 2026 – 3 Jan 2027". */
+export function rangeLabel(start: string, end: string) {
+  if (start === end) return dayLabel(start);
+  const [first, last] = [dayLabel(start), dayLabel(end)];
+  if (start.slice(0, 4) !== end.slice(0, 4)) return `${first} – ${last}`;
+  const shown = start.slice(0, 7) === end.slice(0, 7) ? 1 : 2;
+  return `${first.split(" ").slice(0, shown).join(" ")} – ${last}`;
+}
+/**
+ * #904 ITEM-01/05: what follows the item on a coaching-hours line: the
+ * period ("30 Nov – 13 Dec 2026", or "October 2026" for a calendar month)
+ * and the hours.
+ */
+export function coachingLineDetail(
+  p: { key: string; start: string; end: string },
+  minutes: number,
+) {
+  return `${p.key.length === 10 ? rangeLabel(p.start, p.end) : monthLabel(p.key)} · ${shortDuration(minutes)}`;
+}
+/** #904: what follows the item on a coaching-terms line. */
+export function termsLineDetail(t: {
+  startsOn: string;
+  endsOn: string;
+  version: number;
+}) {
+  return `${rangeLabel(t.startsOn, t.endsOn)} · terms version ${t.version}`;
+}
+/** #904: "3 h 30 min", "2 h" or "45 min", for an invoice line. */
+export function shortDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60),
+    rest = minutes % 60;
+  return [hours ? `${hours} h` : "", rest || !hours ? `${rest} min` : ""]
+    .filter(Boolean)
+    .join(" ");
 }
 /** "1 week", "2 weeks", "1 month" or "10 days". */
 export function scheduleLabel(s: Pick<BillingSchedule, "unit" | "days">) {

@@ -1,6 +1,6 @@
 # Private billing recipient and course proposal return
 
-Open **My account** and use **Billing details** to save a recipient name, an optional company and an optional invoice email; a blank email keeps the saved address or the verified sign-in email, and with neither the form asks for one. The old `/account/billing` address redirects there. These fields are private to the current member and never replace the verified sign-in email. No card, CVV, bank credential, payment preference machinery or provider is collected. Saving a profile creates no charge, enrollment or agreement, and remains available while invoicing is disabled.
+Open **My account** and use **Billing details** to save a recipient name, a company name and an invoice email. Since #903 (owner, 1 December 2026) all three are required: a blank company name or invoice email saves nothing, and the invoice email starts as the verified sign-in email until one is saved. A coaching invoice request is refused, with a link here, until both are saved. The old `/account/billing` address redirects there. These fields are private to the current member and never replace the verified sign-in email. No card, CVV, bank credential, payment preference machinery or provider is collected. Saving a profile creates no charge, enrollment or agreement, and remains available while invoicing is disabled.
 
 Course proposals suggest the saved recipient; the learner can edit it before explicitly accepting the displayed courses, published versions, CAD amounts, tax, one-time/monthly cadence and start date. Acceptance snapshots those submitted details through the existing invoice engine. Profile changes never rewrite accepted invoices, recurring agreement recipients or submitted coaching periods. A coaching period that is still a draft, or was returned for correction, shows the current billing details as its **Invoice to** and is saved and requested with them ([#864](https://github.com/deepnative/deep-native-engine/issues/864)); new coaching periods use them too. Payment, invoice and learning/access state remain separate; sample invoices are not payable and do not grant paid service.
 
@@ -24,7 +24,7 @@ Migration086 creates only the member-owned billing_profiles table with cascade e
   - This happens in the same transaction as the draft.
   - The revision moves only when a value changed, so an open Billing recipient form reports the edit as a conflict instead of overwriting it.
   - Sessions and other drafts never change.
-- **Optional company name.** Billing recipient, coaching months and course acceptance have an optional **Company name**: one line, up to 200 characters, blank meaning none.
+- **Company name.** Required on Billing details since #903; coaching months and course acceptance keep an optional **Company name**: one line, up to 200 characters, blank meaning none.
   - It is snapshotted with a coaching submission and a course acceptance.
   - It is printed under **Bill to** on the invoice and in invoice email text only when set.
   - Issued invoices and earlier snapshots never change.

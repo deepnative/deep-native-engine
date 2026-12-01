@@ -155,15 +155,17 @@ test("[L331] TERMSINV318-01/03/05 an administrator invoices a student's coaching
     // 3. The student saves a billing recipient from My account.
     await s.goto(`${f.origin}/account#billing`);
     await s.getByLabel("Invoice recipient name").fill("Invented Student");
+    // #903 REQBILL-01: the company name and invoice email are required.
+    await s.getByLabel("Company name", { exact: true }).fill("Invented Studio");
     await s
-      .getByLabel("Invoice email")
+      .getByLabel("Invoice email", { exact: true })
       .fill("invented.student@example.invalid");
     await s.getByRole("button", { name: "Save billing details" }).click();
 
     // 4. The administrator reviews the amount and recipient, and issues it.
     await a.reload();
     await expect(section).toContainText(
-      "Issue an invoice for terms version 1: CAD 1,200.00 plus HST (13%) CAD 156.00, total CAD 1,356.00, to Invented Student · invented.student@example.invalid.",
+      "Issue an invoice for terms version 1: CAD 1,200.00 plus HST (13%) CAD 156.00, total CAD 1,356.00, to Invented Student · Invented Studio · invented.student@example.invalid.",
     );
     await section
       .getByRole("checkbox", {

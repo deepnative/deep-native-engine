@@ -1124,11 +1124,11 @@ export interface AccountBilling {
 }
 const BILLING_OUTCOMES = {
   saved: "Billing details saved.",
+  // #903 REQBILL-01: the company name and invoice email are required.
   invalid:
-    "Billing details not saved. Enter a name and a valid email address. A company name is one line of up to 200 characters.",
+    "Billing details not saved. Enter a recipient name, a company name and a valid invoice email. A company name is one line of up to 200 characters.",
   conflict:
     "Billing details not saved because they changed in another window. Check the details below, then save again.",
-  email: "Add an email to save billing details.",
 };
 export function billingOutcome(
   value: unknown,
@@ -1142,7 +1142,7 @@ function billingSection(billing: AccountBilling, csrf: string) {
   const message = outcome
     ? `<p class="notice" role="${outcome === "saved" ? "status" : "alert"}">${BILLING_OUTCOMES[outcome]}</p>`
     : "";
-  return `<section class="account-billing" id="billing"><h2>Billing details</h2>${message}<p>Shown on your invoices.</p><form method="post" action="/account/billing">${hidden(csrf)}<input type="hidden" name="revision" value="${profile.revision}"><label for="billing_name">Invoice recipient name</label><input type="text" id="billing_name" name="name" autocomplete="name" maxlength="200" value="${escape(profile.name)}" required><label for="billing_company">Company name (optional)</label><input type="text" id="billing_company" name="company" autocomplete="organization" maxlength="200" value="${escape(profile.company ?? "")}"><label for="billing_email">Invoice email (optional)</label><input type="email" id="billing_email" name="email" autocomplete="email" maxlength="254" value="${escape(profile.email)}" aria-describedby="billing-email-help"><p id="billing-email-help" class="small">If blank, we use the email already saved here or your verified sign-in email. Never enter card or bank details.</p><button type="submit">Save billing details</button></form><p><a href="/account/purchases">Invoices</a></p></section>`;
+  return `<section class="account-billing" id="billing"><h2>Billing details</h2>${message}<p>Shown on your invoices.</p><form method="post" action="/account/billing">${hidden(csrf)}<input type="hidden" name="revision" value="${profile.revision}"><label for="billing_name">Invoice recipient name</label><input type="text" id="billing_name" name="name" autocomplete="name" maxlength="200" value="${escape(profile.name)}" required><label for="billing_company">Company name</label><input type="text" id="billing_company" name="company" autocomplete="organization" maxlength="200" value="${escape(profile.company ?? "")}" required><label for="billing_email">Invoice email</label><input type="email" id="billing_email" name="email" autocomplete="email" maxlength="254" value="${escape(profile.email)}" required aria-describedby="billing-email-help"><p id="billing-email-help" class="small">${profile.revision ? "" : "This starts as your sign-in email; change it if your invoices should go to another address. "}You need a company name and invoice email to request a coaching invoice. Never enter card or bank details.</p><button type="submit">Save billing details</button></form><p><a href="/account/purchases">Invoices</a></p></section>`;
 }
 export function accountPage(
   learner: Learner,

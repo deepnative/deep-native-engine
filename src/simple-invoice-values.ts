@@ -71,6 +71,33 @@ export function invoiceCompany(value: unknown): string | null | undefined {
     ? company
     : undefined;
 }
+/** #904: a coaching invoice line's item when an administrator set none. */
+export const DEFAULT_BILLING_ITEM = "Coaching services";
+/** #904 ITEM-04: one line of up to 100 characters, trimmed; else undefined. */
+export function billingItem(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const item = value.trim();
+  return invoiceText(item, 100) && !/[\n\r\t]/.test(item) ? item : undefined;
+}
+/**
+ * #904 ITEM-05: the line an administrator edits while issuing one invoice:
+ * the item (as above) and the description after it, one line of up to 200.
+ * Absent means the defaults; anything malformed is undefined.
+ */
+export function invoiceLineEdit(
+  value: unknown,
+): { item: string; description: string } | null | undefined {
+  if (value === undefined) return null;
+  if (!value || typeof value !== "object") return undefined;
+  const { item, description } = value as Record<string, unknown>,
+    named = billingItem(item),
+    detail = typeof description === "string" ? description.trim() : "";
+  return named !== undefined &&
+    invoiceText(detail, 200) &&
+    !/[\n\r\t]/.test(detail)
+    ? { item: named, description: detail }
+    : undefined;
+}
 /** MANPAY-02: one line of non-secret proof; long digit runs may be card numbers. */
 export const invoiceEvidence = (value: unknown): value is string =>
   invoiceText(value, 200) &&

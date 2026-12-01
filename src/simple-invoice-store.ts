@@ -8,6 +8,9 @@ import {
   type PracticeTransaction,
 } from "./practice-session-lifetime.ts";
 import {
+  billingItem,
+  DEFAULT_BILLING_ITEM,
+  invoiceLineEdit,
   invoiceCompany,
   invoiceCents,
   invoiceDate,
@@ -38,10 +41,16 @@ import {
   coachingMonth,
   coachingPeriodKey,
   coachingSubtotal,
+  DEFAULT_PERIODS_FROM,
+  defaultPeriodAfter,
+  defaultSchedule,
   effectiveSchedules,
   monthPeriod,
   periodContaining,
-  recentPeriods,
+  periodsInYear,
+  periodYears,
+  coachingLineDetail,
+  termsLineDetail,
   type BillingSchedule,
   type CoachingPeriod,
   type CoachingRate,
@@ -607,8 +616,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
   }
   const coachingToday = async (tx: PracticeTransaction) =>
     (await coachingClock(tx)).month;
-  /** #832: every version of the student's billing-period setting. */
-  async function billingSchedules(tx: PracticeTransaction, ownerId: string) {
+  /** #832: every version an administrator saved of the student's billing period. */
+  async function storedSchedules(tx: PracticeTransaction, ownerId: string) {
     return (
       await tx.query<BillingSchedule>(
         `SELECT version,unit,days,to_char(starts_on,'YYYY-MM-DD') AS "startsOn",
@@ -617,6 +626,41 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         [ownerId],
       )
     ).rows;
+  }
+  /**
+   * #902 WEEK-01: with none saved, the company-wide two-week periods. Before
+   * #902 such a student reported calendar months; the periods then start
+   * with the first one after the last saved month, so no day is reported
+   * twice.
+   */
+  async function defaultPeriods(tx: PracticeTransaction, ownerId: string) {
+    const saved = (
+      await tx.query<{ last: string | null }>(
+        "SELECT to_char(max(period_end),'YYYY-MM-DD') AS last FROM coaching_months WHERE owner_id=$1 AND length(month)=7",
+        [ownerId],
+      )
+    ).rows[0]?.last;
+    return defaultSchedule(
+      saved && saved >= DEFAULT_PERIODS_FROM
+        ? defaultPeriodAfter(saved)
+        : DEFAULT_PERIODS_FROM,
+    );
+  }
+  /** #904: the item that starts the student's coaching invoice lines. */
+  async function billingItemOf(tx: PracticeTransaction, ownerId: string) {
+    return (
+      (
+        await tx.query<{ item: string; revision: number }>(
+          "SELECT item,revision FROM coaching_billing_items WHERE owner_id=$1",
+          [ownerId],
+        )
+      ).rows[0] ?? { item: DEFAULT_BILLING_ITEM, revision: 0 }
+    );
+  }
+  /** The periods the student reports by: an administrator's, else the default. */
+  async function billingSchedules(tx: PracticeTransaction, ownerId: string) {
+    const stored = await storedSchedules(tx, ownerId);
+    return stored.length ? stored : [await defaultPeriods(tx, ownerId)];
   }
   /**
    * PERIOD832-02/05: the period a key names for hours not saved yet, or null
@@ -823,14 +867,21 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
   async function writeCoachingInvoice(
     tx: PracticeTransaction,
     actor: string,
-    input: { ownerId: string; month: string; terms?: PaymentTerms },
+    input: {
+      ownerId: string;
+      month: string;
+      terms?: PaymentTerms;
+      /** #904 ITEM-05: the line as the administrator edited it. */
+      line?: { item: string; description: string };
+    },
     entry: CoachingMonth,
     snapshot: CoachingSnapshot,
     money: { taxCents: number; total: number },
     issuedFromDraft = false,
   ) {
     const { taxCents, total } = money,
-      invoiceId = randomUUID();
+      invoiceId = randomUUID(),
+      edited = invoiceLineEdit(input.line);
     const document: SimpleInvoiceDocument & { recipientEmail: string } = {
       number: await nextNumber(tx, snapshot.sample),
       ...(await issueDates(tx, input.terms ?? DEFAULT_PAYMENT_TERMS)),
@@ -840,10 +891,19 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       recipientEmail: snapshot.email,
       lines: [
         {
-          description:
-            input.month.length === 10
-              ? `Coaching · ${entry.periodStart} to ${entry.periodEnd}`
-              : `Coaching · ${snapshot.month}`,
+          // #904 ITEM-01/02/05: the line the administrator issued, else the
+          // student's billing item, the period and the hours. Fixed on the
+          // invoice when it is issued.
+          description: edited
+            ? `${edited.item} · ${edited.description}`
+            : `${(await billingItemOf(tx, input.ownerId)).item} · ${coachingLineDetail(
+                {
+                  key: input.month,
+                  start: entry.periodStart,
+                  end: entry.periodEnd,
+                },
+                snapshot.minutes,
+              )}`,
           amountCents: snapshot.subtotalCents,
         },
       ],
@@ -892,10 +952,21 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     return invoiceId;
   }
   return {
-    async coachingOverview(token: string, month?: string, ownerId?: string) {
+    async coachingOverview(
+      token: string,
+      month?: string,
+      ownerId?: string,
+      /** #902 WEEK-02: open the latest started period of this year. */
+      year?: number,
+    ) {
       if (
         (month !== undefined && !coachingPeriodKey(month)) ||
-        (ownerId !== undefined && !invoiceUuid(ownerId))
+        (ownerId !== undefined && !invoiceUuid(ownerId)) ||
+        (year !== undefined &&
+          (month !== undefined ||
+            !Number.isSafeInteger(year) ||
+            year < 1 ||
+            year > 9999))
       )
         return fail("invalid");
       return run(token, ownerId !== undefined, async (tx, actor) => {
@@ -917,11 +988,22 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         await owner(tx, memberId, ownerId !== undefined);
         // PERIOD832-02: with a billing period in force the page opens on the
         // current period; otherwise on the calendar month, as before #832.
+        // #902: every student has periods now, the default two weeks unless
+        // an administrator set others; a calendar month opens only before
+        // the first one.
         const clock = await coachingClock(tx),
           today = clock.month,
           schedules = await billingSchedules(tx, memberId),
           current = periodContaining(schedules, clock.date),
-          selected = month ?? current?.key ?? today;
+          chosenYear =
+            year === undefined
+              ? undefined
+              : periodsInYear(schedules, year, clock.date)[0]?.key;
+        if (year !== undefined && !chosenYear) return fail("invalid");
+        const selected = month ?? chosenYear ?? current?.key ?? today,
+          shownYear = Number(
+            (selected.length === 10 ? selected : `${selected}-01`).slice(0, 4),
+          );
         const rates = (
           await tx.query<CoachingRate>(
             `SELECT ${rateColumns} FROM coaching_rates WHERE owner_id=$1 ORDER BY version DESC`,
@@ -1026,14 +1108,26 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             period,
             /** UTC date today. */
             date: clock.date,
-            /** Started periods the student can open, newest first. */
-            periods: recentPeriods(schedules, clock.date, 60),
+            /** #904: the item on the student's coaching invoice lines. */
+            billingItem: await billingItemOf(tx, memberId),
+            /** #902 WEEK-02: started periods of the shown year, newest first. */
+            periods: periodsInYear(schedules, shownYear, clock.date),
+            /** The current period, if one has started. */
+            current,
+            /** Years with started periods, oldest first. */
+            years: periodYears(schedules, clock.date),
+            year: shownYear,
             billing: {
               /** Settings that take effect, oldest first. */
               schedules: effectiveSchedules(schedules),
+              /** #902: true while the student has the default periods. */
+              defaulted: schedules[0]?.version === 0,
               /** The newest version saved, for the next change. */
               version: schedules.at(-1)?.version ?? 0,
-              /** A change now would start here; null before a first period. */
+              /**
+               * A change now would start here; null before a first period.
+               * With the default periods it is the suggested first day.
+               */
               nextStart: current ? addDays(current.end, 1) : null,
             },
             sample: settings.sample,
@@ -1240,9 +1334,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             )
           ).rows[0];
         if (!entry) return fail("not-found");
-        // #842 NOEMAIL-02: an invoice without an email is still issued; the
-        // student opens it under Courses and invoices.
         if (!rate) return fail("unavailable");
+        // #903 REQBILL-03 (supersedes #842 NOEMAIL-02): a student requests an
+        // invoice only to a company and an invoice email.
+        if (!entry.company || !entry.email) return fail("invalid");
         if (
           entry.state !== "draft" ||
           entry.revision !== input.expectedRevision ||
@@ -1415,6 +1510,62 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       });
     },
     /**
+     * #904 ITEM-02/04: a platform administrator sets the item that starts the
+     * student's future coaching invoice lines. Issued invoices keep theirs.
+     */
+    async setBillingItem(
+      token: string,
+      input: {
+        ownerId: string;
+        item: string;
+        expectedRevision: number;
+        operationId: string;
+      },
+    ): Promise<InvoiceResult<{ item: string; revision: number }>> {
+      const item = billingItem(input?.item);
+      if (
+        !input ||
+        !invoiceUuid(input.ownerId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        item === undefined
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        await owner(tx, input.ownerId, true);
+        const digest = invoiceDigest({ action: "billing-item", input }),
+          previous = await replay<{ item: string; revision: number }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
+        const current = await billingItemOf(tx, input.ownerId);
+        if (current.revision !== input.expectedRevision)
+          return fail("conflict");
+        // The same words again change nothing and add no history.
+        if (current.item === item)
+          return remember(tx, actor, input.operationId, digest, current);
+        const revision = current.revision + 1;
+        await tx.query(
+          "INSERT INTO coaching_billing_items(owner_id,item,revision,actor_id) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id) DO UPDATE SET item=EXCLUDED.item,revision=EXCLUDED.revision,actor_id=EXCLUDED.actor_id,updated_at=clock_timestamp()",
+          [input.ownerId, item, revision, actor],
+        );
+        // ITEM-04: the entry keeps the new item in its reason column.
+        await logChange(tx, actor, "billing_item_set", {
+          memberId: input.ownerId,
+          reason: item,
+        });
+        return remember(tx, actor, input.operationId, digest, {
+          item,
+          revision,
+        });
+      });
+    },
+    /**
      * #832 PERIOD832-01/04: a platform administrator sets the student's
      * billing period. The first setting names the first period's start date;
      * a later one applies from the day after the current period ends.
@@ -1458,7 +1609,9 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (previous) return previous;
         // #881 ARCH881-02: nothing new for an archived student.
         if (await archived(tx, input.ownerId)) return fail("conflict");
-        const schedules = await billingSchedules(tx, input.ownerId),
+        // #902: the default periods are not a setting; the first one saved
+        // names its first day, as before.
+        const schedules = await storedSchedules(tx, input.ownerId),
           latest = schedules.at(-1),
           clock = await coachingClock(tx),
           current = periodContaining(schedules, clock.date);
@@ -1498,19 +1651,43 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             : pending.startsOn === startsOn)
         )
           return fail("invalid");
-        const version = input.expectedVersion + 1;
-        await tx.query(
-          "INSERT INTO coaching_billing_schedules(id,owner_id,version,unit,days,starts_on,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [
-            randomUUID(),
-            input.ownerId,
-            version,
-            input.unit,
-            days,
-            startsOn,
-            actor,
-          ],
-        );
+        // #902 WEEK-03/05: the default periods the student has used, from the
+        // first one they saved hours for or else the current one, stay theirs
+        // up to the new first day, kept as the version before it.
+        const preset = schedules.length
+            ? null
+            : await defaultPeriods(tx, input.ownerId),
+          running = preset && periodContaining([preset], clock.date)?.start,
+          firstSaved = preset
+            ? (
+                await tx.query<{ first: string | null }>(
+                  "SELECT to_char(min(period_start),'YYYY-MM-DD') AS first FROM coaching_months WHERE owner_id=$1 AND length(month)=10",
+                  [input.ownerId],
+                )
+              ).rows[0]?.first
+            : null,
+          from = [running, firstSaved].filter(Boolean).sort()[0],
+          kept =
+            preset && from && from < startsOn
+              ? [{ ...preset, startsOn: from }]
+              : [];
+        const version = input.expectedVersion + 1 + kept.length;
+        for (const [i, s] of [
+          ...kept,
+          { unit: input.unit, days, startsOn },
+        ].entries())
+          await tx.query(
+            "INSERT INTO coaching_billing_schedules(id,owner_id,version,unit,days,starts_on,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
+            [
+              randomUUID(),
+              input.ownerId,
+              input.expectedVersion + 1 + i,
+              s.unit,
+              s.days,
+              s.startsOn,
+              actor,
+            ],
+          );
         await logChange(tx, actor, "billing_period_set", {
           memberId: input.ownerId,
           month: startsOn,
@@ -1637,6 +1814,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         /** #856: Net 15 when not chosen. */
         terms?: PaymentTerms;
         operationId: string;
+        /** #904 ITEM-05: the line as the administrator edited it. */
+        line?: { item: string; description: string };
       },
     ): Promise<InvoiceResult<{ invoiceId: string }>> {
       if (
@@ -1648,6 +1827,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           ? input.taxCents !== undefined
           : !invoiceCents(input.taxCents)) ||
         (input.terms !== undefined && !paymentTerms(input.terms)) ||
+        invoiceLineEdit(input.line) === undefined ||
         !invoiceUuid(input.operationId)
       )
         return fail("invalid");
@@ -1712,6 +1892,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         terms?: PaymentTerms;
         reason: string;
         operationId: string;
+        /** #904 ITEM-05: the line as the administrator edited it. */
+        line?: { item: string; description: string };
       },
     ): Promise<InvoiceResult<{ invoiceId: string }>> {
       if (
@@ -1724,6 +1906,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           : !invoiceCents(input.taxCents)) ||
         (input.terms !== undefined && !paymentTerms(input.terms)) ||
         !invoiceText(input.reason, 500) ||
+        invoiceLineEdit(input.line) === undefined ||
         !invoiceUuid(input.operationId)
       )
         return fail("invalid");
@@ -1861,6 +2044,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         /** #856: Net 15 when not chosen. */
         terms?: PaymentTerms;
         operationId: string;
+        /** #904 ITEM-05: the line as the administrator edited it. */
+        line?: { item: string; description: string };
       },
     ): Promise<InvoiceResult<{ invoiceId: string }>> {
       if (
@@ -1872,6 +2057,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           ? input.taxCents !== undefined
           : !invoiceCents(input.taxCents)) ||
         (input.terms !== undefined && !paymentTerms(input.terms)) ||
+        invoiceLineEdit(input.line) === undefined ||
         !invoiceUuid(input.operationId)
       )
         return fail("invalid");
@@ -1917,7 +2103,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           ).rowCount
         )
           return fail("conflict");
-        const invoiceId = randomUUID();
+        const invoiceId = randomUUID(),
+          edited = invoiceLineEdit(input.line);
         const document: SimpleInvoiceDocument & { recipientEmail: string } = {
           number: await nextNumber(tx, settings.sample),
           ...(await issueDates(tx, input.terms ?? DEFAULT_PAYMENT_TERMS)),
@@ -1927,7 +2114,11 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           recipientEmail: to.email,
           lines: [
             {
-              description: `Coaching · ${terms.startsOn} to ${terms.endsOn} · terms version ${terms.version}`,
+              // #904 ITEM-02/05: the administrator's line, else the billing
+              // item, then the terms' dates and version.
+              description: edited
+                ? `${edited.item} · ${edited.description}`
+                : `${(await billingItemOf(tx, input.ownerId)).item} · ${termsLineDetail(terms)}`,
               amountCents: terms.priceCents,
             },
           ],
@@ -2159,7 +2350,6 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             balanceCents: string | null;
             notSent: number | null;
             periodKey: string | null;
-            scheduled: boolean;
           }>(
             `SELECT l.id,l.display_name AS "displayName",
               (SELECT r.cents FROM coaching_rates r WHERE r.owner_id=l.id AND r.effective_month<=$1 ORDER BY r.effective_month DESC,r.version DESC LIMIT 1) AS "rateCents",
@@ -2169,8 +2359,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               m.state,m.return_reason IS NOT NULL AS returned,m.invoice_id AS "invoiceId",m.month AS "periodKey",
               i.delivery,
               (SELECT sum(j.total_cents-j.paid_cents)::text FROM coaching_months x JOIN simple_invoices j ON j.id=x.invoice_id AND j.voided_at IS NULL WHERE x.owner_id=l.id AND to_char(x.period_end,'YYYY-MM')=$1) AS "balanceCents",
-              (SELECT count(*) FILTER (WHERE j.delivery<>'sent')::integer FROM coaching_months x JOIN simple_invoices j ON j.id=x.invoice_id AND j.voided_at IS NULL WHERE x.owner_id=l.id AND to_char(x.period_end,'YYYY-MM')=$1) AS "notSent",
-              EXISTS (SELECT 1 FROM coaching_billing_schedules b WHERE b.owner_id=l.id) AS scheduled
+              (SELECT count(*) FILTER (WHERE j.delivery<>'sent')::integer FROM coaching_months x JOIN simple_invoices j ON j.id=x.invoice_id AND j.voided_at IS NULL WHERE x.owner_id=l.id AND to_char(x.period_end,'YYYY-MM')=$1) AS "notSent"
             FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id AND w.deleting_at IS NULL
               AND NOT ${archivedStudent("l.id")}
             -- With several periods ending in the month, show the one that
@@ -2207,9 +2396,9 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                 : r.state) as CoachingStatus,
           sent: r.balanceCents === null ? null : r.notSent === 0,
           balanceCents: r.balanceCents === null ? null : Number(r.balanceCents),
-          // Where the name links: the period shown, the calendar month, or
-          // for a student on defined periods with none here, their current one.
-          periodKey: r.periodKey ?? (r.scheduled ? null : selected),
+          // Where the name links: the period shown, or with none here the
+          // student's current one (#902: every student has periods).
+          periodKey: r.periodKey ?? null,
         }));
         return {
           kind: "ready",

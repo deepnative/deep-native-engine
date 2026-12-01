@@ -11,9 +11,11 @@ const noSidewaysScroll = (page: Page) =>
 async function billing(page: Page, origin: string, who: string) {
   await page.goto(origin + "/account/billing");
   await page.getByLabel("Invoice recipient name").fill(`Invented ${who}`);
-  await page.getByLabel("Company name (optional)").fill(`Invented ${who} Co`);
   await page
-    .getByLabel("Invoice email (optional)")
+    .getByLabel("Company name", { exact: true })
+    .fill(`Invented ${who} Co`);
+  await page
+    .getByLabel("Invoice email", { exact: true })
     .fill(`${who.toLowerCase()}@example.test`);
   await page.getByRole("button", { name: "Save billing details" }).click();
 }

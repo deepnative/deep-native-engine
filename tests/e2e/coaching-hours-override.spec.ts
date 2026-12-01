@@ -1,5 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
+import { addDays } from "../../src/coaching-values.ts";
 import { reviewedContentFixture } from "../support/reviewed-content-browser.ts";
+import {
+  defaultPeriods,
+  saveBillingDetails,
+} from "../support/billing-details-browser.ts";
 
 // #832 slice A (owner, 12 November 2026): an administrator can change hours a
 // student saved or submitted, with a reason. #868 (owner, 30 November 2026):
@@ -21,14 +26,17 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     const s = await f.member();
     await s.goto(f.origin + "/account");
     const id = await s.locator("code").first().innerText();
+    // #902: the previous company-wide two-week period has ended, so it can
+    // be invoiced; the running one cannot.
+    const { previous } = await defaultPeriods(f.pool);
 
     // 2. Before a rate is set, the administrator is asked for the rate first
     //    and offered no way to enter hours (#868 NOHOURS-05); they set it.
     const a = (await f.staff("platform_admin")).page;
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await expect(
       a.getByText(
-        "The student hasn’t saved hours for this month. Set the hourly rate first; then you can enter hours for them here.",
+        "The student hasn’t saved hours for this period. Set the hourly rate first; then you can enter hours for them here.",
       ),
     ).toBeVisible();
     await expect(a.getByRole("button", { name: "Enter hours" })).toHaveCount(0);
@@ -39,8 +47,10 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     await a.getByRole("button", { name: "Save hourly rate" }).click();
     await expect(a.locator(".rate-now")).toContainText("CAD 120.00 per hour");
 
-    // 3. The student saves 10 hours and requests the invoice.
-    await s.goto(f.origin + "/account/coaching");
+    // 3. The student saves 10 hours and requests the invoice (#903: after
+    //    saving billing details on My account).
+    await saveBillingDetails(s, f.origin);
+    await s.goto(`${f.origin}/account/coaching?month=${previous}`);
     await s.getByLabel("Hours", { exact: true }).fill("10");
     await s.getByLabel("Minutes", { exact: true }).fill("0");
     await s.getByRole("button", { name: "Save draft" }).click();
@@ -49,7 +59,8 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     await expect(s.getByText("Status: Awaiting review")).toBeVisible();
 
     // 4. The administrator must give a reason, then changes 10 hours to 8.
-    await a.reload();
+    // The rate form returns to the current period; open the previous one.
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     // #844 ADMINFORMS-01: the change form sits in a closed disclosure.
     await a.getByText("Change this student’s hours", { exact: true }).click();
     await expect(a.getByLabel("Hours", { exact: true })).toHaveValue("10");
@@ -89,7 +100,7 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
 
     // 5. The student sees the earlier figure, the new one and the reason,
     //    without the administrator, on the page and in Download my records.
-    await s.goto(f.origin + "/account/coaching");
+    await s.goto(`${f.origin}/account/coaching?month=${previous}`);
     await expect(
       s.getByText(
         "An administrator changed the hours you reported here. Your earlier figure is kept below.",
@@ -137,8 +148,8 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     ).toBeVisible();
     await expect(a.locator(".invoice-document")).toContainText("960.00");
 
-    // 7. An issued month offers no change; Change history names the change.
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    // 7. An issued period offers no change; Change history names the change.
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await expect(
       a.getByText("Status: Invoiced", { exact: true }),
     ).toBeVisible();
@@ -148,20 +159,16 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     await a.goto(f.origin + "/operator/changes");
     await expect(
       a.getByText(
-        /changed the coaching hours Sample learner reported for \d{4}-\d{2}\./,
+        /changed the coaching hours Sample learner reported for the period starting \d{4}-\d{2}-\d{2}\./,
       ),
     ).toBeVisible();
 
-    // 8. #856 TERMS856-40/45/47: the student saves last month's hours but
-    //    never requests the invoice. Once that month has ended, the
-    //    administrator issues it from the draft with a reason the student sees.
-    //    #871: the coaching pages count months in UTC but a period ends in
-    //    Toronto, so on the 1st before 05:00 UTC last month hasn't ended yet.
-    //    Two months back has ended in both at any hour.
-    await s.goto(f.origin + "/account/coaching");
-    await s.locator("nav.month-nav a").first().click();
-    await s.locator("nav.month-nav a").first().click();
-    const last = new URL(s.url()).searchParams.get("month")!;
+    // 8. #856 TERMS856-40/45/47: the student saves an earlier period's hours
+    //    but never requests the invoice. Once that period has ended, the
+    //    administrator issues it from the draft with a reason the student
+    //    sees. #902: the period before the previous one.
+    const last = addDays(previous, -14);
+    await s.goto(`${f.origin}/account/coaching?month=${last}`);
     await s.getByLabel("Hours", { exact: true }).fill("2");
     await s.getByLabel("Minutes", { exact: true }).fill("0");
     await s.getByRole("button", { name: "Save draft" }).click();
@@ -217,14 +224,17 @@ test("[L340] NOHOURS-01/02/03/05 an administrator enters hours for a month the s
     const s = await f.member();
     await s.goto(f.origin + "/account");
     const id = await s.locator("code").first().innerText();
+    // #902: the previous company-wide two-week period has ended, so it can
+    // be invoiced; the running one cannot.
+    const { previous } = await defaultPeriods(f.pool);
 
-    // 2. The administrator sets the rate; the empty month offers the entry.
+    // 2. The administrator sets the rate; the empty period offers the entry.
     const a = (await f.staff("platform_admin")).page;
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await a.getByLabel("Hourly rate (CAD)").fill("120.00");
     await a.getByRole("button", { name: "Save hourly rate" }).click();
     await expect(a.locator(".rate-now")).toContainText("CAD 120.00 per hour");
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await expect(
       a.getByRole("heading", { name: "Enter hours for this student" }),
     ).toBeVisible();
@@ -263,7 +273,7 @@ test("[L340] NOHOURS-01/02/03/05 an administrator enters hours for a month the s
 
     // 4. The student sees the hours and the reason, not who, and cannot
     //    edit them; the download lists the entry as new.
-    await s.goto(f.origin + "/account/coaching");
+    await s.goto(`${f.origin}/account/coaching?month=${previous}`);
     await expect(
       s.getByText(
         "An administrator entered the hours for this period for you. The reason is below.",
@@ -307,8 +317,8 @@ test("[L340] NOHOURS-01/02/03/05 an administrator enters hours for a month the s
     ).toBeVisible();
     await expect(a.locator(".invoice-document")).toContainText("900.00");
 
-    // 6. An invoiced month offers no change; Change history names the entry.
-    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    // 6. An invoiced period offers no change; Change history names the entry.
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
     await expect(
       a.getByText("Status: Invoiced", { exact: true }),
     ).toBeVisible();
@@ -319,7 +329,7 @@ test("[L340] NOHOURS-01/02/03/05 an administrator enters hours for a month the s
     await a.goto(f.origin + "/operator/changes");
     await expect(
       a.getByText(
-        /entered the coaching hours for Sample learner for \d{4}-\d{2}\./,
+        /entered the coaching hours for Sample learner for the period starting \d{4}-\d{2}-\d{2}\./,
       ),
     ).toBeVisible();
   } finally {

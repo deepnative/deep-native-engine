@@ -9,7 +9,6 @@ import { coachingTermsStore } from "../../src/coaching-terms.ts";
 import { billingProfileStore } from "../../src/billing-profile.ts";
 import { DEEP_NATIVE_INVOICE_ISSUER } from "../../src/invoice-issuer.ts";
 import { addDays } from "../../src/coaching-values.ts";
-import { shiftMonth } from "../../src/simple-invoice-store.ts";
 import { testPool } from "../support/database.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 
@@ -50,7 +49,7 @@ async function submitted(service: Service = samples, minutes = 90) {
   const rate = ready(
     await service.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -64,6 +63,7 @@ async function submitted(service: Service = samples, minutes = 90) {
       operationId: randomUUID(),
       name: "Invented student",
       email: "student@example.invalid",
+      company: "Invented Co",
     }),
   );
   const s = ready(
@@ -120,11 +120,12 @@ beforeAll(async () => {
   );
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
+      // #902: a student with no setting reports per two weeks; the previous period has
+      // ended in both UTC and Toronto.
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;
-  // Last calendar month has ended in both UTC and Toronto.
-  month = shiftMonth(clock.month, -1);
+  month = clock.month;
   toronto = clock.toronto;
 });
 afterAll(() => pool.end());
@@ -192,7 +193,7 @@ it("TERMS856-03 due_on_receipt dueOn = issuedOn; net_30 = +30, on coaching and c
     await profiles.save(c.token, {
       name: "Invented Student",
       email: "invented.student@example.test",
-      company: "",
+      company: "Invented Co",
       revision: 0,
     }),
   );

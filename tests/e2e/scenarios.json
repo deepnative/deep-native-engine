@@ -3117,6 +3117,33 @@
       "expected": "The student's PDF is named by the SAMPLE- number and reads exactly like the administrator's; the unrelated student gets the same not-found refusal page for the real and the made-up invoice, with no PDF",
       "issues": [878],
       "critical": false
+    },
+    {
+      "id": "L358",
+      "actor": "New student and current billing administrator",
+      "preconditions": "Isolated nonpayable invoice mode, a student with no administrator-set billing period and saved billing details; desktop/mobile Chromium",
+      "steps": "#902 WEEK-01/02/03/05: the student opens Coaching, sees a year and the started company-wide two-week periods with the current one selected, and switches the year; they request the previous period's invoice; the administrator's billing-period form keeps 2 weeks and suggests the next period, and they save 1 week from then; the administrator issues the requested period",
+      "expected": "Periods run Sunday to Saturday from 1 November 2026 and only started ones are offered; the new length applies from the next period; the requested period keeps its dates and request, and its invoice line reads Coaching services with its dates and hours",
+      "issues": [902],
+      "critical": false
+    },
+    {
+      "id": "L359",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated nonpayable invoice mode and a student with a rate but no saved billing details; desktop/mobile Chromium",
+      "steps": "#903 REQBILL-01/03/04: the student saves a draft and chooses Save and request invoice, follows the link to My account, tries to save billing details without a company name, then saves a company name and invoice email and requests again",
+      "expected": "The request is refused with a link to My account and the hours stay a draft; both fields are required and a blank company saves nothing; with both saved the request goes through and awaits review",
+      "issues": [903],
+      "critical": false
+    },
+    {
+      "id": "L360",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated nonpayable invoice mode, a student with billing details and a rate; desktop/mobile Chromium",
+      "steps": "#904 ITEM-02/04/05: the administrator sets the student's billing item and sees it in Change history; the student requests the previous period; the administrator edits the prefilled item and line description on the issue form and issues the invoice; both download the PDF",
+      "expected": "The issue form starts from the student's item and the period's dates and hours; the invoice page and both PDFs show the edited line; the student's billing item stays as the administrator set it",
+      "issues": [904],
+      "critical": false
     }
   ],
   "fullMvp": [

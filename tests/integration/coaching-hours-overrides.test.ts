@@ -4,10 +4,10 @@ import request from "supertest";
 import { app } from "../../src/app.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import {
-  shiftMonth,
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
+import { addDays } from "../../src/coaching-values.ts";
 import { memberExportStore } from "../../src/member-export.ts";
 import { readChangeHistory } from "../../src/staff-change-history.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
@@ -60,7 +60,7 @@ async function saved(minutes = 600) {
     rate = ready(
       await invoices.setCoachingRate(admin, {
         ownerId: m.id,
-        effectiveMonth: month,
+        effectiveMonth: month.slice(0, 7),
         cents: 12000,
         expectedVersion: 0,
         operationId: randomUUID(),
@@ -74,6 +74,7 @@ async function saved(minutes = 600) {
         operationId: randomUUID(),
         name: "Invented student",
         email: "student@example.invalid",
+        company: "Invented Co",
       }),
     );
   return { ...m, rateId: rate.rateId, revision: draft.revision };
@@ -139,7 +140,9 @@ beforeAll(async () => {
   admin = await staff();
   month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(toronto_today(),'YYYY-MM') AS month",
+      // #902: a student with no setting reports per company-wide two weeks;
+      // the previous period has ended.
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS month",
     )
   ).rows[0]!.month;
 });
@@ -151,7 +154,7 @@ it("OVR832-01 changed submitted hours stay awaiting review at the confirmed rate
   ready(
     await invoices.setCoachingRate(admin, {
       ownerId: m.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 99900,
       expectedVersion: 1,
       operationId: randomUUID(),
@@ -238,6 +241,7 @@ it("OVR832-02/05 a changed draft stays the student's to submit, and the student'
     operationId: randomUUID(),
     name: "Invented student",
     email: "student@example.invalid",
+    company: "Invented Co",
   };
   expect((await invoices.saveCoaching(m.token, stale)).kind).toBe("conflict");
   // The administrator's own stale form is refused too.
@@ -280,7 +284,7 @@ async function rated() {
     rate = ready(
       await invoices.setCoachingRate(admin, {
         ownerId: m.id,
-        effectiveMonth: month,
+        effectiveMonth: month.slice(0, 7),
         cents: 12000,
         expectedVersion: 0,
         operationId: randomUUID(),
@@ -469,8 +473,9 @@ it("NOHOURS-04 entering hours is refused with no rate, no hours, a future month 
   for (const bad of [
     change(m, 0),
     change(m, 480, "   "),
-    change(m, 31 * 24 * 60 + 1),
-    { ...change(m, 480), month: shiftMonth(month, 1) },
+    // #902: longer than the two weeks, and a period that has not started.
+    change(m, 14 * 24 * 60 + 1),
+    { ...change(m, 480), month: addDays(month, 28) },
   ])
     expect((await invoices.overrideCoachingHours(admin, bad)).kind).toBe(
       "invalid",
@@ -531,6 +536,7 @@ it("NOHOURS-06 after an administrator changes a draft, the student sees the new 
       operationId: randomUUID(),
       name: "Invented student",
       email: "student@example.invalid",
+      company: "Invented Co",
     }),
   );
   expect(await entry(m)).toMatchObject({ state: "draft", minutes: 540 });

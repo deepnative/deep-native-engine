@@ -7,7 +7,14 @@ import {
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
-import { addDays, addMonths, dayLabel } from "../../src/coaching-values.ts";
+import {
+  addDays,
+  addMonths,
+  dayLabel,
+  defaultPeriodAfter,
+  monthLabel,
+  rangeLabel,
+} from "../../src/coaching-values.ts";
 import { memberExportStore } from "../../src/member-export.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
@@ -92,6 +99,8 @@ const save = (token: string, key: string, minutes: number, revision = 0) =>
     operationId: randomUUID(),
     name: "Invented student",
     email: "student@example.invalid",
+    // #903 REQBILL-03: a request needs a company name and invoice email.
+    company: "Invented Co",
   });
 const submit = (token: string, key: string, rateId: string, revision = 1) =>
   invoices.submitCoaching(token, {
@@ -240,7 +249,7 @@ it("PERIOD832-02 the student reports hours for periods that have started, within
   );
   const page = await get("/account/coaching", m.token);
   expect(page.text).toContain(
-    `<option value="${m.current}" selected>${dayLabel(day(-6))} to ${dayLabel(day(7))} (current)</option>`,
+    `<option value="${m.current}" selected>${rangeLabel(day(-6), day(7))} (current)</option>`,
   );
   expect(page.text).toContain("Your billing period");
   expect(page.text).toContain("Saved periods");
@@ -314,7 +323,8 @@ it("PERIOD832-03 a period is invoiced only after it has ended, once, and the inv
   );
   expect(invoice.document.lines).toEqual([
     {
-      description: `Coaching · ${day(-20)} to ${day(-7)}`,
+      // #904 ITEM-01: the default item, the dates and the hours.
+      description: `Coaching services · ${rangeLabel(day(-20), day(-7))} · 10 h`,
       amountCents: 120000,
     },
   ]);
@@ -415,15 +425,32 @@ it("PERIOD832-04 a changed length applies from the next period; saved periods ar
 });
 
 it("PERIOD832-05 calendar-month records stay intact and readable, and a first period starts only after them", async () => {
+  // #902: calendar months were saved only before #902, by a student with no
+  // setting. This month's record stands in for one.
   const m = await member(),
     rateId = await setRate(m.id, 12000, month);
-  // Before any setting: the calendar month, invoiced during the month.
-  ready(await save(m.token, month, 90));
-  ready(await submit(m.token, month, rateId));
   const first = `${month}-01`,
     last = addDays(addMonths(first, 1), -1);
+  await pool.query(
+    "INSERT INTO coaching_months(owner_id,month,minutes,name,email,company,state,revision,period_start,period_end) VALUES($1,$2,90,'Invented student','student@example.invalid','Invented Co','draft',1,$3,$4)",
+    [m.id, month, first, last],
+  );
+  ready(await submit(m.token, month, rateId));
   expect(await rows(m.id)).toEqual([
     { month, start: first, end: last, minutes: 90, state: "submitted" },
+  ]);
+  // The default periods start with the first company-wide one after it.
+  const periodsFrom = defaultPeriodAfter(last);
+  expect(
+    ready(await invoices.coachingOverview(m.token)).billing.schedules,
+  ).toEqual([
+    {
+      version: 0,
+      unit: "days",
+      days: 14,
+      startsOn: periodsFrom,
+      setOn: "0001-01-01",
+    },
   ]);
   // A first period cannot start inside or before the saved month.
   for (const startsOn of [first, today, last])
@@ -435,7 +462,10 @@ it("PERIOD832-05 calendar-month records stay intact and readable, and a first pe
   // The month is unchanged and still issued as a calendar month.
   const issued = ready(await issue(m.id, month));
   const invoice = ready(await invoices.invoice(admin, issued.invoiceId, true));
-  expect(invoice.document.lines[0]!.description).toBe(`Coaching · ${month}`);
+  // #904 ITEM-01: the default item, the month and the hours.
+  expect(invoice.document.lines[0]!.description).toBe(
+    `Coaching services · ${monthLabel(month)} · 1 h 30 min`,
+  );
   expect(invoice.document.coaching).not.toHaveProperty("periodStart");
   const own = ready(await invoices.coachingOverview(m.token));
   expect(own).toMatchObject({
@@ -451,32 +481,31 @@ it("PERIOD832-05 calendar-month records stay intact and readable, and a first pe
   const page = await get("/account/coaching", m.token);
   expect(page.text).toContain("Your billing period");
   expect(page.text).toContain(`2 weeks from ${dayLabel(next)}`);
-  // A student never given a period keeps reporting by calendar month.
-  const legacy = await member();
-  expect(ready(await invoices.coachingOverview(legacy.token))).toMatchObject({
-    month,
-    periods: [],
-    billing: { version: 0, schedules: [] },
+  // #902 WEEK-01 (replaces "a student never given a period keeps reporting
+  // by calendar month"): a new student reports per two weeks.
+  const fresh = await member();
+  expect(ready(await invoices.coachingOverview(fresh.token))).toMatchObject({
+    period: { days: 14 },
+    billing: { version: 0, defaulted: true },
   });
-  expect((await save(legacy.token, month, 60)).kind).toBe("ready");
-  // #842 MONTHNAV-01: calendar months move by previous-month links.
-  expect((await get("/account/coaching", legacy.token)).text).toContain(
+  expect((await save(fresh.token, month, 60)).kind).toBe("invalid");
+  expect((await get("/account/coaching", fresh.token)).text).not.toContain(
     '<nav class="month-nav" aria-label="Months">',
   );
   // The database refuses a second period over the same days.
   await expect(
     pool.query(
       "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,period_start,period_end) VALUES($1,$2,60,'Invented','','draft',1,$3,$3)",
-      [legacy.id, today, today],
+      [m.id, today, today],
     ),
   ).rejects.toThrow("Coaching periods cannot overlap");
   // A month wholly before a first period is still reportable; one the
   // periods reach into is not.
   const late = await member();
-  ready(await setPeriod(late.id, { unit: "days", days: 7 }, 0, day(-3)));
-  const earlier = addMonths(day(-3), -1).slice(0, 7);
+  ready(await setPeriod(late.id, { unit: "days", days: 7 }, 0, day(-14)));
+  const earlier = addMonths(day(-14), -1).slice(0, 7);
   expect((await save(late.token, earlier, 60)).kind).toBe("ready");
-  expect((await save(late.token, day(-3).slice(0, 7), 60)).kind).toBe(
+  expect((await save(late.token, day(-14).slice(0, 7), 60)).kind).toBe(
     "invalid",
   );
 });
@@ -644,7 +673,9 @@ it("PERIOD832-10 only a current platform administrator sets a billing period, th
     fields = {
       length: "custom",
       days: "10",
-      startsOn: day(-10),
+      // On or before the current default period's first day, so the default
+      // periods are replaced outright whatever the date (#902).
+      startsOn: day(-14),
       revision: "0",
       operationId: randomUUID(),
     };
@@ -665,6 +696,7 @@ it("PERIOD832-10 only a current platform administrator sets a billing period, th
   ).toBe(0);
   const before = await get(`/operator/coaching/${m.id}`, admin);
   expect(before.text).toContain("No billing period is set");
+  // #902 keeps 2 weeks as the form's default.
   expect(before.text).toContain('<option value="14" selected>2 weeks</option>');
   const accepted = await post(path, admin, fields);
   expect(accepted.status).toBe(303);
@@ -675,10 +707,10 @@ it("PERIOD832-10 only a current platform administrator sets a billing period, th
   expect((await post(path, admin, fields)).status).toBe(303);
   const after = await get(`/operator/coaching/${m.id}`, admin);
   expect(after.text).toContain(
-    `This student’s billing period: <strong>10 days, from ${dayLabel(day(-10))}</strong>.`,
+    `This student’s billing period: <strong>10 days, from ${dayLabel(day(-14))}</strong>.`,
   );
   expect(after.text).toContain(
-    `A new length applies from ${dayLabel(day(10))}, the day after the current period ends.`,
+    `A new length applies from ${dayLabel(day(6))}, the day after the current period ends.`,
   );
   const staffId = (
     await pool.query<{ id: string }>(
@@ -694,7 +726,7 @@ it("PERIOD832-10 only a current platform administrator sets a billing period, th
       )
     ).rows,
   ).toEqual([
-    { actor_id: staffId, action: "billing_period_set", month: day(-10) },
+    { actor_id: staffId, action: "billing_period_set", month: day(-14) },
   ]);
   // Restarting re-runs every migration; settings and history survive.
   await migrate(pool);

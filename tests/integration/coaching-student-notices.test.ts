@@ -4,7 +4,6 @@ import request from "supertest";
 import { app } from "../../src/app.ts";
 import { migrate, store } from "../../src/store.ts";
 import {
-  shiftMonth,
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
@@ -48,7 +47,7 @@ async function submitted() {
   const { rateId } = ready(
     await invoices.setCoachingRate(admin, {
       ownerId: s.learner.id,
-      effectiveMonth: month,
+      effectiveMonth: month.slice(0, 7),
       cents: 12000,
       expectedVersion: 0,
       operationId: randomUUID(),
@@ -62,6 +61,7 @@ async function submitted() {
       operationId: randomUUID(),
       name: "Invented student",
       email: "student@example.invalid",
+      company: "Invented Co",
     }),
   );
   const sent = ready(
@@ -111,14 +111,13 @@ beforeAll(async () => {
     "platform_admin",
     new Date(Date.now() + 3600000),
   );
-  const current = (
+  // #902: a student with no setting reports per company-wide two weeks; two
+  // periods back, so the period has ended in Toronto.
+  month = (
     await pool.query<{ month: string }>(
-      "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS month",
+      "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-28,'YYYY-MM-DD') AS month",
     )
   ).rows[0]!.month;
-  // Two months back, so the period has ended in Toronto too, even in the
-  // hours when the UTC month is ahead of Toronto's.
-  month = shiftMonth(current, -2);
 });
 afterAll(() => pool.end());
 
@@ -155,6 +154,7 @@ it("#865 STUNOTE-04 the student recalls a request awaiting review, corrects it a
     operationId,
     name: "Invented student",
     email: "student@example.invalid",
+    company: "Invented Co",
   });
   const corrected = ready(again);
   expect(

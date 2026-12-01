@@ -159,9 +159,9 @@ test("[L285] PWD-01/02/06 a verified member sets a password, signs out and signs
     await page.goto(`${origin}/account/billing`);
     // #846 FOLD-02: the billing address leads to the form on My account.
     await expect(page).toHaveURL(`${origin}/account#billing`);
-    await expect(
-      page.getByLabel("Invoice email (optional)", { exact: true }),
-    ).toHaveValue(address);
+    await expect(page.getByLabel("Invoice email", { exact: true })).toHaveValue(
+      address,
+    );
     await friendly(page, "billing-prefilled-after-password");
     expect((await members.session(token)).kind).not.toBe("active");
   } finally {
