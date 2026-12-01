@@ -664,6 +664,16 @@ it("OFFPUR-02/03 claims an email once and records confirmed versus unknown provi
   expect(
     (await f.service.claimEmail(admin, null as unknown as typeof action)).kind,
   ).toBe("invalid");
+  // #892 LAUNCH-07: a configured (launched) site never claims a sample.
+  const launched = fixture({
+    invoice: emailed,
+    settings: { sample: false, issuer: "Invented issuer", instructions: "x" },
+  });
+  expect(launched.service.sample).toBe(false);
+  expect((await launched.service.claimEmail(admin, action)).kind).toBe(
+    "conflict",
+  );
+  expect(f.service.sample).toBe(true);
   for (const sent of [true, false])
     expect(
       (await f.service.finishEmail(admin, invoiceId, operationId, sent)).kind,

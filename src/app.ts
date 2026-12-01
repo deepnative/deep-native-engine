@@ -92,6 +92,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import {
   withHosting,
+  withDemoSite,
   withMemberContributions,
   hostingText,
   inventedInputOnly,
@@ -508,6 +509,8 @@ export function app(
     proposals?: ProposalStore;
     publications?: PublicationStore;
     memberContributions?: boolean;
+    /** LAUNCH-02 (#892): DNE_DEMO_SITE; only the demo site says it is one. */
+    demoSite?: boolean;
     career?: CareerStore;
     circles?: CircleStore;
     circleDiscussion?: CircleDiscussionStore;
@@ -621,6 +624,7 @@ export function app(
   app.use((_req, _res, next) =>
     withMemberContributions(options.memberContributions === true, next),
   );
+  app.use((_req, _res, next) => withDemoSite(options.demoSite === true, next));
   app.use((_req, _res, next) =>
     withHosting(
       options.hostedOrigin === options.origin &&
