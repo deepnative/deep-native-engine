@@ -52,7 +52,7 @@ test("[L344] RECIP-01/02/03 a student changes billing details after saving a per
       .locator(".invoice-to")
       .getByRole("link", { name: "Change" })
       .click();
-    await expect(s).toHaveURL(f.origin + "/account/billing");
+    await expect(s).toHaveURL(f.origin + "/account#billing");
     await billing(s, f.origin, "Birch");
     await s.goto(f.origin + "/account/coaching");
     await expect(s.locator(".invoice-to")).toContainText(studentLine("Birch"));
