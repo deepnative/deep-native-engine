@@ -38,13 +38,35 @@ export function maskedEmail(email: string) {
   const local = email.slice(0, at);
   return `${local.slice(0, local.length > 2 ? 2 : 1)}…${email.slice(at)}`;
 }
+/**
+ * #870/#881: one lock serializes every change that can lower the number of
+ * administrators, so two at once never leave none.
+ */
+export const ADMINISTRATORS_LOCK =
+  "SELECT pg_advisory_xact_lock(hashtext('administrators'))";
+/**
+ * #870/#881: SQL true when a live account other than the one `besides`
+ * excludes holds the Admin role. A pending grant to an email nobody has
+ * verified, or an account whose deletion has started, does not count.
+ */
+export const otherLiveAdministrator = (besides: string) =>
+  `EXISTS(SELECT 1 FROM member_email_identities e JOIN account_roles r ON r.email_hash=e.email_hash AND r.role='admin'
+     JOIN workspaces w ON w.owner_principal_id=e.principal_id AND w.deleting_at IS NULL
+     WHERE ${besides})`;
 export type CoachChoice = { emailHash: string; label: string };
 type Refusal<K extends string> = { kind: K };
 type Failure = Refusal<"denied" | "unavailable">;
 export type RolesResult =
   { kind: "ready"; value: { holders: RoleHolder[] } } | Failure;
 export type ChangeResult =
-  { kind: "ready" } | Failure | Refusal<"invalid" | "not-found" | "self">;
+  | { kind: "ready" }
+  | Failure
+  | Refusal<"invalid" | "not-found" | "self" | "last-administrator">;
+/** LASTADMIN-03: the names of the accounts verified with a typed email. */
+export type LookupResult =
+  | { kind: "ready"; value: { email: string; people: string[] } }
+  | Failure
+  | Refusal<"invalid">;
 export type LearnerCoachResult =
   | {
       kind: "ready";
@@ -64,6 +86,7 @@ export interface AccountRoleAdmin {
     staffToken: string,
     input: { emailHash: string; role: GrantedRole },
   ): Promise<ChangeResult>;
+  lookup(staffToken: string, email: string): Promise<LookupResult>;
   learnerCoaches(
     staffToken: string,
     learnerId: string,
@@ -78,7 +101,8 @@ export interface AccountRoleAdmin {
 }
 
 class Refused extends Error {
-  readonly kind: "denied" | "invalid" | "not-found" | "self";
+  readonly kind:
+    "denied" | "invalid" | "not-found" | "self" | "last-administrator";
   constructor(kind: Refused["kind"]) {
     super(kind);
     this.kind = kind;
@@ -101,10 +125,14 @@ export function accountRoleAdmin(pool: Pool): AccountRoleAdmin {
   async function run<T, K extends Refused["kind"] = never>(
     staffToken: string,
     use: (tx: PoolClient, actor: { id: string; own: string[] }) => Promise<T>,
+    locked = false,
   ): Promise<T | Failure | Refusal<K>> {
     if (!/^[a-f0-9]{64}$/.test(staffToken)) return { kind: "denied" };
     try {
       return await transaction(pool, async (tx) => {
+        // LASTADMIN-02: lock before reading the actor, so an administrator
+        // whose role was removed meanwhile is no longer one.
+        if (locked) await tx.query(ADMINISTRATORS_LOCK);
         const actor = (
           await tx.query<{ id: string; own: string[] }>(
             `SELECT p.id,COALESCE(array_agg(e.email_hash) FILTER (WHERE e.email_hash IS NOT NULL),'{}') AS own
@@ -229,12 +257,26 @@ export function accountRoleAdmin(pool: Pool): AccountRoleAdmin {
     async remove(staffToken, input) {
       if (!emailHashValue(input.emailHash) || !grantedRole(input.role))
         return { kind: "invalid" };
-      return run<{ kind: "ready" }, "invalid" | "not-found" | "self">(
+      const admin = input.role === "admin";
+      return run<
+        { kind: "ready" },
+        "invalid" | "not-found" | "self" | "last-administrator"
+      >(
         staffToken,
         async (tx, actor) => {
-          // ROLEADMIN-04: the acting administrator keeps their own admin role,
-          // so at least one administrator always remains.
-          if (input.role === "admin" && actor.own.includes(input.emailHash))
+          // LASTADMIN-01: some live account always keeps the Admin role.
+          if (
+            admin &&
+            !(
+              await tx.query<{ other: boolean }>(
+                `SELECT ${otherLiveAdministrator("r.email_hash<>$1")} AS other`,
+                [input.emailHash],
+              )
+            ).rows[0]!.other
+          )
+            throw new Refused("last-administrator");
+          // ROLEADMIN-04: the acting administrator keeps their own admin role.
+          if (admin && actor.own.includes(input.emailHash))
             throw new Refused("self");
           // CHANGELOG-03: the role's removal would cascade to these assignments unlogged.
           const lost =
@@ -260,6 +302,31 @@ export function accountRoleAdmin(pool: Pool): AccountRoleAdmin {
           await record(tx, actor.id, "removed", input);
           return { kind: "ready" as const };
         },
+        admin,
+      );
+    },
+
+    async lookup(staffToken, typed) {
+      const email = normalizedEmail(typed);
+      if (!email) return { kind: "invalid" };
+      return run<Extract<LookupResult, { kind: "ready" }>>(
+        staffToken,
+        async (tx) => ({
+          kind: "ready" as const,
+          value: {
+            email,
+            people: (
+              await tx.query<{ name: string | null }>(
+                `SELECT l.display_name AS name FROM member_email_identities e
+                   JOIN principals p ON p.id=e.principal_id AND p.revoked_at IS NULL
+                   JOIN workspaces w ON w.owner_principal_id=p.id AND w.deleting_at IS NULL
+                   JOIN learners l ON l.id=p.id
+                  WHERE e.email_hash=$1 ORDER BY l.display_name NULLS LAST, l.id`,
+                [emailHash(email)],
+              )
+            ).rows.map((p) => p.name ?? "Name needed"),
+          },
+        }),
       );
     },
 
