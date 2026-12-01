@@ -650,7 +650,18 @@ it("HOUR03/06 invalid and uncertain writes never silently retry; receipts remain
           },
     );
     expect(r.status).toBe(503);
-    expect(r.text).toContain("Inspect original operation");
+    // #865 STUNOTE-05: the student reads their own words, with no raw
+    // operation page, and returns to the same period.
+    if (admin) expect(r.text).toContain("Inspect original operation");
+    else {
+      expect(r.text).not.toContain("Inspect original operation");
+      expect(r.text).toContain(
+        "We couldn’t confirm whether this went through. Open the period again to check it before you try again.",
+      );
+      expect(r.text).toContain(
+        `<a href="/account/coaching?month=${month}">Return to coaching hours</a>`,
+      );
+    }
   }
   for (const path of ["/account/coaching", `/operator/coaching/${id}`]) {
     f.service.coachingOverview.mockResolvedValueOnce({ kind: "denied" });
@@ -886,7 +897,7 @@ it("GAPS-03 tells the administrator to set a missing rate, and the student to as
   f.service.coachingOverview.mockResolvedValue(none);
   const member = (await f.get("/account/coaching")).text;
   expect(member).toContain(
-    "Ask your coach or administrator to set it, then come back here to request the invoice.",
+    "Ask an administrator to set it, then come back here to request the invoice.",
   );
   expect(member).toContain("Rate: not set yet");
   const staff = (await f.get(`/operator/coaching/${id}`)).text;
@@ -2081,7 +2092,7 @@ it("NEXTSTEP-02 names one plain next action for each state of the month", async 
   expect(currentStep(text)).toBe("Request invoice");
   expect(card(text)).toContain('<li class="done">Save hours</li>');
   expect(card(text)).toContain(
-    "Your 1 hour 30 minutes are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it, then come back here to request the invoice.",
+    "Your 1 hour 30 minutes are saved. Your hourly rate isn't set yet, so the invoice can't be requested. Ask an administrator to set it, then come back here to request the invoice.",
   );
   expect(card(text)).not.toContain('class="button"');
   // Rate set, no invoice email: #842 NOEMAIL-02 still ready to request.
@@ -2386,7 +2397,7 @@ it("ONEPAGE-03 with no rate shows the request button unavailable and says to ask
   );
   const form = hoursForm(mainHtml((await f.get("/account/coaching")).text));
   expect(form).toContain(
-    "<h3>Request the invoice</h3><p class=\"rate-missing\">Your hourly rate for October 2026 isn't set yet, so the invoice can't be requested. Ask your coach or administrator to set it. You can save your hours now and request the invoice here once it's set.</p>",
+    "<h3>Request the invoice</h3><p class=\"rate-missing\">Your hourly rate for October 2026 isn't set yet, so the invoice can't be requested. Ask an administrator to set it. You can save your hours now and request the invoice here once it's set.</p>",
   );
   expect(form).toContain(
     '<div class="form-actions"><button name="action" value="save">Save draft</button><button type="button" disabled>Save and request invoice</button></div>',
@@ -2405,7 +2416,7 @@ it("ONEPAGE-03 confirms a save with no rate by saying what to ask for", async ()
     (await f.get(`/account/coaching?month=${month}&done=saved`)).text,
   );
   expect(text).toContain(
-    '<p class="notice" role="status">Saved 1 hour 30 minutes for October 2026. Ask your coach or administrator to set your hourly rate, then request the invoice here.</p>',
+    '<p class="notice" role="status">Saved 1 hour 30 minutes for October 2026. Ask an administrator to set your hourly rate, then request the invoice here.</p>',
   );
 });
 it("ADMINEXP-02 says the administrator session ended when a coaching action is refused for it", async () => {
@@ -2452,7 +2463,9 @@ it("ONEPAGE-01 requests a draft saved exactly as posted without saving it again"
   f.service.submitCoaching.mockResolvedValueOnce({ kind: "conflict" });
   const stale = await f.post("/account/coaching/request", same);
   expect(stale.status).toBe(409);
-  expect(stale.text).toContain("This form is out of date");
+  expect(stale.text).toContain(
+    "This page was out of date, or the period changed since you opened it.",
+  );
   expect(stale.text).not.toContain("Your hours were saved");
 });
 it("ONEPAGE-02 covers the request's remaining refusals and the first-visit wording without a rate", async () => {
@@ -2487,7 +2500,7 @@ it("ONEPAGE-02 covers the request's remaining refusals and the first-visit wordi
     ready({ ...value, entry: null, rate: null, rates: [] }),
   );
   expect(mainHtml((await f.get("/account/coaching")).text)).toContain(
-    "Enter your coaching hours for October 2026 below and save them. Your hourly rate isn't set yet; ask your coach or administrator to set it, then request the invoice here.",
+    "Enter your coaching hours for October 2026 below and save them. Your hourly rate isn't set yet; ask an administrator to set it, then request the invoice here.",
   );
   const disabled = fixture(true);
   expect(
@@ -3670,5 +3683,325 @@ it("STUDUE-02/03/04 Saved periods names the due date beside the amount due, and 
   // An old invoice with no due date, or one not yet sent, shows none.
   expect(coachingStatus({ ...invoiced, dueOn: null })).toBe(
     "Invoiced · CAD 203.40 due",
+  );
+});
+
+// #865 (owner, 30 November 2026): the student is told on the Coaching page
+// and by a marker on the header link when an administrator acts; they may
+// recall a submitted period until it is reviewed.
+it("#865 STUNOTE-01 periods that need the student are listed first, with the return reason", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValueOnce(
+    ready({
+      ...value,
+      months: [
+        {
+          month: "2026-10",
+          state: "draft",
+          minutes: 90,
+          returned: true,
+          returnReason: "Split <two> sessions",
+        },
+        {
+          month: "2026-09",
+          state: "submitted",
+          minutes: 60,
+          overridden: true,
+        },
+        {
+          month: "2026-08",
+          state: "draft",
+          minutes: 30,
+          overridden: true,
+          entered: true,
+        },
+        {
+          month: "2026-07",
+          state: "invoiced",
+          minutes: 60,
+          invoiceId: id,
+          totalCents: "12000",
+          paidCents: "2000",
+          issuedFromDraft: true,
+        },
+        {
+          month: "2026-06",
+          state: "invoiced",
+          minutes: 60,
+          invoiceId: id,
+          totalCents: "12000",
+          paidCents: "0",
+          voided: true,
+        },
+        // Paid, plain drafts and plain submissions need nothing.
+        {
+          month: "2026-05",
+          state: "invoiced",
+          minutes: 60,
+          invoiceId: id,
+          totalCents: "12000",
+          paidCents: "12000",
+        },
+        { month: "2026-04", state: "draft", minutes: 60 },
+        { month: "2026-03", state: "submitted", minutes: 60 },
+      ],
+    }),
+  );
+  const html = mainHtml((await f.get("/account/coaching")).text);
+  const section = html.slice(
+    html.indexOf('<section class="portal-card attention"'),
+    html.indexOf("</section>", html.indexOf('class="portal-card attention"')),
+  );
+  expect(section).toContain('<h2 id="attention">Needs your attention</h2>');
+  expect(section).toContain(
+    '<li><a href="/account/coaching?month=2026-10">October 2026</a>: returned for correction. Reason: Split &lt;two&gt; sessions</li>',
+  );
+  expect(section).toContain(
+    '<li><a href="/account/coaching?month=2026-09">September 2026</a>: hours changed by an administrator. See the reason on the period.</li>',
+  );
+  expect(section).toContain(
+    '<li><a href="/account/coaching?month=2026-08">August 2026</a>: hours entered by an administrator. See the reason on the period.</li>',
+  );
+  expect(section).toContain(
+    '<li><a href="/account/coaching?month=2026-07">July 2026</a>: invoice issued from your saved draft, CAD 100.00 due.</li>',
+  );
+  expect(section).toContain(
+    '<li><a href="/account/coaching?month=2026-06">June 2026</a>: invoice void.',
+  );
+  for (const quiet of ["2026-05", "2026-04", "2026-03"])
+    expect(section).not.toContain(`month=${quiet}`);
+  // It comes before the period itself.
+  expect(html.indexOf("Needs your attention")).toBeLessThan(
+    html.indexOf("<h2>October 2026</h2>"),
+  );
+  // Nothing needing attention, no section; the administrator never sees it.
+  expect((await f.get("/account/coaching")).text).not.toContain(
+    "Needs your attention",
+  );
+  f.service.coachingOverview.mockResolvedValueOnce(
+    ready({
+      ...value,
+      months: [{ month, state: "draft", returned: true, returnReason: "x" }],
+    }),
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).not.toContain(
+    "Needs your attention",
+  );
+});
+
+it("#865 STUNOTE-02 Saved periods marks an invoice issued from the saved draft", async () => {
+  const f = fixture();
+  const months = [
+    {
+      month,
+      state: "invoiced",
+      minutes: 90,
+      invoiceId: id,
+      totalCents: "18000",
+      paidCents: "0",
+      issuedFromDraft: true,
+    },
+  ];
+  f.service.coachingOverview.mockResolvedValue(ready({ ...value, months }));
+  expect((await f.get("/account/coaching")).text).toContain(
+    'Invoiced · CAD 180.00 due <span class="small">issued from your saved draft</span>',
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
+    'Invoiced · CAD 180.00 due <span class="small">issued from the student’s draft</span>',
+  );
+});
+
+it("#865 STUNOTE-03 a void invoice not yet returned reads as void on the period", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValueOnce(
+    ready({
+      ...value,
+      entry: { ...entry, state: "invoiced", snapshot, invoiceId: id },
+      months: [
+        {
+          month,
+          state: "invoiced",
+          minutes: 90,
+          invoiceId: id,
+          totalCents: "18000",
+          paidCents: "0",
+          voided: true,
+        },
+      ],
+    }),
+  );
+  const text = mainHtml((await f.get("/account/coaching")).text);
+  expect(currentStep(text)).toBe("Review");
+  expect(card(text)).toContain(
+    "Your administrator voided the invoice for this month, so nothing is due on it. They will return the hours to you for correction or tell you what happens next.",
+  );
+  expect(card(text)).toContain(
+    `<a class="button" href="/account/purchases/invoices/${id}">View void invoice</a>`,
+  );
+  expect(text).toContain("Status: Invoice void");
+  expect(card(text)).not.toContain("Your invoice has been issued.");
+});
+
+it("#865 STUNOTE-04 awaiting review says how to fix a mistake, and the student recalls the request", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValueOnce(
+    ready({
+      ...value,
+      entry: {
+        ...entry,
+        state: "submitted",
+        revision: 2,
+        submittedRevision: 2,
+        snapshot,
+      },
+    }),
+  );
+  const text = mainHtml((await f.get("/account/coaching")).text);
+  expect(card(text)).toContain(
+    "Found a mistake? Recall the request to correct your hours, then request the invoice again. You can recall it until your administrator reviews it.",
+  );
+  expect(card(text)).toContain(
+    '<form class="recall-form" method="post" action="/account/coaching/recall">',
+  );
+  expect(card(text)).toContain('name="revision" value="2"');
+  expect(card(text)).toContain(
+    '<button class="secondary">Recall request</button>',
+  );
+  const recallCoaching = vi
+    .fn()
+    .mockResolvedValueOnce(ready({ month, revision: 3 }))
+    .mockResolvedValueOnce({ kind: "conflict" })
+    .mockResolvedValueOnce({ kind: "unavailable" });
+  Object.assign(f.service, { recallCoaching });
+  const ok = await f.post("/account/coaching/recall", {
+    action: "recall",
+    month,
+    revision: "2",
+  });
+  expect(ok.status).toBe(303);
+  expect(ok.headers.location).toBe(
+    `/account/coaching?month=${month}&done=recalled`,
+  );
+  expect(recallCoaching).toHaveBeenCalledWith(token, {
+    month,
+    expectedRevision: 2,
+    operationId: id,
+  });
+  const late = await f.post("/account/coaching/recall", {
+    action: "recall",
+    month,
+  });
+  expect(late.status).toBe(409);
+  expect(late.text).toContain(
+    "The request wasn’t recalled: your administrator has already reviewed it, or the page was out of date.",
+  );
+  expect(late.text).toContain(
+    `<a href="/account/coaching?month=${month}">Return to coaching hours</a>`,
+  );
+  expect(
+    (await f.post("/account/coaching/recall", { action: "recall", month }))
+      .status,
+  ).toBe(503);
+  // A wrong action or a stray field changes nothing.
+  expect(
+    (await f.post("/account/coaching/recall", { action: "save", month }))
+      .status,
+  ).toBe(422);
+  expect(
+    (
+      await f.post("/account/coaching/recall", {
+        action: "recall",
+        month,
+        hours: "1",
+      })
+    ).status,
+  ).toBe(403);
+  expect(recallCoaching).toHaveBeenCalledTimes(3);
+  expect(
+    (await fixture(true).post("/account/coaching/recall", { action: "recall" }))
+      .status,
+  ).toBe(503);
+  // The confirmation after a recall.
+  f.service.coachingOverview.mockResolvedValueOnce(ready(value));
+  expect(
+    (await f.get(`/account/coaching?month=${month}&done=recalled`)).text,
+  ).toContain(
+    "Request recalled for October 2026. Correct your hours, then request the invoice again.",
+  );
+  // No recall once reviewed.
+  f.service.coachingOverview.mockResolvedValueOnce(
+    ready({
+      ...value,
+      entry: { ...entry, state: "invoiced", snapshot, invoiceId: id },
+    }),
+  );
+  expect((await f.get("/account/coaching")).text).not.toContain(
+    "Recall request",
+  );
+});
+
+it.each([
+  [
+    "invalid",
+    422,
+    "Nothing was changed. Enter whole hours, and minutes from 0 to 59, then try again.",
+  ],
+  [
+    "denied",
+    403,
+    "Your session has ended or this page wasn’t opened from your account. Sign in again, then open the period.",
+  ],
+  [
+    "not-found",
+    404,
+    "This period isn’t open for hours. Choose the period again from Coaching.",
+  ],
+  [
+    "conflict",
+    409,
+    "This page was out of date, or the period changed since you opened it.",
+  ],
+] as const)(
+  "#865 STUNOTE-05 a %s refusal uses the student's words and returns to the same period",
+  async (kind, status, words) => {
+    const f = fixture();
+    f.service.saveCoaching.mockResolvedValueOnce({ kind });
+    const r = await f.post("/account/coaching/save", {
+      action: "save",
+      month: "2026-09",
+      hours: "1",
+      minutes: "0",
+      name: "n",
+      email: "",
+    });
+    expect(r.status).toBe(status);
+    expect(r.text).toContain(words);
+    expect(r.text).not.toMatch(/explicit amounts|Inspect original operation/);
+    expect(r.text).toContain(
+      '<a href="/account/coaching?month=2026-09">Return to coaching hours</a>',
+    );
+  },
+);
+
+it("#865 STUNOTE-05 a refusal without a usable period returns to Coaching", async () => {
+  const f = fixture();
+  const r = await f.post("/account/coaching/save", {
+    action: "wrong",
+    month: "not-a-month",
+  });
+  expect(r.status).toBe(422);
+  expect(r.text).toContain(
+    '<a href="/account/coaching">Return to coaching hours</a>',
+  );
+  // A forged post is refused in the student's words too.
+  const forged = await f.post(
+    "/account/coaching/save",
+    { action: "save", month },
+    "http://evil.invalid",
+  );
+  expect(forged.status).toBe(403);
+  expect(forged.text).toContain("Sign in again, then open the period.");
+  expect(forged.text).toContain(
+    `<a href="/account/coaching?month=${month}">Return to coaching hours</a>`,
   );
 });

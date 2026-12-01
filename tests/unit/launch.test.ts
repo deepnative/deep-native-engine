@@ -99,3 +99,13 @@ it("LAUNCH-05 hosted staff snapshots say TEST DATA only on the demo site", () =>
   expect(render(true, true)).toContain("TEST DATA · NOT A LIVE FIGURE");
   expect(render(false, false)).toContain("PREVIEW RECORDS");
 });
+
+// #894 LAUNCH-15: a site that isn't the demo site has no sample invoices, so
+// what stays after deletion doesn't mention them.
+it("LAUNCH-15 the retention list names sample invoices only on the demo site", async () => {
+  const sentence = "Sample invoices are deleted with the account.";
+  const launched = await visit("/terms", false);
+  expect(launched.text).toContain("They hold only what the invoice needs");
+  expect(launched.text).not.toContain(sentence);
+  expect((await visit("/terms", true)).text).toContain(sentence);
+});

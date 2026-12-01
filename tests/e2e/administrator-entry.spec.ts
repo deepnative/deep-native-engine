@@ -1009,14 +1009,23 @@ test("[L290] ROLES-01..05 each account type lands on its own view and an owner s
   const owner = await fixture(page);
   try {
     await owner.verify();
+    // #862: a coach is not their own student, so the coachee is another
+    // learner, assigned to Shi as a default coach.
+    const coachee = randomBytes(32).toString("hex");
+    await owner.members.create(coachee, {
+      background: "explorer",
+      goal: "everyday",
+    });
+    const coacheeSession = await owner.members.session(coachee);
+    if (coacheeSession.kind !== "active") throw Error("No invented learner");
     await pool.query(
       "UPDATE learners SET display_name='Invented Coachee' WHERE id=$1",
-      [owner.id],
+      [coacheeSession.learner.id],
     );
     await pool.query(
       `INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision)
-       VALUES($1,to_char(toronto_today(),'YYYY-MM'),90,'Invented Coachee','shi@deepnative.io','submitted',1,1)`,
-      [owner.id],
+       VALUES($1,to_char(toronto_today(),'YYYY-MM'),90,'Invented Coachee','coachee@example.test','submitted',1,1)`,
+      [coacheeSession.learner.id],
     );
     // #684/#689: a coach sees only assigned learners; Shi is a default coach.
     // ROLES-02: an owner without a saved view lands on Administration.
@@ -1059,7 +1068,9 @@ test("[L290] ROLES-01..05 each account type lands on its own view and an owner s
       page.getByRole("heading", { name: "Coaching", level: 1 }),
     ).toBeVisible();
     await expect(
-      page.getByRole("row", { name: "Invented Coachee 1h 30m Submitted" }),
+      page.getByRole("row", {
+        name: /^Invented Coachee Assigned to you .+ 1h 30m Submitted$/,
+      }),
     ).toBeVisible();
     await expect(page.getByText(/CAD|\$/)).toHaveCount(0);
     await expect(
@@ -1247,12 +1258,18 @@ test("[L292] ROLEADMIN/COACHLINK/DEFCOACH an administrator grants a coach role, 
     // COACHLINK-02: the coach sees Ada; the owner, no longer her coach, sees nobody.
     await coachPage.goto(coach.origin + "/coach");
     await expect(
-      coachPage.getByRole("row", { name: "Invented Ada 1h 30m Draft" }),
+      coachPage.getByRole("row", {
+        name: /^Invented Ada Assigned to you .+ 1h 30m Draft$/,
+      }),
     ).toBeVisible();
     await page.goto(owner.origin + "/coach");
+    await expect(page.getByRole("row", { name: /Invented Ada/ })).toHaveCount(
+      0,
+    );
+    // #862 COACHVIEW-02: the owner's other default student is still listed.
     await expect(
-      page.getByText("No coaching hours saved for this month."),
-    ).toBeVisible();
+      page.getByRole("row", { name: /^Invented Coach Assigned to you/ }),
+    ).toContainText("No hours saved");
 
     // ROLEADMIN-03 / COACHLINK-03: removing the role ends the coach's access.
     await page.goto(owner.origin + "/operator/roles");

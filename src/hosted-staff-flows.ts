@@ -5,11 +5,17 @@
  * that assign work to those roles or grant them time, and not the
  * paste-a-credential staff sign-in that is the only way into those roles.
  * The local preview keeps every flow.
+ *
+ * Administrators keep their own support desk (ADMSUP-01..04, #39): the
+ * intake inbox, "Answer this request myself", the request they took, its
+ * history and revocation. Only handing a request to an operator, and the
+ * operator's own assignment reference, are hidden.
  */
 const HIDDEN = [
   /^\/staff\/sign-in\/?$/i,
   /^\/(?:editor|review|moderate)(?:\/|$)/i,
-  /^\/operator\/(?:support|support-assignment|support-time|support-time-grants|sample-assignments|workflow-reviews|circle-grants|review-time-grants|assignment-id)(?:\/|$)/i,
+  /^\/operator\/(?:support-time|support-time-grants|sample-assignments|workflow-reviews|circle-grants|review-time-grants|assignment-id)(?:\/|$)/i,
+  /^\/operator\/support-assignment\/(?:check|assign)\/?$/i,
 ];
 export function hiddenOnHostedSite(path: string): boolean {
   return HIDDEN.some((pattern) => pattern.test(path));

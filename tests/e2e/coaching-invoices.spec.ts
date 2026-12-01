@@ -738,17 +738,18 @@ test("[L275] HOUR03/06/09 committed submission recovery preserves zero totals wi
     ).toBeVisible();
     f.state.lost = true;
     await submit(m.page);
+    // #865 STUNOTE-05: the student is told in plain words to check the
+    // period, which the link reopens; no raw operation page is offered.
     await expect(m.page.getByRole("alert")).toContainText(
-      "outcome is uncertain",
+      "We couldn’t confirm whether this went through. Open the period again to check it before you try again.",
     );
-    await m.page
-      .getByRole("link", { name: "Inspect original operation" })
-      .click();
     await expect(
-      m.page.getByRole("heading", { name: "Original invoice operation" }),
-    ).toBeVisible();
-    await expect(m.page.locator("pre")).toContainText('"revision": 2');
-    await m.page.goto(f.origin + "/account/coaching");
+      m.page.getByRole("link", { name: "Inspect original operation" }),
+    ).toHaveCount(0);
+    await m.page
+      .getByRole("link", { name: "Return to coaching hours" })
+      .click();
+    await expect(m.page).toHaveURL(/\/account\/coaching\?month=\d{4}-\d{2}$/);
     await expect(m.page.getByText("Status: Awaiting review")).toBeVisible();
     expect(f.state.commits).toBe(1);
     expect(

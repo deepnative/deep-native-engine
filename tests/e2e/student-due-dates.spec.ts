@@ -9,7 +9,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L351] STUDUE-01/03/04 the student's Invoices list shows the due date once the invoice is sent, and Overdue once it passed", async ({
+test("[L354] STUDUE-01/03/04 the student's Invoices list shows the due date once the invoice is sent, and Overdue once it passed", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

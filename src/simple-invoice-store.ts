@@ -308,7 +308,30 @@ export interface SavedCoachingMonth {
   /** #863 STUDUE-02/03: the invoice's due date once sent, and whether it is overdue. */
   dueOn?: string | null;
   overdue?: boolean;
+  /** #865 STUNOTE-01: why an administrator returned the hours, if they did. */
+  returnReason?: string | null;
+  /** #865 STUNOTE-02: the current invoice was issued from the saved draft. */
+  issuedFromDraft?: boolean;
 }
+/**
+ * #865 STUNOTE-01: a period needs the student's attention while it was
+ * returned for correction, an administrator changed or entered its hours and
+ * it is not invoiced yet, or its invoice is void or still has an amount due.
+ * The header marker counts the same periods (ATTENTION_SQL below).
+ */
+export function needsAttention(m: SavedCoachingMonth) {
+  if (m.state === "invoiced")
+    return Boolean(
+      m.voided ||
+      (m.totalCents != null && Number(m.paidCents ?? 0) < Number(m.totalCents)),
+    );
+  return Boolean(
+    (m.state === "draft" && m.returned) || m.overridden || m.entered,
+  );
+}
+const ATTENTION_SQL = `(m.state='invoiced' AND (i.voided_at IS NOT NULL OR i.paid_cents<i.total_cents))
+  OR (m.state='draft' AND m.return_reason IS NOT NULL)
+  OR (m.state<>'invoiced' AND EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month))`;
 /** OVR832-07: one administrator change to a period's hours, newest first. */
 export interface CoachingHoursOverride {
   previousMinutes: number;
@@ -933,7 +956,9 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                     CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS "dueOn",
                     COALESCE(${overdueSql("i.")},false) AS overdue,
                     EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month) AS overridden,
-                    EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered
+                    EXISTS(SELECT 1 FROM coaching_hours_overrides o WHERE o.owner_id=m.owner_id AND o.month=m.month AND o.state='new') AS entered,
+                    m.return_reason AS "returnReason",
+                    EXISTS(SELECT 1 FROM coaching_admin_issues a WHERE a.owner_id=m.owner_id AND a.month=m.month AND a.revision=m.submitted_revision) AS "issuedFromDraft"
              FROM coaching_months m LEFT JOIN simple_invoices i ON i.id=m.invoice_id
              WHERE m.owner_id=$1 ORDER BY m.period_start DESC LIMIT 100`,
             [memberId],
@@ -1254,6 +1279,72 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           revision,
         });
       });
+    },
+    /**
+     * #865 STUNOTE-04 (owner, 30 November 2026): the student recalls a
+     * submitted period before an administrator reviews it. The period goes
+     * back to a draft they can correct and request again; the earlier
+     * submission stays in its history.
+     */
+    async recallCoaching(
+      token: string,
+      input: { month: string; expectedRevision: number; operationId: string },
+    ): Promise<InvoiceResult<{ month: string; revision: number }>> {
+      if (
+        !input ||
+        !coachingPeriodKey(input.month) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceUuid(input.operationId)
+      )
+        return fail("invalid");
+      return run(token, false, async (tx, actor) => {
+        await owner(tx, actor);
+        const digest = invoiceDigest({ action: "coaching-recall", input }),
+          previous = await replay<{ month: string; revision: number }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        const entry = await coachingEntry(tx, actor, input.month);
+        if (!entry) return fail("not-found");
+        if (
+          entry.state !== "submitted" ||
+          entry.revision !== input.expectedRevision
+        )
+          return fail("conflict");
+        const revision = entry.revision + 1;
+        await tx.query(
+          "UPDATE coaching_months SET state='draft',revision=$3 WHERE owner_id=$1 AND month=$2",
+          [actor, input.month, revision],
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          month: input.month,
+          revision,
+        });
+      });
+    },
+    /** #865 STUNOTE-01: how many periods need the student's attention, for
+     * the header marker. Zero for anyone else or on any failure. */
+    async coachingAttention(token: string): Promise<number> {
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return 0;
+      try {
+        return (
+          (
+            await pool.query<{ count: number }>(
+              `SELECT count(*)::integer AS count FROM coaching_months m
+                 JOIN principals p ON p.id=m.owner_id AND p.token_hash=$1 AND p.kind='member'
+                  AND p.revoked_at IS NULL AND p.expires_at>clock_timestamp()
+                 LEFT JOIN simple_invoices i ON i.id=m.invoice_id
+                WHERE ${ATTENTION_SQL}`,
+              [hash(token)],
+            )
+          ).rows[0]?.count ?? 0
+        );
+      } catch {
+        return 0;
+      }
     },
     async returnCoaching(
       token: string,

@@ -9,7 +9,7 @@ test.use({ trace: "off" });
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L350] INVLIST-01 INVAGE-01 an administrator pages past 100 invoices and reads Outstanding with samples apart", async ({
+test("[L353] INVLIST-01 INVAGE-01 an administrator pages past 100 invoices and reads Outstanding with samples apart", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

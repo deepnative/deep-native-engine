@@ -101,13 +101,13 @@ Owner decision of 30 November 2026.
 - **Invoices** lists 100 per page in each view, with **Newer invoices** / **Older invoices** and "Showing 101–200 of N". The student list in **Prepare course billing** and the **Awaiting review** list show every active student and every submitted period.
 - **Outstanding** is real money, so Not yet due, 1–30 days overdue and Over 30 days overdue add up to it. Unpaid samples show on a separate "Samples, not money" line.
 
-Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L350 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 149.
+Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L353 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 149.
 
 ## Due dates on the student's lists — #863
 
 Owner decision of 30 November 2026. The student's **Invoices** list adds "· due 15 Dec 2026" to each sent invoice with a balance, and says **Overdue** (no day count) once a sent real invoice is past its due date. **Saved periods** on the Coaching page reads "Invoiced · CAD 203.40 due 15 Dec 2026", or "Invoiced · Overdue · …". An invoice not yet sent, or issued before due dates existed, shows no due date and is never overdue; samples are never overdue.
 
-Scenarios STUDUE-01..04: `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L351 (`tests/e2e/student-due-dates.spec.ts`, desktop and Pixel 7). No migration.
+Scenarios STUDUE-01..04: `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L354 (`tests/e2e/student-due-dates.spec.ts`, desktop and Pixel 7). No migration.
 
 ## Administration link — #656
 
