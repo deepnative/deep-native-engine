@@ -1358,3 +1358,17 @@ it("CHANGELOG-11 refuses a position with an impossible time", async () => {
     ),
   ).toEqual({ kind: "invalid" });
 });
+it("ITEM-04 a billing item change reads as one sentence naming the new item, with no Reason line", () => {
+  expect(
+    changeText({
+      ...changeEntry,
+      source: "billing",
+      action: "billing_item_set",
+      personFound: true,
+      personName: "Mei",
+      reason: "AI <engineering> coaching",
+    }),
+  ).toBe(
+    "Ada &lt;b&gt; set the billing item for Mei to “AI &lt;engineering&gt; coaching”.",
+  );
+});

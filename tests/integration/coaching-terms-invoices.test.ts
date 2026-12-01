@@ -174,7 +174,9 @@ it("TERMSINV318-01 an administrator issues the current terms as a Deep Native In
     recipientEmail: "invented.student@example.test",
     lines: [
       {
-        description: "Coaching · 2026-12-01 to 2027-05-31 · terms version 1",
+        // #904 ITEM-01: the default item, the dates and the version.
+        description:
+          "Coaching services · 1 Dec 2026 – 31 May 2027 · terms version 1",
         amountCents: 120000,
       },
     ],
@@ -435,4 +437,38 @@ it("TERMSINV318-08 a corrected version names the earlier invoice for the same pe
   );
   expect(renewal).toContain("Issue an invoice for terms version 2:");
   expect(renewal).not.toContain("is already invoiced");
+});
+
+// #904 ITEM-02: a coaching-terms invoice line starts with the student's item.
+it("ITEM-02 a coaching-terms invoice line starts with the billing item an administrator set for that student", async () => {
+  const m = await member();
+  await setTerms(m.id);
+  ready(
+    await invoices.setBillingItem(admin, {
+      ownerId: m.id,
+      item: "AI engineering coaching",
+      expectedRevision: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const sent = await post(`/operator/coaching/${m.id}/terms-invoice`, admin, {
+    revision: "1",
+    operationId: randomUUID(),
+    confirm: "terms-invoice",
+  });
+  expect(sent.status).toBe(303);
+  const [row] = await issued(m.id);
+  expect(
+    (
+      await pool.query("SELECT document FROM simple_invoices WHERE id=$1", [
+        row!.id,
+      ])
+    ).rows[0]!.document.lines,
+  ).toEqual([
+    {
+      description:
+        "AI engineering coaching · 1 Dec 2026 – 31 May 2027 · terms version 1",
+      amountCents: 120000,
+    },
+  ]);
 });

@@ -167,7 +167,8 @@ it("TERMSINV318-01 issues the terms price with server-computed HST to the saved 
     recipientEmail: "s@example.invalid",
     lines: [
       {
-        description: "Coaching · 2026-12-01 to 2027-05-31 · terms version 2",
+        description:
+          "Coaching services · 1 Dec 2026 – 31 May 2027 · terms version 2",
         amountCents: 120000,
       },
     ],
@@ -286,4 +287,29 @@ it("TERMS856-03/04 a coaching-terms invoice takes a real number and the chosen t
     ).kind,
   ).toBe("invalid");
   expect(refused.query).not.toHaveBeenCalled();
+});
+// #904 ITEM-05: the administrator edits a coaching-terms invoice's line too.
+it("ITEM-05 an edited line becomes the terms invoice's line; a malformed one issues nothing", async () => {
+  const f = fixture();
+  expect(
+    (
+      await f.service.issueCoachingTerms(token, {
+        ...input,
+        line: { item: "Mentoring", description: "Winter terms" },
+      })
+    ).kind,
+  ).toBe("ready");
+  expect(
+    JSON.parse(sql(f, "INSERT INTO simple_invoices")![1]![2] as string).lines,
+  ).toEqual([{ description: "Mentoring · Winter terms", amountCents: 120000 }]);
+  const g = fixture();
+  expect(
+    (
+      await g.service.issueCoachingTerms(token, {
+        ...input,
+        line: { item: "", description: "Winter terms" },
+      })
+    ).kind,
+  ).toBe("invalid");
+  expect(sql(g, "INSERT INTO simple_invoices")).toBeUndefined();
 });

@@ -120,8 +120,12 @@ export function postForm(
 export async function saveRecipient(student: Page, origin: string) {
   await student.goto(origin + "/account/billing");
   await student.getByLabel("Invoice recipient name").fill("Invented Student");
+  // #903 REQBILL-01: the company name and invoice email are required.
   await student
-    .getByLabel("Invoice email")
+    .getByLabel("Company name", { exact: true })
+    .fill("Invented Studio");
+  await student
+    .getByLabel("Invoice email", { exact: true })
     .fill("invented.student@example.invalid");
   await student.getByRole("button", { name: "Save billing details" }).click();
 }
@@ -142,6 +146,9 @@ export async function issueTermsInvoice(
     form = section.locator("form");
   const sent = {
     ...(await hiddenFields(form)),
+    // #904 ITEM-05: the prefilled invoice line is posted with the form.
+    item: await form.getByLabel("Billing item").inputValue(),
+    description: await form.getByLabel("Line description").inputValue(),
     confirm: "terms-invoice",
     ...(tax === undefined ? {} : { tax }),
   };
