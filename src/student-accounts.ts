@@ -1,4 +1,8 @@
 import type { Pool, PoolClient } from "pg";
+import {
+  ADMINISTRATORS_LOCK,
+  otherLiveAdministrator,
+} from "./account-role-admin.ts";
 import type { ObjectStorage } from "./evidence.ts";
 import { finishMarkedDeletion } from "./deletion-recovery.ts";
 import { transaction } from "./member-email-access.ts";
@@ -90,9 +94,7 @@ export function studentAccounts(
           )
         ).rows[0];
         if (!actor) throw new Stop({ kind: "denied" });
-        await tx.query(
-          "SELECT pg_advisory_xact_lock(hashtext('administrators'))",
-        );
+        await tx.query(ADMINISTRATORS_LOCK);
         const found = await tx.query(
           `SELECT w.id FROM principals p JOIN learners l ON l.id=p.id
              JOIN workspaces w ON w.id=p.id AND w.owner_principal_id=p.id AND w.deleting_at IS NULL
@@ -106,9 +108,7 @@ export function studentAccounts(
                (SELECT count(*)::int FROM simple_invoices WHERE owner_id=$1) AS invoices,
                $1::uuid=$2::uuid AS self,
                EXISTS(SELECT 1 FROM member_email_identities e JOIN account_roles r ON r.email_hash=e.email_hash AND r.role='admin' WHERE e.principal_id=$1)
-               AND NOT EXISTS(SELECT 1 FROM member_email_identities e JOIN account_roles r ON r.email_hash=e.email_hash AND r.role='admin'
-                 JOIN workspaces w ON w.owner_principal_id=e.principal_id AND w.deleting_at IS NULL
-                 WHERE e.principal_id<>$1) AS "lastAdministrator"`,
+               AND NOT ${otherLiveAdministrator("e.principal_id<>$1")} AS "lastAdministrator"`,
             [ownerId, actor.memberId],
           )
         ).rows[0]!;

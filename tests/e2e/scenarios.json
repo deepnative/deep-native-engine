@@ -3045,6 +3045,15 @@
       "expected": "An archive needs a reason; the archived student's page says so and offers no rate form; Students hides them and Show archived students lists them; the student sees coaching paused and no Save draft; unarchiving restores the list entry and the forms; a delete needs the confirmation; the account is deleted; Change history shows the archive and the deletion with their reasons, the deletion without the student's name; the student's page says the account is not found",
       "issues": [881],
       "critical": false
+    },
+    {
+      "id": "L342",
+      "actor": "Platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, seeded owner roles with one owner not signed up, invented typed addresses, port0 server; desktop/mobile Chromium",
+      "steps": "LASTADMIN-01/03/04/05: the owner enters administration and opens Roles; gives Admin to a typed address with no account, sees the confirmation, cancels; gives Admin to their own address and cancels; gives Admin to the typed address again and confirms; removes that pending role and confirms; then sends a removal of their own Admin role while the other owner has not signed up",
+      "expected": "The other owner's roles are marked Pending and not signed up yet; the confirmation shows the full lower-cased address, says nobody has signed up with it so the role is pending, and fits a phone width; Cancel gives nothing; an address in use names its account; the confirmed role is listed as Pending and removing it first asks for a confirmation saying they can no longer enter administration; the removal of the last administrator is refused and the role stays; only the grant and the removal are recorded",
+      "issues": [870],
+      "critical": false
     }
   ],
   "fullMvp": [

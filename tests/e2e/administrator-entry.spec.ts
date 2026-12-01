@@ -1257,6 +1257,11 @@ test("[L292] ROLEADMIN/COACHLINK/DEFCOACH an administrator grants a coach role, 
     await page
       .getByRole("button", { name: "Remove coach role from Invented Coach" })
       .click();
+    // LASTADMIN-05: the removal waits for a confirmation.
+    await expect(
+      page.getByRole("heading", { name: "Remove the Coach role?", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Remove role" }).click();
     await expect(
       page.getByRole("button", {
         name: "Remove coach role from Invented Coach",
@@ -1344,6 +1349,8 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await page
       .getByRole("button", { name: "Remove coach role from Invented Coach" })
       .click();
+    await page.getByRole("button", { name: "Remove role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
 
     await page.goto(owner.origin + "/operator/changes");
     const items = page
@@ -1389,6 +1396,150 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await coachContext.close();
   }
 });
+test("[L342] LASTADMIN-01/03/04/05 an administrator checks the full address before giving Admin, removes a pending grant and can't remove the last administrator", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    await pool.query(
+      "UPDATE learners SET display_name='Invented Owner' WHERE id=$1",
+      [owner.id],
+    );
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await page.getByRole("link", { name: "Roles", exact: true }).click();
+
+    // LASTADMIN-04: Tom's seeded roles wait for him to sign up.
+    await expect(
+      page.getByRole("row", {
+        name: /Pending to…@deepnative\.io · not signed up yet/,
+      }),
+    ).toBeVisible();
+
+    // LASTADMIN-03: Admin for a typed address shows it in full first.
+    await page.getByLabel("Verified email").fill(" New.Admin@Example.tset ");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Give the Admin role?", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("new.admin@example.tset", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(
+      "Nobody has signed up with this email yet. The role is pending until someone verifies it, so check the spelling.",
+    );
+    const roomy = page.viewportSize()!;
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.setViewportSize(roomy);
+    await page.screenshot({
+      path: test.info().outputPath("give-admin-confirm.png"),
+      fullPage: true,
+    });
+    // Cancel gives nothing.
+    await page.getByRole("link", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(page.getByText("ne…@example.tset")).toHaveCount(0);
+    // An address in use names its account.
+    await page.getByLabel("Verified email").fill("shi@deepnative.io");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(
+      page.getByText("Signed up with this email: Invented Owner."),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Cancel" }).click();
+    // Confirming gives the pending role.
+    await page.getByLabel("Verified email").fill(" New.Admin@Example.tset ");
+    await page.getByLabel("Admin", { exact: true }).check();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await page.getByRole("button", { name: "Give role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(
+      page.getByRole("row", {
+        name: /Pending ne…@example\.tset · not signed up yet/,
+      }),
+    ).toBeVisible();
+
+    // LASTADMIN-05: removing it names the person and waits for a confirmation.
+    await page
+      .getByRole("button", { name: "Remove admin role from ne…@example.tset" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Remove the Admin role?", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("They can no longer enter administration."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Remove role" }).click();
+    await expect(page).toHaveURL(owner.origin + "/operator/roles");
+    await expect(page.getByText("ne…@example.tset")).toHaveCount(0);
+
+    // LASTADMIN-01: Tom hasn't signed up, so the owner is the last
+    // administrator. The page offers no button; a crafted removal is refused.
+    await expect(
+      page.getByRole("row", { name: /Invented Owner/ }).getByText("(you)"),
+    ).toBeVisible();
+    const refused = page.waitForResponse((r) =>
+      r.url().endsWith("/operator/roles/remove"),
+    );
+    await page.evaluate((emailHash) => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/operator/roles/remove";
+      const csrf = document.querySelector<HTMLInputElement>(
+        'form[action="/operator/roles/grant"] input[name="csrf"]',
+      )!.value;
+      for (const [name, value] of Object.entries({
+        csrf,
+        emailHash,
+        role: "admin",
+        confirm: "yes",
+      })) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.append(input);
+      }
+      document.body.append(form);
+      form.submit();
+    }, hash("shi@deepnative.io"));
+    expect((await refused).status()).toBe(409);
+    await expect(
+      page.getByRole("heading", {
+        name: "The last administrator stays",
+        level: 1,
+      }),
+    ).toBeVisible();
+    expect(
+      (
+        await pool.query<{ action: string; role: string }>(
+          "SELECT action,role FROM account_role_events ORDER BY id",
+        )
+      ).rows,
+    ).toEqual([
+      { action: "granted", role: "admin" },
+      { action: "removed", role: "admin" },
+    ]);
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM account_roles WHERE email_hash=$1 AND role='admin'",
+          [hash("shi@deepnative.io")],
+        )
+      ).rowCount,
+    ).toBe(1);
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
 test("[L282] required names identify learners while legacy work and administrator boundaries stay intact", async ({
   page,
   browser,

@@ -3097,7 +3097,8 @@ main > .admin-menu + .invoice-document {
   line-height: 1.4;
   white-space: nowrap;
 }
-.badge-unpaid {
+.badge-unpaid,
+.badge-pending {
   background: #fff1d6;
   color: #7a4100;
 }
