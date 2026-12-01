@@ -56,7 +56,7 @@ const value = (r: InvoiceReconciliationResult) => {
   if (r.kind !== "ready") throw Error("Expected report");
   return r.value;
 };
-let admin: string, today: string, lastMonth: string;
+let admin: string, today: string, startsOn: string, lastMonth: string;
 const staff = async (
   role: "platform_admin" | "operator" | "reviewer" | "editor",
 ) => {
@@ -79,7 +79,7 @@ async function issued(using = invoices, cents = 3000) {
         operationId: randomUUID(),
         courses: [{ id: "FND-001", version: 2, amountCents: cents }],
         cadence: "one_time",
-        startsOn: today,
+        startsOn,
         taxCents: 0,
       }),
     ),
@@ -151,10 +151,15 @@ beforeAll(async () => {
     );
     expect(await catalog.publish(editor, item.id, item.version)).toBe(true);
   }
-  ({ today, lastMonth } = (
-    await pool.query<{ today: string; lastMonth: string }>(
-      `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today,
-              to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 day','YYYY-MM-DD') AS "lastMonth"`,
+  ({ today, startsOn, lastMonth } = (
+    await pool.query<{ today: string; startsOn: string; lastMonth: string }>(
+      // Dates as the product reads them (#871): a proposal can be accepted
+      // until its start date in UTC, and a payment can't be dated after today
+      // in Toronto. A payment dated in the previous Toronto month is always
+      // recorded in a later UTC month, so it is late at any hour.
+      `SELECT to_char(toronto_today(),'YYYY-MM-DD') AS today,
+              to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS "startsOn",
+              to_char(date_trunc('month',toronto_today())-interval '1 day','YYYY-MM-DD') AS "lastMonth"`,
     )
   ).rows[0]!);
 });
