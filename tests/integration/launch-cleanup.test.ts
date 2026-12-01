@@ -46,6 +46,7 @@ const ready = <T>(r: InvoiceResult<T>): T => {
   return r.value;
 };
 let staffAdmin: string, today: string;
+const adminHashes: string[] = [];
 async function member(name: string, adminEmail?: string, demo = false) {
   const token = randomBytes(32).toString("hex");
   await (demo ? demoMembers : members).create(token, {
@@ -61,6 +62,7 @@ async function member(name: string, adminEmail?: string, demo = false) {
   ]);
   if (adminEmail) {
     const hash = createHash("sha256").update(adminEmail).digest("hex");
+    adminHashes.push(hash);
     await pool.query(
       "INSERT INTO member_email_identities(email_hash,principal_id) VALUES($1,$2)",
       [hash, id],
@@ -128,7 +130,13 @@ beforeAll(async () => {
     )
   ).rows[0]!.day;
 });
-afterAll(() => pool.end());
+// Later files in this lane count the seeded roles, so remove the invented ones.
+afterAll(async () => {
+  await pool.query("DELETE FROM account_roles WHERE email_hash=ANY($1)", [
+    adminHashes,
+  ]);
+  await pool.end();
+});
 
 it("LAUNCH-08/10/14 the plan counts exactly what the run then deletes, and Change history shows it once", async () => {
   const administrator = await member(
