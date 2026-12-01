@@ -120,8 +120,8 @@ beforeAll(async () => {
   );
   const clock = (
     await pool.query<{ month: string; toronto: string }>(
-      // Periods end by the Toronto date, so "this month" is Toronto's too:
-      // between 19:00 and midnight on the 1st the UTC month is a month ahead.
+      // #871: a coaching period has ended once its last day is before today
+      // in Toronto, so months are counted in Toronto too.
       "SELECT to_char(toronto_today(),'YYYY-MM') AS month,to_char(toronto_today(),'YYYY-MM-DD') AS toronto",
     )
   ).rows[0]!;

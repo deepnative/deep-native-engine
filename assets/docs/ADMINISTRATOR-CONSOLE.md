@@ -57,7 +57,7 @@ Owner direction of 30 November 2026. **History** (Change history) now also lists
 
 An entry about one invoice (issued, emailed, paid, refunded, voided, signed test events, issued from a draft) names the invoice number and links to the invoice. The number is kept on the entry, so it still reads after the invoice is removed under retention; the link goes with the invoice. An action that needed a reason (void, return, change or enter hours, issue from a draft, agreed change, archive, delete) shows it. A retried form adds no second entry. Entries made before this change keep no number or reason.
 
-Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L343 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 145.
+Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L343 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 146.
 
 ## Withdraw a proposal or cancel a monthly agreement — #869
 
@@ -68,7 +68,7 @@ Owner direction of 30 November 2026. **Invoices → More actions → Course prop
 - A one-time plan that was accepted has nothing left to cancel; void its invoice instead.
 - Both actions are in Change history with the reason, and Download my records (export v54) gives the student the reason and when, never who.
 
-Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L345 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 146.
+Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L345 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 147.
 
 ## Reverse a payment recorded by mistake — #859
 
@@ -81,7 +81,7 @@ Owner decision of 30 November 2026. On an invoice, **More → Reverse a payment*
 - Invoice and cash reconciliation counts a reversed receipt as no money received and no refund. Change history lists it with the invoice number and reason.
 - Issued invoices are not edited: changing a due date or terms means void and reissue.
 
-Scenarios PAYFIX-01..04: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/simple-invoice-pdf.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L346 (`tests/e2e/payment-reversal.spec.ts`, desktop and Pixel 7). Migration 147.
+Scenarios PAYFIX-01..04: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/simple-invoice-pdf.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L346 (`tests/e2e/payment-reversal.spec.ts`, desktop and Pixel 7). Migration 148.
 
 ## A deleted student's kept invoice — #875
 
@@ -101,7 +101,7 @@ Owner decision of 30 November 2026.
 - **Invoices** lists 100 per page in each view, with **Newer invoices** / **Older invoices** and "Showing 101–200 of N". The student list in **Prepare course billing** and the **Awaiting review** list show every active student and every submitted period.
 - **Outstanding** is real money, so Not yet due, 1–30 days overdue and Over 30 days overdue add up to it. Unpaid samples show on a separate "Samples, not money" line.
 
-Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L350 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 148.
+Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L350 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 149.
 
 ## Due dates on the student's lists — #863
 

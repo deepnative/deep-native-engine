@@ -11,5 +11,5 @@ BEGIN
  THEN RAISE EXCEPTION 'A coaching period is invoiced only after it has ended'; END IF;
  RETURN NEW;
 END $$;
-INSERT INTO schema_migrations(version) VALUES(148) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(149) ON CONFLICT DO NOTHING;
 COMMIT;

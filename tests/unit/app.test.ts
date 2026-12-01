@@ -2631,7 +2631,8 @@ it("serves the local welcome, stylesheet and safe security headers", async () =>
 it("reports simulated service status without claiming live effects", async () => {
   const agent = await managedAgent(app(db, { origin, secret: "s" }));
   const res = await agent.get("/readiness").set("Host", host).expect(200);
-  expect(res.text).toContain("DEMO SITE");
+  // #892 LAUNCH-04: only the demo site says DEMO SITE.
+  expect(res.text).toContain("SIMULATED SERVICES");
   expect(res.text).toMatch(/<strong>AI<\/strong> · Simulated/);
   expect(res.text).toMatch(/<strong>Payments<\/strong> · Simulated/);
   expect(res.text).toContain("Simulated. No payment is taken.");
@@ -2648,7 +2649,7 @@ it("serves concurrent requests through one test agent without transport failures
     );
     expect(responses).toHaveLength(8);
     for (const response of responses) {
-      expect(response.text).toContain("DEMO SITE");
+      expect(response.text).toContain("SIMULATED SERVICES");
     }
   } finally {
     await closeLoopback(server);

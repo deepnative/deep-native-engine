@@ -79,7 +79,7 @@ export const logInvoiceChange = (
   );
 
 export type ChangeEntry = {
-  source: "billing" | "role" | "student";
+  source: "billing" | "role" | "student" | "launch";
   action: string;
   at: Date;
   /** The administrator; `actorFound` is false once their member account is gone. */
@@ -119,6 +119,12 @@ WITH events AS (
   UNION ALL
   SELECT 'student',id,occurred_at,actor_id,action,NULL,NULL,member_id,NULL,NULL,reason,NULL,NULL
     FROM student_account_events
+  UNION ALL
+  -- #892 LAUNCH-14: the one-time launch cleanup, counts only, no actor.
+  SELECT 'launch',id,completed_at,NULL,'cleanup',NULL,NULL,NULL,NULL,NULL,
+    format('%s accounts deleted, %s sample invoices deleted, %s real invoices kept for retention',
+      accounts_deleted,sample_invoices_deleted,real_invoices_kept),NULL,NULL
+    FROM launch_cleanup_runs
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
   e.amount_cents::integer AS "amountCents",e.reason,
@@ -143,7 +149,7 @@ WHERE $1::timestamptz IS NULL OR (e.occurred_at,e.source,e.id)<($1::timestamptz,
 ORDER BY e.occurred_at DESC,e.source DESC,e.id DESC LIMIT $4`;
 
 const CURSOR =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student)\|(\d{1,18})$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student|launch)\|(\d{1,18})$/;
 
 function position(before: string | undefined) {
   if (before === undefined) return [null, null, null];
@@ -219,6 +225,9 @@ const AGREED: Record<string, string> = {
 
 /** One plain sentence, so a later kind of record still shows rather than vanishing. */
 export function changeText(entry: ChangeEntry) {
+  // #892 LAUNCH-14: no staff member acted; the launch release did it once.
+  if (entry.source === "launch")
+    return `Launch cleanup (#892): ${escape(String(entry.reason))}.`;
   // #873 HISTORY-01: a student cancelling their own plan acted themselves.
   if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
     return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;
@@ -301,5 +310,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

@@ -38,8 +38,13 @@ async function fixture(address = "shi@deepnative.io", verify = true) {
 }
 
 it("ROLES-01/06 stores coach and admin for the two owners only; everyone else is a student", async () => {
+  // The seeded owner roles. Earlier files in the same integration lane may
+  // grant roles to invented addresses, so count only the two owners.
   const seeded = await pool.query<{ role: string; count: number }>(
-    "SELECT role,count(*)::integer AS count FROM account_roles GROUP BY role ORDER BY role",
+    `SELECT role,count(*)::integer AS count FROM account_roles
+      WHERE email_hash IN (SELECT encode(sha256(convert_to(a,'UTF8')),'hex')
+        FROM unnest(ARRAY['shi@deepnative.io','tom@deepnative.io']) AS a)
+      GROUP BY role ORDER BY role`,
   );
   expect(seeded.rows).toEqual([
     { role: "admin", count: 2 },

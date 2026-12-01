@@ -2867,6 +2867,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           // #842 NOEMAIL-03: nothing to send to without an email.
           if (!(row.document as { recipientEmail?: string }).recipientEmail)
             return fail("invalid");
+          // #892 LAUNCH-07: an invoice is emailed only in its own invoicing
+          // mode, so a sample from the demo site never reaches a real sender.
+          if (Boolean(row.document.sample) !== settings.sample)
+            return fail("conflict");
           await tx.query(
             "UPDATE simple_invoices SET delivery='sending',delivery_operation=$2,revision=revision+1 WHERE id=$1",
             [row.id, input.operationId],
@@ -2940,6 +2944,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     },
     /** ISSUER-02: forms omit the tax field when the server computes HST. */
     tax: settings.tax,
+    /** LAUNCH-07 (#892): whether this site issues samples or real invoices. */
+    sample: settings.sample,
   };
 }
 export type SimpleInvoiceStore = ReturnType<typeof simpleInvoiceStore>;
