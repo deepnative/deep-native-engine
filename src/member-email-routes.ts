@@ -17,6 +17,9 @@ function form(action: string, csrf: string, button: string, typed = "") {
   return `<form method="post" action="${action}"><input type="hidden" name="csrf" value="${csrf}"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" value="${escape(typed)}" required><button type="submit">${button}</button></form>`;
 }
 
+// #867 WORDING-01: a dead link page names where to get a new one.
+const FRESH_LINK =
+  '<p><a href="/email/sign-in">Get a new sign-in link</a> · <a href="/account">Link an email from My account</a></p>';
 const NOTHING_ARRIVED =
   '<p>If nothing arrives within a few minutes, check your Junk folder; a work or school organization may quarantine messages, so ask its administrator too. Then wait 15 minutes before asking again. An address links to only one learning record, so if this one may already be linked, <a href="/email/sign-in">sign in</a> instead.</p>';
 
@@ -86,7 +89,7 @@ export function mountMemberEmailRoutes(
         .send(
           page(
             "Sign-out unavailable",
-            '<section class="error-page"><h1>Sign-out unavailable</h1><p>Open My account and use its sign-out form.</p></section>',
+            '<section class="error-page"><h1>Sign-out unavailable</h1><p>This sign-out request wasn’t accepted. Open the sign-out page and try again.</p><p><a href="/account/sign-out">Sign out</a> · <a href="/learn">Return to learning</a></p></section>',
           ),
         );
     if (!signOut)
@@ -237,7 +240,7 @@ export function mountMemberEmailRoutes(
         .send(
           page(
             "Session expired",
-            '<section class="error-page"><h1>Session expired</h1><p>Reopen your learning path before linking an email.</p></section>',
+            '<section class="error-page"><h1>Session expired</h1><p>Your session ended before the email could be linked. Open your learning path, or sign in again, then link the email.</p><p><a href="/learn">Open your learning path</a> · <a href="/email/sign-in">Sign in</a></p></section>',
           ),
         );
     const status = access
@@ -287,7 +290,7 @@ export function mountMemberEmailRoutes(
         .send(
           page(
             "Link unavailable",
-            '<section class="error-page"><h1>Link unavailable</h1><p>Request a fresh email link.</p></section>',
+            `<section class="error-page"><h1>Link unavailable</h1><p>Request a fresh email link.</p>${FRESH_LINK}</section>`,
           ),
         );
     return res.send(
@@ -305,7 +308,7 @@ export function mountMemberEmailRoutes(
         .send(
           page(
             "Link unavailable",
-            '<section class="error-page"><h1>Link unavailable</h1><p>Request a fresh email link.</p></section>',
+            `<section class="error-page"><h1>Link unavailable</h1><p>Request a fresh email link.</p>${FRESH_LINK}</section>`,
           ),
         );
     const result = await access.consume(
@@ -318,7 +321,7 @@ export function mountMemberEmailRoutes(
         .send(
           page(
             "Link unavailable",
-            '<section class="error-page"><h1>Link unavailable</h1><p>This link was used or expired. Request a fresh email link.</p></section>',
+            `<section class="error-page"><h1>Link unavailable</h1><p>This link was used or expired. Request a fresh email link.</p>${FRESH_LINK}</section>`,
           ),
         );
     if (result.kind === "signed_in") {

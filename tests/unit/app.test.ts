@@ -4158,13 +4158,21 @@ it("requires confirmation and deletes only the current learner before clearing i
   const files = evidenceStorage(),
     { agent, csrf } = await client(files);
   active();
-  await agent
+  const unconfirmed = await agent
     .post("/delete")
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
     .send({ csrf })
     .expect(422);
+  // #867 WORDING-02: the refusal names where the confirmation box is now
+  // and returns there.
+  expect(unconfirmed.text).toContain(
+    "Check the confirmation box under Your data on My account before deleting this preview.",
+  );
+  expect(unconfirmed.text).toContain(
+    '<a class="button" href="/account#your-data">Return to My account</a>',
+  );
   expect(db.remove).not.toHaveBeenCalled();
   const deleted = await agent
     .post("/delete")

@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { withMembership } from "../../src/membership-presentation.ts";
+import { page } from "../../src/views.ts";
 import {
   supportIntakePage,
   supportIntakeRecoveryPage,
@@ -459,4 +461,73 @@ it("#195 AC3 shows outside-current-support without an entitlement and offers it 
   expect(supportMemberDetailPage(member, "csrf")).not.toContain(
     "Outside current support",
   );
+});
+
+// #866 (owner, 30 November 2026): one question and one answer; after a staff
+// reply the student opens a new request, and the page says who acts next.
+it("#866 SUPREPLY-02 an open request without a reply says it is waiting for staff", () => {
+  const html = supportMemberDetailPage(member, "csrf");
+  expect(html).toContain(
+    '<p class="notice support-next" role="status">Waiting for staff to reply. You don’t need to do anything; the reply will appear on this page. There is no guaranteed response time.</p>',
+  );
+  expect(html).not.toContain("Open a new request");
+});
+it("#866 SUPREPLY-01 after a staff reply the student is offered a new request, not a thread", () => {
+  const replies = {
+    items: [
+      {
+        id: "reply",
+        body: "Invented answer",
+        attribution: "Support operator" as const,
+        createdAt: date,
+      },
+    ],
+    nextCursor: null,
+  };
+  const open = supportMemberDetailPage({ ...member, replies }, "csrf");
+  expect(open).toContain(
+    "Staff replied below. Each request has one answer: to reply or ask something else, open a new request.",
+  );
+  expect(open).toContain(
+    '<p class="support-answer">Each request is one question and its answer. To reply or ask something else: <a class="button secondary" href="/support/new">Open a new request</a></p>',
+  );
+  // There is still no way to post an answer on this request.
+  expect(open).not.toMatch(/<textarea|action="[^"]*\/replies"/);
+  const closed = supportMemberDetailPage(
+    { ...member, resolvedAt: date, replies },
+    "csrf",
+  );
+  expect(closed).toContain(
+    "This request is closed, so nothing more happens on it. To ask something else, open a new request.",
+  );
+  expect(closed).toContain('href="/support/new">Open a new request</a>');
+  const closedSilent = supportMemberDetailPage(
+    { ...member, resolvedAt: date },
+    "csrf",
+  );
+  expect(closedSilent).toContain("This request is closed");
+  // A withdrawn request says nothing about who acts next.
+  expect(
+    supportMemberDetailPage({ ...member, withdrawnAt: date }, "csrf"),
+  ).not.toContain("support-next");
+});
+it("#866 SUPREPLY-03 Support is in the standard footer for a signed-in member, not for a visitor", () => {
+  const footer = (html: string) =>
+    html.slice(html.indexOf("<footer"), html.indexOf("</footer>"));
+  expect(
+    footer(
+      withMembership({ signedIn: true, signInAvailable: true }, () =>
+        page("x", ""),
+      ),
+    ),
+  ).toContain(
+    '<a href="/my-courses">My courses</a><a href="/support">Support</a>',
+  );
+  expect(
+    footer(
+      withMembership({ signedIn: false, signInAvailable: true }, () =>
+        page("x", ""),
+      ),
+    ),
+  ).not.toContain('href="/support"');
 });

@@ -16,7 +16,8 @@ export type SharingSummary = {
   eventPermissions: number;
   openSupport: number;
   publishedContributions: number;
-  coaches: number;
+  /** #862: each assigned coach's display name; null until they choose one. */
+  coaches: (string | null)[];
   staffWithAccess: number;
 };
 export type SharingResult =
@@ -68,7 +69,13 @@ const COUNTS = `SELECT p.id AS member,
       AND s.withdrawn_at IS NULL) AS "openSupport",
   (SELECT count(*)::integer FROM proposal_publications u
     WHERE u.member_id=p.id AND u.state='published') AS "publishedContributions",
-  (SELECT count(*)::integer FROM coach_assignments c
+  -- #862: the student sees who their coaches are, by display name.
+  (SELECT COALESCE(json_agg(cl.display_name ORDER BY cl.display_name NULLS LAST,c.assigned_at),'[]')
+     FROM coach_assignments c
+     LEFT JOIN member_email_identities ce ON ce.email_hash=c.coach_email_hash
+     LEFT JOIN principals cp ON cp.id=ce.principal_id AND cp.revoked_at IS NULL
+     LEFT JOIN workspaces cw ON cw.owner_principal_id=cp.id AND cw.deleting_at IS NULL
+     LEFT JOIN learners cl ON cl.id=cp.id AND cw.id IS NOT NULL
     WHERE c.learner_id=p.id) AS coaches
  FROM principals p
  JOIN workspaces w ON w.owner_principal_id=p.id AND w.deleting_at IS NULL
