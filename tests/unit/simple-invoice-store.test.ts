@@ -1383,3 +1383,40 @@ it("INVLIST-01 reads the chosen page of invoices and refuses an impossible page"
       (await f.service.adminOverview(admin, undefined, "all", page)).kind,
     ).toBe("invalid");
 });
+// #910 (owner, 1 December 2026): with no invoice email, overdue counts from the
+// due date whatever the delivery; with a sender, #856 counts only sent ones.
+it("NOEMAILUI-05/06 the overdue rule follows whether invoice email is set up", async () => {
+  const sql = (f: ReturnType<typeof fixture>, from: string) =>
+    f.query.mock.calls
+      .filter(([text]) => text.includes(from))
+      .map(([text]) => text)
+      .join("\n");
+  const list = "FROM simple_invoices i LEFT JOIN learners l";
+  const settings = {
+    sample: false,
+    issuer: terms.issuer,
+    instructions: terms.instructions,
+  };
+  // Each fixture replaces the shared transaction mock, so one at a time.
+  const run = async (f: ReturnType<typeof fixture>) => {
+    for (const view of ["overdue", "unpaid"] as const)
+      expect((await f.service.adminOverview(admin, undefined, view)).kind).toBe(
+        "ready",
+      );
+    expect((await f.service.overview(member)).kind).toBe("ready");
+    return f;
+  };
+  const off = await run(fixture({ settings: { ...settings, emailOff: true } })),
+    on = await run(fixture({ settings }));
+  expect(sql(off, list)).toContain(
+    "i.total_cents-i.paid_cents>0 AND COALESCE((i.document->>'dueOn')::date<toronto_today(),false)",
+  );
+  expect(sql(off, list)).not.toContain("delivery='sent'");
+  expect(sql(on, list)).toContain(
+    "i.total_cents-i.paid_cents>0 AND i.delivery='sent' AND COALESCE(",
+  );
+  // The student's own list reads the same rule.
+  const mine = "FROM simple_invoices WHERE owner_id=$1";
+  expect(sql(off, mine)).not.toContain("delivery='sent'");
+  expect(sql(on, mine)).toContain("delivery='sent'");
+});
