@@ -231,7 +231,8 @@ it("READABLE-01 the service status page names services plainly", () => {
     expect(html).toContain(`<strong>${name}</strong>`);
   expect(html).not.toMatch(/adapter|deterministic|side effect|integration/i);
   expect(html).not.toContain("<strong>ai</strong>");
-  expect(html).toContain("DEMO SITE");
+  // #892 LAUNCH-04: demo mode means simulated services, not a demo site.
+  expect(html).toContain("SIMULATED SERVICES");
   expect(html).not.toContain("ENVIRONMENT");
 });
 

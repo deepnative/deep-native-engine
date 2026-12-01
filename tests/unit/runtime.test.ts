@@ -22,6 +22,7 @@ const doubles = vi.hoisted(() => ({
   memberEmail: vi.fn(),
   signOut: vi.fn(),
   removeExpired: vi.fn(),
+  launchCleanup: vi.fn(),
 }));
 vi.mock("../../src/invoice-retention.ts", () => ({
   invoiceRetention: () => ({
@@ -71,6 +72,9 @@ vi.mock("../../src/app.ts", () => ({
 vi.mock("../../src/catalog.ts", () => ({
   catalogStore: vi.fn(),
   seedDraftPack: doubles.seed,
+}));
+vi.mock("../../src/launch-cleanup.ts", () => ({
+  launchCleanupAtStart: doubles.launchCleanup,
 }));
 vi.mock("../../src/deletion-recovery.ts", () => ({
   recoverPendingMemberDeletions: doubles.recover,
@@ -167,6 +171,32 @@ it("HOSTED-01/03 retains the public HTTPS address after binding and selects only
     expect(doubles.listen).toHaveBeenCalledWith(4567, "127.0.0.1");
   } finally {
     await running.close();
+  }
+});
+// #892 LAUNCH-12: only the launch release's setting starts the cleanup,
+// after migrations and before the site listens.
+it("LAUNCH-12 runs the launch cleanup at start-up only when the launch release asks", async () => {
+  server();
+  const plain = await start({ ...hostedEnv, DNE_DEMO_SITE: "disabled" });
+  await plain.close();
+  expect(doubles.launchCleanup).not.toHaveBeenCalled();
+  server();
+  const launch = await start({
+    ...hostedEnv,
+    DNE_DEMO_SITE: "disabled",
+    DNE_LAUNCH_CLEANUP: "892",
+  });
+  try {
+    expect(doubles.launchCleanup).toHaveBeenCalledOnce();
+    expect(doubles.launchCleanup.mock.calls[0]![0]).toBe(doubles.pool);
+    expect(doubles.migrate.mock.invocationCallOrder[0]).toBeLessThan(
+      doubles.launchCleanup.mock.invocationCallOrder[0]!,
+    );
+    expect(doubles.launchCleanup.mock.invocationCallOrder[0]).toBeLessThan(
+      doubles.listen.mock.invocationCallOrder.at(-1)!,
+    );
+  } finally {
+    await launch.close();
   }
 });
 it("EMAIL-ACCESS-04 connects only an explicitly configured hosted sender", async () => {

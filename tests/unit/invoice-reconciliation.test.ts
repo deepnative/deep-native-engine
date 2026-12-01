@@ -13,7 +13,7 @@ import {
   invoiceReconciliationPage,
   invoiceReconciliationUnavailablePage,
 } from "../../src/invoice-reconciliation-views.ts";
-import { withHosting } from "../../src/hosting-presentation.ts";
+import { withDemoSite, withHosting } from "../../src/hosting-presentation.ts";
 import {
   emptyAiRequests,
   emptyTestEvents,
@@ -292,7 +292,10 @@ it("RECON-03 labels test data, shows gaps and never reads as a live figure", () 
     asOf,
   );
   const local = invoiceReconciliationPage(snapshot),
-    hosted = withHosting(true, () => invoiceReconciliationPage(snapshot));
+    // #892: TEST DATA only on the demo site (LAUNCH-05 covers the rest).
+    hosted = withDemoSite(true, () =>
+      withHosting(true, () => invoiceReconciliationPage(snapshot)),
+    );
   expect(local).toContain("PREVIEW RECORDS");
   expect(hosted).toContain("TEST DATA · NOT A LIVE FIGURE");
   expect(hosted).not.toContain("PREVIEW RECORDS");

@@ -556,6 +556,55 @@ it("OFFPUR-02 offers no email action when invoice email is not configured", asyn
   expect(r.text).toContain(">Record offline payment</button>");
 });
 
+// #892 LAUNCH-06: the launched site issues real invoices before its email service
+// is set up. The page says email is off, offers the PDF and never claims a send.
+it("LAUNCH-06 a real invoice with email off says so, offers Download PDF and sends nothing", async () => {
+  const f = fixture(false, true);
+  const real = { ...invoice, document: { ...doc, sample: false } };
+  f.service.invoice.mockResolvedValueOnce(ready(real));
+  const page = (await f.get(`${admin}/${id}`)).text;
+  expect(page).toContain(
+    "<p>Invoice email is not set up on this service; the student sees it under Invoices. Record a payment when it arrives.</p>",
+  );
+  expect(page).toContain(
+    `<a class="button secondary" href="${admin}/${id}/pdf" download>Download PDF</a>`,
+  );
+  expect(page).not.toContain('href="#send"');
+  expect(page).not.toMatch(/email sent|delivery simulated|simulate/i);
+  expect(page).toContain("<li>Not sent</li>");
+  const posted = await f.post(`${admin}/${id}/email`, { confirm: "send" });
+  expect(posted.status).toBe(503);
+  expect(f.service.claimEmail).not.toHaveBeenCalled();
+  expect(f.sender.send).not.toHaveBeenCalled();
+});
+
+// #892 LAUNCH-07: a demo-site sample on the launched (configured) site.
+it("LAUNCH-07 a sample invoice on a configured site offers no send and says why", async () => {
+  const f = fixture();
+  Object.assign(f.service, { sample: false });
+  f.service.invoice.mockResolvedValueOnce(ready(invoice));
+  const page = (await f.get(`${admin}/${id}`)).text;
+  expect(page).toContain(
+    "<p>Sample invoices are not emailed on this service; the student sees it under Invoices. Record a payment when it arrives.</p>",
+  );
+  expect(page).not.toContain('href="#send"');
+  expect(page).not.toContain("invoice email</button>");
+  expect(page).toContain(">Download PDF</a>");
+  // The same rule the other way: a real invoice on a sample-mode site.
+  Object.assign(f.service, { sample: true });
+  f.service.invoice.mockResolvedValueOnce(
+    ready({ ...invoice, document: { ...doc, sample: false } }),
+  );
+  const real = (await f.get(`${admin}/${id}`)).text;
+  expect(real).toContain("<p>Real invoices are not emailed on this service;");
+  expect(real).not.toContain('href="#send"');
+  // The site's own mode still sends.
+  f.service.invoice.mockResolvedValueOnce(ready(invoice));
+  expect((await f.get(`${admin}/${id}`)).text).toContain(
+    ">Simulate invoice email</button>",
+  );
+});
+
 it("OFFPUR-02 clearly names actual invoice correspondence when the issuer is configured", async () => {
   const f = fixture();
   f.service.invoice.mockResolvedValueOnce(

@@ -42,6 +42,7 @@ Removal (#12 D08, owner decision 10 November 2026): Deep Native Inc.'s tax year 
 | `default_coaches`                       | Email fingerprints of coaches given to new learners       | Kept until an administrator changes it                                                                                                                                                                                                                |
 | `expert_availability_slots`             | Staff availability windows                                | None                                                                                                                                                                                                                                                  |
 | `expert_registry`                       | Staff capacity records                                    | None                                                                                                                                                                                                                                                  |
+| `launch_cleanup_runs`                   | The one-time launch cleanup (#892)                        | None: counts of deleted accounts and invoices, no member reference                                                                                                                                                                                    |
 | `local_ai_control`                      | One row: simulation pause switch                          | None                                                                                                                                                                                                                                                  |
 | `local_program_terms`                   | Program terms                                             | None                                                                                                                                                                                                                                                  |
 | `member_email_notice_visitors`          | Hourly counts of notices per visitor fingerprint          | None by account; cleared after an hour during later activity                                                                                                                                                                                          |
@@ -71,14 +72,14 @@ Removal (#12 D08, owner decision 10 November 2026): Deep Native Inc.'s tax year 
 
 ## Member links in kept rows
 
-| Column                                             | What happens on deletion                                                                        |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `account_role_events.learner_id`                   | Kept: the student reference stays so Change history can say a deleted account's coaches changed |
-| `billing_change_events.member_id`                  | Kept: the student reference stays beside the amount for accounting                              |
-| `browser_study_fixture_operations.workspace_id`    | Cleared by its trigger, with the actor, request, kind and instruction fingerprint               |
-| `private_event_attendance_operations.workspace_id` | Cleared by its trigger, with the actor, registration, kind and instruction fingerprint          |
-| `simple_invoices.owner_id`                         | Cleared; the invoice document keeps the billing recipient                                       |
+| Column                                             | What happens on deletion                                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `account_role_events.learner_id`                   | Kept: the student reference stays so Change history can say a deleted account's coaches changed       |
+| `billing_change_events.member_id`                  | Kept: the student reference stays beside the amount for accounting                                    |
+| `browser_study_fixture_operations.workspace_id`    | Cleared by its trigger, with the actor, request, kind and instruction fingerprint                     |
+| `private_event_attendance_operations.workspace_id` | Cleared by its trigger, with the actor, registration, kind and instruction fingerprint                |
+| `simple_invoices.owner_id`                         | Cleared; the invoice document keeps the billing recipient                                             |
 | `student_account_events.member_id`                 | Kept: the student reference stays so Change history can say a deleted account was archived or deleted |
-| `workflow_review_operations.workspace_id`          | Cleared by its trigger, with the actor, kind, instruction and receipt                           |
+| `workflow_review_operations.workspace_id`          | Cleared by its trigger, with the actor, kind, instruction and receipt                                 |
 
 Invoice retention is also checked in `tests/integration/simple-invoices.test.ts` (OFFPUR-05/07). The change history entries are described in [account types](ACCOUNT-TYPES.md) and on #734.

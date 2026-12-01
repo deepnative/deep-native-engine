@@ -94,6 +94,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import {
   withHosting,
+  withDemoSite,
   withMemberContributions,
   hostingText,
   inventedInputOnly,
@@ -520,6 +521,8 @@ export function app(
     proposals?: ProposalStore;
     publications?: PublicationStore;
     memberContributions?: boolean;
+    /** LAUNCH-02 (#892): DNE_DEMO_SITE; only the demo site says it is one. */
+    demoSite?: boolean;
     career?: CareerStore;
     circles?: CircleStore;
     circleDiscussion?: CircleDiscussionStore;
@@ -636,6 +639,7 @@ export function app(
   const hosted =
     options.hostedOrigin === options.origin &&
     options.origin.startsWith("https://");
+  app.use((_req, _res, next) => withDemoSite(options.demoSite === true, next));
   app.use((_req, _res, next) => withHosting(hosted, next));
   // #860 STAFFHIDE-01: these flows answer not found on the hosted site,
   // before anything is read.
