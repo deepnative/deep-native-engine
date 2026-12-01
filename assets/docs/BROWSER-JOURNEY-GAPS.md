@@ -10,8 +10,8 @@
 | A student reads a staff support reply | L352 ([#866](https://github.com/deepnative/deep-native-engine/issues/866)) |
 | "Link unavailable" (used and malformed links), `/home` after sign-in | L353 |
 | "Session expired" while linking an email | Unit test only (`member-email-access-http`, #867 WORDING-01): it needs the session to end between opening the form and posting it, which a browser can't arrange without editing the database mid-journey. |
-| Reviewer and operator accounts created through the UI | Left to [#860](https://github.com/deepnative/deep-native-engine/issues/860), which changes how staff accounts are made. |
-| An administrator session expiring before a form post | Left to [#861](https://github.com/deepnative/deep-native-engine/issues/861). |
+| Reviewer and operator accounts created through the UI | Not offered on the hosted site since [#860](https://github.com/deepnative/deep-native-engine/issues/860); the refusal is covered by `app` unit tests (STAFFHIDE-01/02). |
+| An administrator session expiring before a form post | L348 ([#861](https://github.com/deepnative/deep-native-engine/issues/861)). |
 | A genuinely overdue invoice; Due on receipt and Net 30; partial payment; "Unconfirmed" delivery | Left to the invoicing issues ([#858](https://github.com/deepnative/deep-native-engine/issues/858) and the 30 November invoicing batch); today they are covered by unit and PostgreSQL tests. |
 | Double submit of a payment or an issue | Unit and PostgreSQL tests: every write carries an operation key and replays its first answer, which those tests check directly; a browser double click adds no other path. |
 | The hosted wording of account deletion ("Delete my account") | Unit tests of the hosted wording (`hostingText`); browser tests run in test mode, which shows the preview label by design. |
