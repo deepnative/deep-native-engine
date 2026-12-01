@@ -357,61 +357,20 @@ it("PROGRAM-03/05 allows only current own receipt/key inspection and explicitly 
     expect(f.reads.enroll).not.toHaveBeenCalled();
   });
 });
-it("PROGRAM-01/03 requires exact explicit admin commands and shows current state without replay", async () => {
+// #872 ADMINNAV-01 (owner, 30 November 2026): the unlinked inventory page
+// and its forms were removed.
+it("ADMINNAV-01 serves no program inventory page or forms", async () => {
   const f = await fixture();
   await withLoopback(f.app, async (server) => {
-    f.overview.state = "not_open";
-    f.overview.revision = 1;
-    expect(
-      (await request(server).get("/operator/programs").expect(200)).text,
-    ).toContain("Open local term");
-    f.overview.state = "open";
-    f.overview.revision = 2;
-    expect(
-      (await request(server).get("/operator/programs").expect(200)).text,
-    ).toContain("Close local term");
-    f.overview.state = "closed";
-    f.overview.revision = 3;
-    expect(
-      (await request(server).get("/operator/programs").expect(200)).text,
-    ).toContain("No reopening");
-    for (const kind of ["denied", "unavailable"] as const) {
-      f.reads.admin.mockResolvedValue({ kind });
-      await request(server)
-        .get("/operator/programs")
-        .expect(kind === "denied" ? 403 : 503);
-    }
-    await request(server)
-      .post("/operator/programs/open")
-      .type("form")
-      .send({ confirm: "no" })
-      .expect(422);
-    await request(server)
-      .post("/operator/programs/open")
-      .type("form")
-      .send({ confirm: "yes", revision: "bad", digest: PROGRAM_DIGEST })
-      .expect(422);
-    await request(server)
-      .post("/operator/programs/open")
-      .type("form")
-      .send({ confirm: "yes", revision: "1" })
-      .expect(422);
-    for (const action of ["open", "close"]) {
-      const fields = { confirm: "yes", revision: "1", digest: PROGRAM_DIGEST };
+    await request(server).get("/operator/programs").expect(404);
+    for (const action of ["open", "close"])
       await request(server)
         .post(`/operator/programs/${action}`)
         .type("form")
-        .send(fields)
-        .expect(303);
-      for (const kind of ["denied", "unavailable", "stale"] as const) {
-        f.reads.change.mockResolvedValueOnce({ kind });
-        await request(server)
-          .post(`/operator/programs/${action}`)
-          .type("form")
-          .send(fields)
-          .expect(kind === "denied" ? 403 : kind === "unavailable" ? 503 : 409);
-      }
-    }
+        .send({ confirm: "yes", revision: "1", digest: PROGRAM_DIGEST })
+        .expect(404);
+    expect(f.reads.admin).not.toHaveBeenCalled();
+    expect(f.reads.change).not.toHaveBeenCalled();
   });
 });
 
@@ -423,17 +382,6 @@ it("PROGRAM-03/15 refuses missing bodies, unrelated admin queries and expired wr
       .post(`${PROGRAM_PATH}/choose`)
       .send(["not-a-form"])
       .expect(400);
-    await request(server).get("/operator/programs?unexpected=1").expect(400);
-    await request(server)
-      .post("/operator/programs/open?unexpected=1")
-      .type("form")
-      .send({ confirm: "yes" })
-      .expect(400);
-    await request(server)
-      .post("/operator/programs/open")
-      .type("form")
-      .send({ confirm: "yes", digest: PROGRAM_DIGEST })
-      .expect(422);
     await request(server)
       .post(`${PROGRAM_PATH}/enroll?unexpected=1`)
       .type("form")
