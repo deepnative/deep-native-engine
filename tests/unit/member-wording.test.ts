@@ -90,7 +90,6 @@ import { COACHING_OFFERS, FOUNDATION_ACCESS } from "../../src/offers.ts";
 import {
   myCoursesPage,
   programAccountPage,
-  programAdminPage,
   programConfirmPage,
   programOverviewPage,
   programProblemPage,
@@ -898,11 +897,6 @@ const staffReference = {
   role: "moderator",
   expiresAt: new Date("2026-09-24T00:30:00Z"),
 } as never;
-const inventory = {
-  ...(program as object),
-  state: "closed",
-  availability: "unavailable",
-} as unknown as ProgramOverview;
 const hold = {
   jobId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   status: "running",
@@ -928,8 +922,6 @@ const staffPages = {
   aiControlPaused: () => localAiControlPage(true, "csrf"),
   manualObservations: () => manualObservationPage([], "csrf", "key"),
   staffLibrary: () => staffLibraryPage([], "csrf"),
-  programs: () => programAdminPage({ ...program, state: "not_open" }, "csrf"),
-  closedProgram: () => programAdminPage(inventory, "csrf"),
   holds: () => localAiHoldListPage([hold], null),
   hold: () => localAiHoldDetailPage(hold),
   holdsLive: () => localAiHoldUnavailablePage("live"),
@@ -962,7 +954,6 @@ it("READABLE-19 hosted staff pages drop local wording and the local preview keep
     expect(visibleText(hosted(render)), name).not.toMatch(LOCAL_WORD);
   for (const [render, heading] of [
     [staffPages.aiControl, "AI simulation control"],
-    [staffPages.programs, "Program inventory"],
     [staffPages.holds, "Assigned test request holds"],
     [staffPages.hold, "Assigned test request snapshot"],
     [staffPages.holdsLive, "Test request inspection unavailable"],
@@ -973,7 +964,6 @@ it("READABLE-19 hosted staff pages drop local wording and the local preview keep
   }
   for (const [render, heading] of [
     [staffPages.aiControl, "Local AI simulation control"],
-    [staffPages.programs, "Local program inventory"],
     [staffPages.holds, "Assigned local request holds"],
     [staffPages.holdsLive, "Local request inspection unavailable"],
     [staffPages.supportReference, "My local assignment ID"],
@@ -1006,9 +996,6 @@ it("READABLE-19 hosted staff pages keep every statement about simulation, invent
   expect(observations).toContain("NO LIVE PAYMENT");
   expect(observations).toContain(
     "These invented records are not provider verification, a paid invoice, a charge, service delivery or a grant of access.",
-  );
-  expect(hosted(staffPages.programs)).toContain(
-    "This operation does not publish content or provision teaching staff.",
   );
   expect(hosted(staffPages.rehearsal)).toContain(
     "This is not a real clinic, expert service, recording, attendance record or paid booking.",

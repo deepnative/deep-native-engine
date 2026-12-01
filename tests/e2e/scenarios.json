@@ -3054,6 +3054,15 @@
       "expected": "Both stale administration forms say the administrator session has ended and nothing was changed, without the learning-path refresh message, fitting the page width; no role is given; Enter administration opens Students at once with no request to end an earlier session; the student's own stale form gets the existing refresh message",
       "issues": [861],
       "critical": false
+    },
+    {
+      "id": "L349",
+      "actor": "Platform administrator who is also a student",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, port0 server; desktop/mobile Chromium",
+      "steps": "ADMINNAV-01/02/03: the owner enters administration, opens the old program inventory address and More; chooses Sign out of staff tools; opens Roles by its address; follows Open Administration and chooses Enter administration",
+      "expected": "The program inventory address is not found and More doesn't link it; signing out returns to Administration with Enter administration offered and no current administrator session left on the server; Roles says to enter administration, not to open staff sign-in, fitting the page width; entering opens Students",
+      "issues": [872],
+      "critical": false
     }
   ],
   "fullMvp": [

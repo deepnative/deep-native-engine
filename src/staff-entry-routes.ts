@@ -3,7 +3,8 @@ import type { Express, Request, Response } from "express";
 import type { ApplicationMode } from "./adapters.ts";
 import type { StaffRole } from "./authorization.ts";
 import type { StaffEntryStore } from "./staff-entry.ts";
-import { COOKIE, COOKIE_OPTIONS } from "./session.ts";
+import { COOKIE, COOKIE_OPTIONS, token } from "./session.ts";
+import type { AdministratorEntry } from "./administrator-entry.ts";
 import {
   STAFF_COOKIE,
   ENTRY_COOKIE,
@@ -356,6 +357,8 @@ export function mountStaffEntryRoutes(
     secret: string;
     mode?: ApplicationMode;
     localStaffEntry?: boolean;
+    /** #872 ADMINNAV-02: signing out of staff tools ends administration too. */
+    administratorEntry?: Pick<AdministratorEntry, "end">;
   },
   tools: StaffTools,
 ) {
@@ -440,8 +443,17 @@ export function mountStaffEntryRoutes(
       return fail(res, 503);
     }
   });
-  app.post("/staff/sign-out", (req, res) => {
+  app.post("/staff/sign-out", async (req, res) => {
     if (!integrity(req, ["csrf"])) return fail(res, 403);
+    // #872 ADMINNAV-02: an administrator's sign-out ends this sign-in's
+    // administrator session on the server, then returns to Administration.
+    // An account that isn't an administrator keeps the local sign-out.
+    const ended = options.administratorEntry
+      ? await options.administratorEntry
+          .end(token(req.cookies[COOKIE]))
+          .catch(() => ({ kind: "unavailable" as const }))
+      : undefined;
+    if (ended?.kind === "unavailable") return fail(res, 503);
     res.cookie(STAFF_COOKIE, SIGNED_OUT, {
       ...COOKIE_OPTIONS,
       secure: new URL(options.origin).protocol === "https:",
@@ -452,7 +464,10 @@ export function mountStaffEntryRoutes(
       sameSite: "strict",
       secure: new URL(options.origin).protocol === "https:",
     });
-    return res.redirect(303, "/staff/sign-in");
+    return res.redirect(
+      303,
+      ended?.kind === "ready" ? "/admin" : "/staff/sign-in",
+    );
   });
   app.get("/staff", async (req, res) => {
     const selected = cookies(req).staff;

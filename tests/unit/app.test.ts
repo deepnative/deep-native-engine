@@ -8435,3 +8435,56 @@ it("ADMINEXP-03/04/05 a stale administration form says the session ended; a stud
   expect(own.text).toContain("Your form needs a refresh");
   expect(own.text).not.toContain("administrator session");
 });
+// #872 ADMINNAV-03: after End administration the staff cookie says
+// signed-out; administration pages point to Enter administration.
+it("ADMINNAV-03 an administration page opened without a session points to Enter administration", async () => {
+  const member = "a".repeat(64),
+    secret = "closed-admin-secret";
+  const server = await listenLoopback(
+    app(storage(), { origin, secret, localStaffEntry: true }),
+  );
+  managedServers.push(server);
+  for (const cookie of [
+    `${COOKIE}=${member}; dne_staff=signed-out`,
+    `${COOKIE}=${member}; dne_staff=not-a-credential`,
+  ]) {
+    // Students (/operator) already says so on its own refusal page.
+    const students = await request(server)
+      .get("/operator")
+      .set("Host", host)
+      .set("Cookie", cookie)
+      .expect(403);
+    expect(students.text).toContain("choose Enter administration");
+    expect(students.text).toContain('href="/admin"');
+    for (const path of ["/operator/roles", "/OPERATOR/coaching"]) {
+      const res = await request(server)
+        .get(path)
+        .set("Host", host)
+        .set("Cookie", cookie)
+        .expect(403);
+      expect(res.text).toContain(
+        "<h1>Enter administration to open this page</h1>",
+      );
+      expect(res.text).toContain('<a class="button" href="/admin">');
+      expect(res.text).not.toContain("Open staff sign-in");
+    }
+    const posted = await request(server)
+      .post("/operator/roles/grant")
+      .set("Host", host)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .type("form")
+      .send({ csrf: csrf(member, secret) })
+      .expect(403);
+    expect(posted.text).toContain(
+      "<h1>Your administrator session has ended</h1>",
+    );
+  }
+  // Other staff tools keep the staff sign-in message.
+  const editor = await request(server)
+    .get("/editor/library")
+    .set("Host", host)
+    .set("Cookie", `${COOKIE}=${member}; dne_staff=signed-out`)
+    .expect(403);
+  expect(editor.text).toContain("Open staff sign-in");
+});

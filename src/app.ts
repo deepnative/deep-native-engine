@@ -100,6 +100,7 @@ import {
 } from "./hosting-presentation.ts";
 import {
   adminMenuOnEveryPage,
+  administrationClosedBody,
   administrationEndedBody,
   withAdministration,
 } from "./administration-presentation.ts";
@@ -895,6 +896,18 @@ export function app(
       staffSelection,
     );
     if (session === null) {
+      // #872 ADMINNAV-03: after End administration (or a broken cookie) an
+      // administration page points to Enter administration, not staff sign-in.
+      if (/^\/operator(?:\/|$)/i.test(req.path)) {
+        res
+          .status(403)
+          .send(
+            req.method === "POST"
+              ? administrationEnded()
+              : page("Enter administration", administrationClosedBody),
+          );
+        return;
+      }
       res
         .status(403)
         .send(

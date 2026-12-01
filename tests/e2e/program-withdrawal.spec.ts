@@ -1,13 +1,7 @@
 import { chooseLearningGoal } from "../support/choose-learning-goal.ts";
-import {
-  test,
-  expect,
-  devices,
-  type Page,
-  type BrowserContext,
-} from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { programEnrollmentFixture } from "../support/program-enrollment-recovery-server.ts";
-import { PROGRAM_PATH } from "../../src/program-values.ts";
+import { PROGRAM_DIGEST, PROGRAM_PATH } from "../../src/program-values.ts";
 
 // Finite staff entry and one-use email capabilities never enter saved traces.
 test.use({ trace: "off" });
@@ -36,32 +30,16 @@ async function confirm(page: Page) {
 // courses. It's dated and separate from deleting the account.
 test("[L336] PROGWD-01..03 a member withdraws from the program term and keeps the receipt", async ({
   page,
-  browser,
 }, info) => {
   const f = await programEnrollmentFixture();
-  const contexts: BrowserContext[] = [];
   try {
     await f.publish();
     const admin = await f.staff("platform_admin");
-    const operatorContext = await browser.newContext(
-      info.project.name === "mobile-chromium"
-        ? devices["Pixel 7"]!
-        : devices["Desktop Chrome"]!,
-    );
-    contexts.push(operatorContext);
-    const operator = await operatorContext.newPage();
-    await operator.goto(f.origin + "/staff/sign-in");
-    await operator
-      .getByLabel("Trusted local staff credential")
-      .fill(admin.token);
-    await operator
-      .getByRole("button", { name: "Sign in to staff tools", exact: true })
-      .click();
-    await operator.goto(f.origin + "/operator/programs");
-    await operator.getByLabel("Open this exact local inventory only.").check();
-    await operator
-      .getByRole("button", { name: "Open local term", exact: true })
-      .click();
+    // #872: the inventory page was removed; an administrator's store
+    // command opens the exact term.
+    expect(
+      (await f.programs.change(admin.token, "open", 1, PROGRAM_DIGEST)).kind,
+    ).toBe("ready");
     await choose(page, f.origin);
     await page
       .getByRole("link", { name: "create a new learning account deliberately" })
@@ -107,7 +85,6 @@ test("[L336] PROGWD-01..03 a member withdraws from the program term and keeps th
       "You withdrew from this term on",
     );
   } finally {
-    await Promise.all(contexts.map((c) => c.close()));
     await f.close();
   }
 });

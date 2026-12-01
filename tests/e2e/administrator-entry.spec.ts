@@ -1470,6 +1470,64 @@ test("[L348] ADMINEXP-03/04/05/06 a form left open after the administrator sessi
   }
 });
 
+test("[L349] ADMINNAV-01/02/03 the menu reaches every administrator page, Sign out of staff tools ends the session, and a closed page points to Enter administration", async ({
+  page,
+}) => {
+  const owner = await fixture(page);
+  try {
+    await owner.verify();
+    await page.goto(owner.origin + "/admin");
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+
+    // ADMINNAV-01: the removed program inventory is gone and unlinked.
+    expect(
+      (await page.goto(owner.origin + "/operator/programs"))?.status(),
+    ).toBe(404);
+    await page.goto(owner.origin + "/staff");
+    await expect(page.locator('a[href^="/operator/programs"]')).toHaveCount(0);
+
+    // ADMINNAV-02: Sign out of staff tools ends the session on the server
+    // and returns to Administration, which offers Enter at once.
+    await page.getByRole("button", { name: "Sign out of staff tools" }).click();
+    await expect(page).toHaveURL(owner.origin + "/admin");
+    await expect(
+      page.getByRole("button", { name: "Enter administration" }),
+    ).toBeVisible();
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM administrator_sessions WHERE member_id=$1 AND revoked_at IS NULL",
+          [owner.id],
+        )
+      ).rowCount,
+    ).toBe(0);
+
+    // ADMINNAV-03: an administration page opened now points to Enter.
+    await page.goto(owner.origin + "/operator/roles");
+    await expect(
+      page.getByRole("heading", {
+        name: "Enter administration to open this page",
+      }),
+    ).toBeVisible();
+    await expect(page.getByText("Open staff sign-in")).toHaveCount(0);
+    expect(await noSideways(page)).toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath("enter-administration.png"),
+      fullPage: true,
+    });
+    await page.getByRole("link", { name: "Open Administration" }).click();
+    await page.getByRole("button", { name: "Enter administration" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Students", level: 1 }),
+    ).toBeVisible();
+  } finally {
+    await closeLoopback(owner.server);
+  }
+});
+
 test("[L282] required names identify learners while legacy work and administrator boundaries stay intact", async ({
   page,
   browser,
