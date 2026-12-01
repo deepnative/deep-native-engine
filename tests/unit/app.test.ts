@@ -87,6 +87,7 @@ import {
 } from "../support/loopback-server.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import type { MemberEmailAccess } from "../../src/member-email-access.ts";
+import { entryNonce, entryCsrf } from "../../src/staff-entry-integrity.ts";
 import type { LearningWorkspaceStore } from "../../src/learning-workspace-store.ts";
 import { contributionMetrics } from "../../src/contribution-metrics.ts";
 import type { LearningWorkspacePublicationStore } from "../../src/learning-workspace-publication.ts";
@@ -8506,8 +8507,8 @@ const HIDDEN_ON_HOSTED = [
   "/REVIEW/worklist/",
   "/moderate/proposals",
   "/moderate/circle-reference",
-  "/operator/support",
-  "/operator/support-assignment",
+  "/operator/support-assignment/check",
+  "/operator/support-assignment/assign",
   "/operator/sample-assignments",
   "/operator/sample-assignments/pending",
   "/operator/workflow-reviews",
@@ -8601,4 +8602,78 @@ it("STAFFHIDE-01/02 the hosted site offers no reviewer, operator, moderator or e
     .expect(403);
   expect(refused.text).toContain('href="/admin"');
   expect(refused.text).not.toContain('href="/staff/sign-in"');
+});
+
+// #860 follow-up (coordinator, 1 December 2026): hiding the reviewer,
+// operator, moderator and editor flows must leave every administrator page
+// and the administrator's own support desk (ADMSUP-01..04, #39) open.
+const ADMIN_ON_HOSTED: Array<["get" | "post", string]> = [
+  ["get", "/admin"],
+  ["post", "/admin/enter"],
+  ["post", "/admin/end"],
+  ["get", "/operator"],
+  ["get", "/operator/invoices"],
+  ["get", "/operator/roles"],
+  ["post", "/operator/roles/grant"],
+  ["get", "/operator/changes"],
+  ["get", "/operator/coaching/00000000-0000-4000-8000-000000000000"],
+  ["get", "/operator/support"],
+  ["get", "/operator/support/00000000-0000-4000-8000-000000000000"],
+  ["post", "/operator/support/00000000-0000-4000-8000-000000000000/reply"],
+  ["get", "/operator/support-assignment"],
+  ["get", "/operator/support-assignment/inbox"],
+  ["get", "/operator/support-assignment/history"],
+  ["post", "/operator/support-assignment/take"],
+  ["post", "/operator/support-assignment/revoke"],
+  ["get", "/staff"],
+  ["post", "/staff/sign-out"],
+];
+it("STAFFHIDE-03 the hosted site keeps every administrator page and the administrator's support desk", async () => {
+  const hostedOrigin = "https://engine.example.test",
+    hostedHost = "engine.example.test",
+    member = "a".repeat(64),
+    staffToken = "b".repeat(64);
+  const end = vi.fn(async () => ({ kind: "denied" as const }));
+  const hosted = await listenLoopback(
+    app(storage(), {
+      secret: "hosted-admin-secret",
+      localStaffEntry: true,
+      staffEntry: {
+        admit: vi.fn(async () => ({
+          kind: "ready" as const,
+          role: "platform_admin" as const,
+          deadline: performance.now() + 60000,
+        })),
+      },
+      supportRequests: disabledSupportRequestStore(),
+      administratorEntry: { end, status: vi.fn(), enter: vi.fn() },
+      origin: hostedOrigin,
+      hostedOrigin,
+    } as never),
+  );
+  managedServers.push(hosted);
+  const cookie = `${COOKIE}=${member}; dne_staff=${staffToken}`;
+  for (const [method, path] of ADMIN_ON_HOSTED) {
+    const agent = request(hosted);
+    const res = await (method === "get" ? agent.get(path) : agent.post(path))
+      .set("Host", hostedHost)
+      .set("Origin", hostedOrigin)
+      .set("Cookie", cookie);
+    expect(res.text, `${method} ${path}`).not.toContain(
+      "Not offered on this site",
+    );
+  }
+  // Staff sign-out without an administrator session returns to
+  // Administration, never to the hidden staff sign-in.
+  const nonce = entryNonce("hosted-admin-secret");
+  const out = await request(hosted)
+    .post("/staff/sign-out")
+    .set("Host", hostedHost)
+    .set("Origin", hostedOrigin)
+    .set("Cookie", `${cookie}; dne_staff_entry=${nonce}`)
+    .type("form")
+    .send({ csrf: entryCsrf(nonce, "hosted-admin-secret") })
+    .expect(303);
+  expect(out.headers.location).toBe("/admin");
+  expect(end).toHaveBeenCalledWith(member);
 });
