@@ -241,6 +241,10 @@ it("ROLES-03 Coaching lists each person's hours and status with no billing", asy
   );
   expect(r.text).not.toContain('type="month"');
   expect(r.text).not.toContain("Show month");
+  // #867 WORDING-02: a coach's own hours are one link away.
+  expect(r.text).toContain(
+    '<a href="/account/coaching">your Coaching page</a>',
+  );
   // #844 TABLE-01: the table is named.
   expect(r.text).toContain(
     '<caption class="visually-hidden">Coaching hours for October 2026</caption>',
@@ -344,7 +348,13 @@ it.each([
 it("ROLES-04 Coaching refuses signed-out and malformed requests without a lookup", async () => {
   const f = fixture({ kind: "denied" });
   const http = await f.http();
-  expect((await http.get("/coach")).status).toBe(403);
+  // #867 WORDING-04: signed out, the page offers sign-in.
+  const signedOut = await http.get("/coach");
+  expect(signedOut.status).toBe(401);
+  expect(signedOut.text).toContain("<h1>Sign in to open Coaching</h1>");
+  expect(signedOut.text).toContain(
+    '<a class="button" href="/email/sign-in">Sign in</a>',
+  );
   expect(
     (await http.get("/coach?month=2026-10&x=1").set("Cookie", member)).status,
   ).toBe(403);

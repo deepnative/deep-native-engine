@@ -18,6 +18,12 @@ function memberToken(req: Request) {
     : "";
 }
 const REFUSALS = {
+  // #867 WORDING-04: a signed-out visit is offered sign-in.
+  "signed-out": [
+    401,
+    "Sign in to open Coaching",
+    'Coaching lists a coach’s students. Sign in with your coach account to see it.</p><p><a class="button" href="/email/sign-in">Sign in</a>',
+  ],
   denied: [
     403,
     "Coaching is for coaches",
@@ -31,6 +37,10 @@ const REFUSALS = {
   ],
 } as const;
 
+// #867 WORDING-02: in coach view the header's Coaching opens this page, so a
+// coach's own hours are linked here.
+const OWN_HOURS =
+  '<p class="small">Your own coaching hours as a student are on <a href="/account/coaching">your Coaching page</a>.</p>';
 function refuse(res: Response, kind: keyof typeof REFUSALS) {
   const [status, title, text] = REFUSALS[kind];
   return res
@@ -63,8 +73,8 @@ export function mountCoachView(app: Express, store: CoachView | undefined) {
     res.set("Cache-Control", "no-store");
     const token = memberToken(req),
       month = req.query.month;
+    if (!token) return refuse(res, "signed-out");
     if (
-      !token ||
       Object.keys(req.query).some((key) => key !== "month") ||
       (month !== undefined && typeof month !== "string")
     )
@@ -81,7 +91,7 @@ export function mountCoachView(app: Express, store: CoachView | undefined) {
     res.send(
       page(
         "Coaching",
-        `<section class="portal-workspace"><h1>Coaching</h1><p>Every student assigned to you, with the coaching hours they have saved. A billing period shorter or longer than a calendar month is listed in the month it ends.</p>${monthNav("/coach", v.month, v.today)}<section class="portal-card"><h2>${monthLabel(v.month)}</h2>${table}</section></section>`,
+        `<section class="portal-workspace"><h1>Coaching</h1><p>Every student assigned to you, with the coaching hours they have saved. A billing period shorter or longer than a calendar month is listed in the month it ends.</p>${monthNav("/coach", v.month, v.today)}<section class="portal-card"><h2>${monthLabel(v.month)}</h2>${table}</section>${OWN_HOURS}</section>`,
       ),
     );
   });

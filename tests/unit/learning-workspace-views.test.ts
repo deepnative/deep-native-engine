@@ -42,3 +42,10 @@ it("LWORK-01/07 gives the account reader its private context and preserves earli
     expect(html).not.toContain("local-entry.mjs");
   }
 });
+
+it("#867 WORDING-03 the workspace header uses the standard page names", () => {
+  const html = learningWorkspacePage("everyday", "x");
+  expect(html).toContain('<a href="/account">Account</a>');
+  expect(html).toContain('<a href="/support">Support</a>');
+  expect(html).not.toMatch(/>My account<\/a>|>Course support<\/a>/);
+});

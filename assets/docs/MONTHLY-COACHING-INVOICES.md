@@ -10,7 +10,7 @@ Open **Coaching** in the header and select the past UTC calendar month to invoic
 
 **Telling the student ([#865](https://github.com/deepnative/deep-native-engine/issues/865), owner decision 30 November 2026).** No email is sent. While any period needs the student, the header **Coaching** link carries a count, and **Coaching** opens with **Needs your attention**: each period returned for correction (with the reason), each period whose hours an administrator changed or entered and that is not invoiced yet, each invoice with an amount due (saying when it was issued from the saved draft), and each void invoice not yet returned. **Saved periods** marks an invoice issued from the saved draft. A void invoice reads **Invoice void** on its period, never "issued". While a request awaits review, the student can **Recall request**: the period becomes a draft again to correct and request; once an administrator has issued it, recall is refused. A refused student action is explained in the student's words, with a link back to the same period and no raw operation page.
 
-From **Administration → Coaching administration**, select the member reference. Set a positive CAD hourly rate and an effective month; later months inherit it until another effective rate applies. Future effective rates are allowed, future reported hours are not. Review the pending month and choose **Issue coaching invoice**. Real (configured) invoices add 13% HST to the subtotal automatically ([#32](https://github.com/deepnative/deep-native-engine/issues/32)); only sample invoices ask for an invented tax. The same invoice appears under the member's **Courses and invoices**, with browser Print/Save as PDF. Two invented examples are 90 minutes at CAD120/hour = CAD180 and 90 minutes at CAD80/hour = CAD120, before tax. These examples are not real prices.
+From **Administration → Coaching administration**, select the member reference. Set a positive CAD hourly rate and an effective month; later months inherit it until another effective rate applies. Future effective rates are allowed, future reported hours are not. Review the pending month and choose **Issue coaching invoice**. Real (configured) invoices add 13% HST to the subtotal automatically ([#32](https://github.com/deepnative/deep-native-engine/issues/32)); only sample invoices ask for an invented tax. The same invoice appears under the member's **Invoices**, with browser Print/Save as PDF. Two invented examples are 90 minutes at CAD120/hour = CAD180 and 90 minutes at CAD80/hour = CAD120, before tax. These examples are not real prices.
 
 Drafts have optimistic revisions. Submission freezes its duration, exact rate/version, recipient, rounded subtotal and sample/configured mode. A changed rate or stale form requires reopening and explicit confirmation. A later rate change never rewrites a submitted or issued snapshot. A sample submission cannot become payable after a configured-mode restart: issuance refuses the mismatch until the month is returned and the member explicitly resubmits in the new mode.
 
@@ -56,7 +56,7 @@ Tests live in `tests/unit/coaching-*.test.ts`, affected `simple-invoice-*`/expor
 
 ## Saved periods table
 
-Coaching hours lists saved months and periods as a table ([#646](https://github.com/deepnative/deep-native-engine/issues/646)), newest first:
+**Coaching** lists saved months and periods as a table ([#646](https://github.com/deepnative/deep-native-engine/issues/646)), newest first:
 
 - **Period:** the calendar month, or a billing period's first and last day; opens it.
 - **Hours:** the saved hours.
@@ -75,7 +75,7 @@ Owner decision of 12 November 2026 ([#832](https://github.com/deepnative/deep-na
 - **What changes:** a draft takes the new hours and stays the student's to submit. A month awaiting review stays awaiting review, at the rate version the student confirmed, with the subtotal recalculated; the student's own submission stays in the retained history. The invoice is then issued on the changed figure.
 - **A draft stays the student's (#868 NOHOURS-06):** a student's save from a page opened before the change is refused as out of date, so the administrator's figure is never lost silently. When the student reopens the page they see the changed figure and the reason, and may save a different figure; the change record stays.
 - **What is kept:** each change records the earlier figure, the new figure, the reason, the administrator and the time. It can't be edited or removed, except with the student's account.
-- **What the student sees:** **Hours changed by an administrator** on Coaching hours, with the date, both figures and the reason, never the administrator's name. Saved periods marks it "changed by an administrator". Download my records lists each change (`coachingHoursOverrides`, export v51 onwards).
+- **What the student sees:** **Hours changed by an administrator** on **Coaching**, with the date, both figures and the reason, never the administrator's name. Saved periods marks it "changed by an administrator". Download my records lists each change (`coachingHoursOverrides`, export v51 onwards).
 - **Who and when:** Change history (`/operator/changes`) says which administrator changed which student's hours for which month, without the reason.
 - **Stale forms:** a change advances the month's revision, so a save, change or issue form opened before it is refused and must be reopened.
 
@@ -100,7 +100,7 @@ Owner decisions of 12 November 2026 ([#832](https://github.com/deepnative/deep-n
 - Once a period has started, the form no longer asks for a date. A new length applies from the day after the current period ends, and the page says which day that is. A change that has not started yet is replaced by a newer one. Saved, submitted and invoiced periods are never rewritten.
 - Each setting is kept as a version with the administrator and time. Change history says who set it and from which day.
 
-**For the student.** Coaching hours shows **Your billing period** and, once a period has started, a **Billing period** picker (the current period and up to 59 earlier ones) in place of the month field. The student saves hours and requests the invoice for each period, up to 24 hours for each of its days. A period that has not started cannot be opened.
+**For the student.** **Coaching** shows **Your billing period** and, once a period has started, a **Billing period** picker (the current period and up to 59 earlier ones) in place of the month field. The student saves hours and requests the invoice for each period, up to 24 hours for each of its days. A period that has not started cannot be opened.
 
 **Invoicing.** One non-void coaching invoice per student per period. A defined period can be invoiced only from the day after its last day (UTC); before that the administrator's page says from when, and offers changing the hours or returning them. The store, the route and a database trigger all refuse an earlier invoice. The invoice line reads "Coaching · 2026-11-16 to 2026-11-29" and the invoice shows the billing period.
 
