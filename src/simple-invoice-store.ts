@@ -131,7 +131,9 @@ export interface InvoicePlan {
   id: string;
   ownerId: string;
   terms: InvoiceTerms;
-  state: "offered" | "active" | "cancelled";
+  state: "offered" | "active" | "cancelled" | "withdrawn";
+  /** #869: the reason an administrator gave for withdrawing or cancelling it. */
+  endReason?: string | null;
   revision: number;
   nextCycle: number;
 }
@@ -163,6 +165,16 @@ export interface InvoicePaymentEvent {
   evidence: string | null;
   verification: "manual_unverified" | "signed_test_event";
   recordedBy?: string;
+}
+/** #869: a plan an administrator can withdraw or cancel. */
+export interface OpenPlan {
+  id: string;
+  state: "offered" | "active";
+  revision: number;
+  cadence: "one_time" | "monthly";
+  startsOn: string;
+  student: string | null;
+  totalCents: number;
 }
 export interface InvoiceOverview {
   plans: InvoicePlan[];
@@ -219,7 +231,7 @@ async function issueDates(tx: PracticeTransaction, terms: PaymentTerms) {
   };
 }
 const planColumns =
-  'id,owner_id AS "ownerId",terms,state,revision,next_cycle AS "nextCycle"';
+  'id,owner_id AS "ownerId",terms,state,revision,next_cycle AS "nextCycle",end_reason AS "endReason"';
 const invoiceColumns =
   'id,document,total_cents AS "totalCents",paid_cents AS "paidCents",refunded_cents AS "refundedCents",revision,delivery,void_reason AS "voidReason"';
 const decodeInvoice = (row: StoredInvoice): StoredInvoice => ({
@@ -1944,9 +1956,34 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             [ownerId ?? null],
           )
         ).rows;
+        // #869 PLANADMIN-01/03: proposals not yet accepted and monthly
+        // agreements still running, which an administrator can end.
+        const openPlans = (
+          await tx.query<
+            Omit<OpenPlan, "totalCents"> & { terms: InvoiceTerms }
+          >(
+            `SELECT p.id,p.state,p.revision,p.terms->>'cadence' AS cadence,p.terms->>'startsOn' AS "startsOn",
+               COALESCE(l.display_name,p.recipient_name) AS student,p.terms
+             FROM simple_invoice_plans p JOIN learners l ON l.id=p.owner_id
+             WHERE (p.state='offered' OR (p.state='active' AND p.terms->>'cadence'='monthly'))
+               AND ($1::uuid IS NULL OR p.owner_id=$1)
+             ORDER BY p.created_at DESC,p.id LIMIT 100`,
+            [ownerId ?? null],
+          )
+        ).rows.map(({ terms, ...plan }) => ({
+          ...plan,
+          totalCents: invoiceTotal(terms),
+        }));
         return {
           kind: "ready",
-          value: { members, courses, invoices, coachingPending, summary },
+          value: {
+            members,
+            courses,
+            invoices,
+            coachingPending,
+            summary,
+            openPlans,
+          },
         };
       });
     },
@@ -2268,8 +2305,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           )
         ).rows[0];
         if (!plan) return fail("not-found");
+        // #869: a withdrawn proposal is already closed.
         if (
           plan.state === "cancelled" ||
+          plan.state === "withdrawn" ||
           plan.revision !== input.expectedRevision
         )
           return fail("conflict");
@@ -2288,6 +2327,71 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         );
         return remember(tx, actor, input.operationId, digest, {
           cancelled: true,
+        });
+      });
+    },
+    /**
+     * #869 PLANADMIN-01..05: an administrator withdraws a proposal the student
+     * hasn't accepted, or cancels an accepted monthly agreement so no further
+     * cycle is invoiced. Issued invoices are untouched; a replay changes nothing.
+     */
+    async endPlan(
+      token: string,
+      input: {
+        planId: string;
+        expectedRevision: number;
+        operationId: string;
+        reason: string;
+      },
+    ): Promise<InvoiceResult<{ ownerId: string; state: "withdrawn" | "cancelled" }>> {
+      if (
+        !input ||
+        !invoiceUuid(input.planId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceText(input.reason, 500)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "end-plan", input }),
+          previous = await replay<{
+            ownerId: string;
+            state: "withdrawn" | "cancelled";
+          }>(tx, actor, input.operationId, digest);
+        if (previous) return previous;
+        const plan = (
+          await tx.query<InvoicePlan>(
+            `SELECT ${planColumns} FROM simple_invoice_plans WHERE id=$1 FOR UPDATE`,
+            [input.planId],
+          )
+        ).rows[0];
+        if (!plan) return fail("not-found");
+        const state =
+          plan.state === "offered"
+            ? "withdrawn"
+            : plan.state === "active" && plan.terms.cadence === "monthly"
+              ? "cancelled"
+              : null;
+        if (!state || plan.revision !== input.expectedRevision)
+          return fail("conflict");
+        const reason = input.reason.trim();
+        await tx.query(
+          "UPDATE simple_invoice_plans SET state=$2,revision=revision+1,ended_by=$3,end_reason=$4,ended_at=clock_timestamp() WHERE id=$1",
+          [plan.id, state, actor, reason],
+        );
+        await logChange(
+          tx,
+          actor,
+          state === "withdrawn" ? "plan_withdrawn" : "agreement_cancelled",
+          {
+            memberId: plan.ownerId,
+            amountCents: invoiceTotal(plan.terms),
+            reason,
+          },
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          ownerId: plan.ownerId,
+          state,
         });
       });
     },

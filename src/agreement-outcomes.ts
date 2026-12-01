@@ -109,7 +109,7 @@ const outcomesSql = `SELECT (terms->'sample' IS DISTINCT FROM 'false'::jsonb) AS
   count(*)::integer AS offered,
   count(*) FILTER (WHERE accepted_at IS NOT NULL)::integer AS accepted,
   count(*) FILTER (WHERE state='offered' AND accepted_at IS NULL)::integer AS waiting,
-  count(*) FILTER (WHERE state='cancelled' AND accepted_at IS NULL)::integer AS withdrawn,
+  count(*) FILTER (WHERE state IN ('cancelled','withdrawn') AND accepted_at IS NULL)::integer AS withdrawn,
   count(*) FILTER (WHERE state='active' AND accepted_at IS NOT NULL)::integer AS active,
   count(*) FILTER (WHERE state='cancelled' AND accepted_at IS NOT NULL)::integer AS cancelled,
   min(created_at) AS "firstOffered",max(created_at) AS "lastOffered",

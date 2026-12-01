@@ -902,3 +902,179 @@ it("HISTORY-04 a retried form adds one entry", async () => {
     `Invented Tom emailed invoice ${await linked(invoiceId)} of CAD 10.00 to Invented Retry.`,
   ]);
 });
+
+// #869: an administrator withdraws a proposal or cancels a monthly agreement.
+const planRevision = async (planId: string) =>
+  (
+    await pool.query<{ revision: number }>(
+      "SELECT revision FROM simple_invoice_plans WHERE id=$1",
+      [planId],
+    )
+  ).rows[0]!.revision;
+
+it("PLANADMIN-01/02 a withdrawn proposal can't be accepted, and the student sees why", async () => {
+  const m = await account("Invented Withdrawn");
+  const { planId } = ready(
+    await invoices.propose(tom.credential, proposal(m.id)),
+  );
+  const input = {
+    planId,
+    expectedRevision: 1,
+    operationId: randomUUID(),
+    reason: "Invented: wrong amount",
+  };
+  expect(ready(await invoices.endPlan(tom.credential, input))).toEqual({
+    ownerId: m.id,
+    state: "withdrawn",
+  });
+  // The retried form is answered from its first result.
+  expect(ready(await invoices.endPlan(tom.credential, input)).state).toBe(
+    "withdrawn",
+  );
+  expect(
+    (
+      await invoices.accept(m.token, {
+        planId,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+        name: "Invented recipient",
+        email: "invented-recipient@example.invalid",
+      })
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await invoices.cancel(m.token, {
+        planId,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const own = ready(await invoices.overview(m.token)).plans.find(
+    (p) => p.id === planId,
+  )!;
+  expect(own).toMatchObject({
+    state: "withdrawn",
+    endReason: "Invented: wrong amount",
+  });
+  expect(
+    ready(await invoices.adminOverview(tom.credential, m.id)).openPlans,
+  ).toEqual([]);
+  // A student can't end it, and it can't be ended twice.
+  expect(
+    (await invoices.endPlan(m.token, { ...input, operationId: randomUUID() }))
+      .kind,
+  ).toBe("denied");
+  expect(
+    (
+      await invoices.endPlan(tom.credential, {
+        ...input,
+        expectedRevision: await planRevision(planId),
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  await expect(
+    pool.query("UPDATE simple_invoice_plans SET state='offered' WHERE id=$1", [
+      planId,
+    ]),
+  ).rejects.toThrow("Billing cannot resume without new consent");
+  await expect(
+    pool.query(
+      "UPDATE simple_invoice_plans SET end_reason='Rewritten' WHERE id=$1",
+      [planId],
+    ),
+  ).rejects.toThrow("How a plan ended is immutable");
+});
+
+it("PLANADMIN-03/04/05 a cancelled monthly agreement issues nothing more, keeps its invoices, and both actions are in history", async () => {
+  const m = await account("Invented Agreement");
+  const { planId, invoiceId } = await acceptedInvoice(
+    m.token,
+    m.id,
+    invoices,
+    "monthly",
+  );
+  const before = (
+    await pool.query("SELECT * FROM simple_invoices WHERE id=$1", [invoiceId])
+  ).rows[0];
+  expect(
+    ready(await invoices.adminOverview(tom.credential, m.id)).openPlans,
+  ).toMatchObject([{ id: planId, state: "active", cadence: "monthly" }]);
+  // A one-time plan that was accepted has nothing left to cancel.
+  const once = await account("Invented Once");
+  const oneTime = await acceptedInvoice(once.token, once.id);
+  expect(
+    (
+      await invoices.endPlan(tom.credential, {
+        planId: oneTime.planId,
+        expectedRevision: await planRevision(oneTime.planId),
+        operationId: randomUUID(),
+        reason: "Invented",
+      })
+    ).kind,
+  ).toBe("conflict");
+  const withdrawn = ready(
+    await invoices.propose(tom.credential, proposal(m.id)),
+  ).planId;
+  await pool.query("TRUNCATE billing_change_events");
+  ready(
+    await invoices.endPlan(tom.credential, {
+      planId: withdrawn,
+      expectedRevision: 1,
+      operationId: randomUUID(),
+      reason: "Invented: duplicate offer",
+    }),
+  );
+  ready(
+    await invoices.endPlan(tom.credential, {
+      planId,
+      expectedRevision: await planRevision(planId),
+      operationId: randomUUID(),
+      reason: "Invented: course ended",
+    }),
+  );
+  // Backdate the agreement so a later cycle would be due if it were active.
+  await pool.query(
+    "ALTER TABLE simple_invoice_plans DISABLE TRIGGER simple_invoice_terms_immutable",
+  );
+  try {
+    await pool.query(
+      "UPDATE simple_invoice_plans SET terms=jsonb_set(terms,'{startsOn}',to_jsonb(to_char(clock_timestamp()-interval '3 months','YYYY-MM-DD'))) WHERE id=$1",
+      [planId],
+    );
+  } finally {
+    await pool.query(
+      "ALTER TABLE simple_invoice_plans ENABLE TRIGGER simple_invoice_terms_immutable",
+    );
+  }
+  ready(await invoices.generateDue(tom.credential));
+  expect(
+    (
+      await pool.query("SELECT id FROM simple_invoices WHERE plan_id=$1", [
+        planId,
+      ])
+    ).rows,
+  ).toEqual([{ id: invoiceId }]);
+  expect(
+    (await pool.query("SELECT * FROM simple_invoices WHERE id=$1", [invoiceId]))
+      .rows[0],
+  ).toEqual(before);
+  const own = ready(await invoices.overview(m.token)).plans.find(
+    (p) => p.id === planId,
+  )!;
+  expect(own).toMatchObject({
+    state: "cancelled",
+    endReason: "Invented: course ended",
+  });
+  // Other students' agreements from earlier tests may come due in that run.
+  expect(
+    (await sentences())
+      .filter((line) => line.includes("Invented Agreement"))
+      .reverse(),
+  ).toEqual([
+    "Invented Tom withdrew a course proposal of CAD 10.00 for Invented Agreement. Reason: Invented: duplicate offer",
+    "Invented Tom cancelled the monthly course agreement of CAD 10.00 for Invented Agreement from its next invoice. Reason: Invented: course ended",
+  ]);
+});

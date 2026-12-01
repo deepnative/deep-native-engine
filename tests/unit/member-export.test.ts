@@ -104,7 +104,7 @@ it("returns a versioned complete page only after commit, without internal cursor
   expect(await memberExportStore(fake.pool).exportOwned("x")).toMatchObject({
     kind: "ready",
     payload: {
-      version: "local-member-records-v53",
+      version: "local-member-records-v54",
       profile: { id: "member-1" },
       records: { milestones: [{ milestoneTitle: "Invented milestone" }] },
       page: {
@@ -282,7 +282,7 @@ it.each([
     expect(result).toMatchObject({
       kind: "ready",
       payload: {
-        version: "local-member-records-v53",
+        version: "local-member-records-v54",
         records: { [name]: [{ record: "Invented owned metadata" }] },
       },
     });
@@ -519,7 +519,7 @@ it("exports member support receipts and visible replies without querying interna
     {
       kind: "ready",
       payload: {
-        version: "local-member-records-v53",
+        version: "local-member-records-v54",
         records: {
           supportRequests: [
             { subject: "Invented subject", body: "Invented request" },
@@ -727,7 +727,7 @@ it("appends owned review accounting at indices 33-35 without moving existing sec
     expect(value).toMatchObject({
       kind: "ready",
       payload: {
-        version: "local-member-records-v53",
+        version: "local-member-records-v54",
         records: { [name]: [{ id: "owned-accounting" }] },
       },
     });
@@ -760,7 +760,7 @@ it("appends safe source-deleted assignment receipts at index36 without moving an
   expect(value).toMatchObject({
     kind: "ready",
     payload: {
-      version: "local-member-records-v53",
+      version: "local-member-records-v54",
       records: { sampleAssignmentOperations: [record] },
     },
   });
@@ -897,7 +897,7 @@ it("CONPUB-04 appends owner-only publication permissions at cursor index46 with 
   expect(result).toMatchObject({
     kind: "ready",
     payload: {
-      version: "local-member-records-v53",
+      version: "local-member-records-v54",
       records: {
         proposalPublications: [{ state: "withdrawn", attribution: null }],
       },
@@ -1204,7 +1204,7 @@ it("HOLDCANCEL-EXP-01 appends staff cancellations of the member's sample holds a
     signed([2, 71, ["request-a"], 2, Date.now() + 60000]),
   );
   if (result.kind !== "ready") throw Error("Expected appended owner cursor");
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("sampleHoldCancellations")).toBe(71);
   expect(names).toHaveLength(81);
@@ -1269,7 +1269,7 @@ it("EXPCOV-09/10/11 appends circle moderation decisions at 73, reconsideration r
     signed([2, 73, [6], 2, Date.now() + 60000]),
   );
   if (result.kind !== "ready") throw Error("Expected appended owner cursor");
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("circleModerationDecisions")).toBe(73);
   expect(names.indexOf("circleAppeals")).toBe(74);
@@ -1338,7 +1338,7 @@ it("EXPCOV-12 appends the history of the member's own support requests at 77, wi
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("supportRequestEvents")).toBe(77);
   expect(names).toHaveLength(81);
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   expect(result.payload.records.supportRequestEvents).toEqual([row]);
   const query = fake.statements.find((sql) =>
     sql.includes("FROM support_request_events e"),
@@ -1374,7 +1374,7 @@ it("OVR832-07 appends each administrator change to the member's reported hours a
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("coachingHoursOverrides")).toBe(78);
   expect(names).toHaveLength(81);
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   expect(result.payload.records.coachingHoursOverrides).toEqual([row]);
   const query = fake.statements.find((sql) =>
     sql.includes("FROM coaching_hours_overrides"),
@@ -1404,7 +1404,7 @@ it("PERIOD832-09 appends the member's billing-period settings at 79, without the
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("coachingBillingSchedules")).toBe(79);
   expect(names).toHaveLength(81);
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   expect(result.payload.records.coachingBillingSchedules).toEqual([row]);
   const query = fake.statements.find((sql) =>
     sql.includes("FROM coaching_billing_schedules"),
@@ -1435,7 +1435,7 @@ it("TERMS856-46 appends each invoice issued from the member's saved draft at 80,
   const names = Object.keys(result.payload.records);
   expect(names.indexOf("coachingAdminIssues")).toBe(80);
   expect(names).toHaveLength(81);
-  expect(result.payload.version).toBe("local-member-records-v53");
+  expect(result.payload.version).toBe("local-member-records-v54");
   expect(result.payload.records.coachingAdminIssues).toEqual([row]);
   const query = fake.statements.find((sql) =>
     sql.includes("FROM coaching_admin_issues"),

@@ -589,11 +589,13 @@ const sections = {
   ),
   // v39 appends #94 F-ECO-07-C: the course-billing agreements offered to or
   // accepted by the member, with their exact terms, state and acceptance.
-  // Never the preparing staff member.
+  // Never the preparing staff member. v54 adds #869: the reason an
+  // administrator withdrew or cancelled it, and when; never who.
   invoicePlans: section(
     `id,terms,state,revision,next_cycle AS "nextCycle",created_at AS "offeredAt",
     accepted_at AS "acceptedAt",recipient_name AS "recipientName",
-    recipient_email AS "recipientEmail",recipient_company AS "recipientCompany"`,
+    recipient_email AS "recipientEmail",recipient_company AS "recipientCompany",
+    end_reason AS "endReason",ended_at AS "endedAt"`,
     "simple_invoice_plans WHERE owner_id=$1",
     "id",
     true,
@@ -784,7 +786,7 @@ type Cursor = [
 ];
 export interface MemberExportPayload {
   kind: "ready";
-  version: "local-member-records-v53";
+  version: "local-member-records-v54";
   profile: Record<string, unknown>;
   records: Record<string, Record<string, unknown>[]>;
   testUnitHistory: {
@@ -918,7 +920,7 @@ export function memberExportStore(
         );
         const payload: MemberExportPayload = {
           kind: "ready",
-          version: "local-member-records-v53",
+          version: "local-member-records-v54",
           profile: owner.rows[0],
           records,
           testUnitHistory: {

@@ -59,6 +59,17 @@ An entry about one invoice (issued, emailed, paid, refunded, voided, signed test
 
 Scenarios HISTORY-01..04: `tests/integration/staff-change-history.test.ts`, `tests/unit/account-role-admin.test.ts` and browser journey L343 (`tests/e2e/change-history-invoices.spec.ts`, desktop and Pixel 7). Migration 145.
 
+## Withdraw a proposal or cancel a monthly agreement — #869
+
+Owner direction of 30 November 2026. **Invoices → More actions → Course proposals and agreements** lists each proposal a student hasn't accepted and each accepted monthly agreement still invoicing (for the chosen student, or everyone).
+
+- **Withdraw proposal** needs a reason and the confirmation. The student can no longer accept it; their Invoices page says the administrator withdrew it, with the reason.
+- **Cancel agreement** needs a reason and the confirmation. No further monthly invoice is issued, by the scheduled run or **Generate due recurring invoices**. Invoices already issued are unchanged and still payable or voidable as before. The student sees the cancellation with the reason.
+- A one-time plan that was accepted has nothing left to cancel; void its invoice instead.
+- Both actions are in Change history with the reason, and Download my records (export v54) gives the student the reason and when, never who.
+
+Scenarios PLANADMIN-01..05: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/staff-change-history.test.ts` and browser journey L344 (`tests/e2e/admin-plan-withdraw.spec.ts`, desktop and Pixel 7). Migration 146.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.

@@ -161,6 +161,8 @@ function fixture(
     replaced?: string | null;
     /** #881: the student is archived. */
     archived?: boolean;
+    /** #869: plans an administrator can still end. */
+    openPlans?: unknown[];
   } = {},
 ) {
   const result = (rows: unknown[], rowCount = rows.length) => ({
@@ -229,6 +231,8 @@ function fixture(
       return result(options.payments ?? []);
     if (sql.includes("FROM sample_service_states"))
       return result(options.services ?? []);
+    if (sql.includes("FROM simple_invoice_plans p JOIN learners"))
+      return result(options.openPlans ?? []);
     if (sql.includes("FROM simple_invoice_plans b"))
       return result(options.due ? [{ id: planId, owner_id: ownerId }] : []);
     if (sql.startsWith("SELECT 1 FROM simple_invoice_plans"))
@@ -1134,4 +1138,126 @@ it("ARCH881-02 an archived student is offered no plan, accepts none, and gets no
   ).toContain(
     "AND NOT EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=b.owner_id)",
   );
+});
+
+// #869: an administrator withdraws an offer or cancels a monthly agreement.
+it("PLANADMIN-01/03/05 withdraws an offer or cancels a monthly agreement once, with a logged reason", async () => {
+  const input = {
+    planId,
+    operationId,
+    expectedRevision: 1,
+    reason: "  Wrong amount  ",
+  };
+  const ended = async (options: Parameters<typeof fixture>[0]) => {
+    const f = fixture(options);
+    const r = await f.service.endPlan(admin, input);
+    const calls = f.query.mock.calls as [string, unknown[]][];
+    return {
+      r,
+      update: calls.find(([sql]) =>
+        sql.startsWith("UPDATE simple_invoice_plans"),
+      )?.[1],
+      logged: calls.find(([sql]) =>
+        sql.startsWith("INSERT INTO billing_change_events"),
+      )?.[1],
+    };
+  };
+  const offer = await ended({});
+  expect(offer.r).toEqual({
+    kind: "ready",
+    value: { ownerId, state: "withdrawn" },
+  });
+  expect(offer.update).toEqual([planId, "withdrawn", ownerId, "Wrong amount"]);
+  expect(offer.logged).toEqual([
+    ownerId,
+    "plan_withdrawn",
+    ownerId,
+    null,
+    1100,
+    null,
+    "Wrong amount",
+  ]);
+  const monthly = await ended({ plan: { ...plan, state: "active" } });
+  expect(monthly.r).toEqual({
+    kind: "ready",
+    value: { ownerId, state: "cancelled" },
+  });
+  expect(monthly.logged![1]).toBe("agreement_cancelled");
+  for (const options of [
+    {
+      plan: {
+        ...plan,
+        state: "active" as const,
+        terms: { ...terms, cadence: "one_time" as const },
+      },
+    },
+    { plan: { ...plan, state: "cancelled" as const } },
+    { plan: { ...plan, state: "withdrawn" as const } },
+    { plan: { ...plan, revision: 2 } },
+  ])
+    expect((await ended(options)).r.kind).toBe("conflict");
+  expect((await ended({ plan: null })).r.kind).toBe("not-found");
+  // A replay answers from its first result and changes nothing.
+  const replayed = await ended({
+    receipt: {
+      digest: invoiceDigest({ action: "end-plan", input }),
+      result: { ownerId, state: "withdrawn" },
+    },
+  });
+  expect(replayed.r.kind).toBe("ready");
+  expect(replayed.update).toBeUndefined();
+  expect(replayed.logged).toBeUndefined();
+  expect((await ended({ role: null })).r.kind).toBe("denied");
+  const f = fixture();
+  for (const change of [
+    { planId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+    { reason: " " },
+    { reason: "x".repeat(501) },
+  ])
+    expect((await f.service.endPlan(admin, { ...input, ...change })).kind).toBe(
+      "invalid",
+    );
+  expect(
+    (await f.service.endPlan(admin, null as unknown as typeof input)).kind,
+  ).toBe("invalid");
+});
+it("PLANADMIN-01/03 lists the plans an administrator can still end, with their totals", async () => {
+  const f = fixture({
+    openPlans: [
+      {
+        id: planId,
+        state: "offered",
+        revision: 1,
+        cadence: "monthly",
+        startsOn: "2026-10-31",
+        student: "Invented student",
+        terms,
+      },
+    ],
+  });
+  const r = await f.service.adminOverview(admin);
+  if (r.kind !== "ready") throw Error(r.kind);
+  expect(r.value.openPlans).toEqual([
+    {
+      id: planId,
+      state: "offered",
+      revision: 1,
+      cadence: "monthly",
+      startsOn: "2026-10-31",
+      student: "Invented student",
+      totalCents: 1100,
+    },
+  ]);
+});
+it("PLANADMIN-02 a student can't cancel a proposal that was withdrawn", async () => {
+  expect(
+    (
+      await fixture({ plan: { ...plan, state: "withdrawn" } }).service.cancel(
+        member,
+        { planId, operationId, expectedRevision: 1 },
+      )
+    ).kind,
+  ).toBe("conflict");
 });

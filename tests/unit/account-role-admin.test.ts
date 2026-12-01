@@ -1052,6 +1052,13 @@ it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows t
     expect(said(action!, { amountCents: null, reason: "Moved" })).toBe(
       `Ada recorded ${what} agreed with Bo. Reason: Moved`,
     );
+  // #869 PLANADMIN-05: an administrator ended a plan, with the reason.
+  expect(said("plan_withdrawn", { reason: "Wrong amount" })).toBe(
+    "Ada withdrew a course proposal of CAD 120.00 for Bo. Reason: Wrong amount",
+  );
+  expect(said("agreement_cancelled", { reason: "Course ended" })).toBe(
+    "Ada cancelled the monthly course agreement of CAD 120.00 for Bo from its next invoice. Reason: Course ended",
+  );
   // HISTORY-01: the student cancelled their own plan, so no staff member is named.
   expect(said("monthly_plan_cancelled", { actorFound: false })).toBe(
     "Bo cancelled their monthly course plan of CAD 120.00.",

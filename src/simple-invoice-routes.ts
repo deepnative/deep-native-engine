@@ -18,6 +18,8 @@ import {
 import {
   INVOICE_VIEWS,
   type AdminInvoiceRow,
+  type OpenPlan,
+  type InvoicePlan,
   type InvoiceFailure,
   type InvoicePaymentEvent,
   type InvoiceSummary,
@@ -132,6 +134,26 @@ const badge = (word: string) =>
 const daysOverdue = (days: number) =>
   `${days} ${days === 1 ? "day" : "days"} overdue`;
 /** INVOICELIST-01/#854: one issued invoice as a row an administrator can scan. */
+/** #869 PLANADMIN-02/03: what the student sees once an administrator ended a plan. */
+function planEnded(plan: InvoicePlan) {
+  if (!plan.endReason) return "";
+  return `<p role="status">${
+    plan.state === "withdrawn"
+      ? "Your administrator withdrew this proposal, so it can no longer be accepted."
+      : "Your administrator cancelled this agreement from its next invoice. Invoices already issued are unchanged."
+  } Reason: ${escape(plan.endReason)}</p>`;
+}
+/** #869 PLANADMIN-01/03: each open plan with the form that ends it. */
+function openPlansSection(plans: OpenPlan[], anti: string) {
+  const items = plans
+    .map((plan) => {
+      const offer = plan.state === "offered",
+        what = offer ? "proposal" : "agreement";
+      return `<li><p><strong>${escape(plan.student ?? "Name needed")}</strong> · ${plan.cadence === "monthly" ? "Monthly" : "One-time"} · ${cad(plan.totalCents)}${plan.cadence === "monthly" ? " each month" : ""} · starts ${escape(plan.startsOn)} · ${offer ? "Proposed, not accepted" : "Accepted, invoicing monthly"}</p><form method="post" action="${adminPath}/plans/${plan.id}/end">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", plan.revision)}<label>Reason for ${offer ? "withdrawing" : "cancelling"} this ${what}<input name="reason" maxlength="500" required></label><label class="check"><input type="checkbox" name="confirm" value="end" required><span>${offer ? "Withdraw this proposal. The student can no longer accept it and sees your reason." : "Stop invoicing this agreement from its next cycle. Invoices already issued are unchanged, and the student sees your reason."}</span></label><button class="secondary">${offer ? "Withdraw proposal" : "Cancel agreement"}</button></form></li>`;
+    })
+    .join("");
+  return `<section class="admin-section" aria-labelledby="course-plans"><h2 id="course-plans">Course proposals and agreements</h2>${items ? `<ul class="portal-list">${items}</ul>` : "<p>No open proposals or monthly agreements.</p>"}</section>`;
+}
 function invoiceRow(i: AdminInvoiceRow) {
   const total = Number(i.totalCents),
     paid = Number(i.paidCents);
@@ -351,19 +373,24 @@ export function mountSimpleInvoiceRoutes(
     return res.send(
       page(
         "Invoices",
-        `<section class="invoice-workspace"><h1>Invoices</h1>${sample ? '<p class="small">Sample invoices are not payable.</p>' : ""}${invoices.length ? `<ul class="invoice-list">${invoices.map((i) => `<li><a href="${memberPath}/invoices/${i.id}">${invoiceLine(i)}</li>`).join("")}</ul>` : "<p>No invoices yet.</p>"}${plans.length ? `<h2>Course proposals</h2><p>Accepting a proposal creates an invoice; nothing is charged automatically. Cancel a monthly agreement before accepting a replacement.</p>${plans.map((plan) => `<article id="plan-${plan.id}"><h3>Course bundle</h3><p><a href="/courses/proposals/${plan.id}">Reopen this proposal after sign-in</a></p><p>${plan.terms.sample ? "SAMPLE · NOT PAYABLE" : "Prepared course offer"} · ${escape(plan.state)}</p><ul>${plan.terms.courses.map((c) => `<li>${escape(c.description)} · ${escape(c.id)} version ${c.version} · CAD ${(c.amountCents / 100).toFixed(2)}</li>`).join("")}</ul><p>${plan.terms.cadence === "one_time" ? "One-time invoice" : "Monthly invoices until cancelled"} · starts ${escape(plan.terms.startsOn)} · ${plan.terms.tax ? `${escape(plan.terms.tax.label)} ${taxRate(plan.terms.tax)}` : "tax"} CAD ${(plan.terms.taxCents / 100).toFixed(2)}</p><p><strong>${plan.terms.cadence === "monthly" ? "Total each month" : "Total"}: CAD ${(invoiceTotal(plan.terms) / 100).toFixed(2)}</strong></p><p>Invoice issuer: ${escape(plan.terms.issuer)}${plan.terms.tax ? ` · ${escape(plan.terms.tax.label)} registration number ${escape(plan.terms.tax.registration)}` : ""}</p><p class="invoice-instructions">${escape(plan.terms.instructions)}</p>${plan.state === "offered" && plan.terms.startsOn < result.value.today ? `<p role="status">Acceptance closed on ${escape(plan.terms.startsOn)}. A proposal can be accepted only until its start date, so this one can no longer be accepted and will not bill any past month. Ask your administrator for a new proposal if you still want these courses.</p>` : plan.state === "offered" && result.value.unavailable[plan.id] ? `<p role="status">This proposal can no longer be accepted: ${escape(result.value.unavailable[plan.id]!.join(", "))} ${result.value.unavailable[plan.id]!.length === 1 ? "is" : "are"} not currently offered. No invoice was created. Ask your administrator for a new proposal if you still want these courses.</p>` : plan.state === "offered" ? `<form method="post" action="${memberPath}/plans/${plan.id}/accept">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", plan.revision)}<label>Invoice recipient name<input name="name" maxlength="200" value="${escape(profile.value?.name ?? "")}" required></label><label>Invoice email<input type="email" name="email" maxlength="254" value="${escape(profile.value?.email ?? "")}" required></label><label>Company name (optional)<input name="company" maxlength="200" value="${escape(profile.value?.company ?? "")}"></label><label class="check"><input type="checkbox" name="confirm" value="accept" required><span>I accept these exact courses and ${plan.terms.cadence === "monthly" ? "monthly recurring invoices until I cancel" : "one-time billing terms"}. Issued financial invoices can be retained for accounting after learning-account deletion.</span></label><button>Accept courses and create invoice</button></form>` : plan.state === "active" ? `<form method="post" action="${memberPath}/plans/${plan.id}/cancel">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", plan.revision)}<label class="check"><input type="checkbox" name="confirm" value="cancel" required><span>Stop future invoices; retain already issued invoices.</span></label><button class="secondary">Cancel future billing</button></form>` : ""}</article>`).join("")}` : ""}<p><a href="/account">My account</a></p></section>`,
+        `<section class="invoice-workspace"><h1>Invoices</h1>${sample ? '<p class="small">Sample invoices are not payable.</p>' : ""}${invoices.length ? `<ul class="invoice-list">${invoices.map((i) => `<li><a href="${memberPath}/invoices/${i.id}">${invoiceLine(i)}</li>`).join("")}</ul>` : "<p>No invoices yet.</p>"}${plans.length ? `<h2>Course proposals</h2><p>Accepting a proposal creates an invoice; nothing is charged automatically. Cancel a monthly agreement before accepting a replacement.</p>${plans.map((plan) => `<article id="plan-${plan.id}"><h3>Course bundle</h3><p><a href="/courses/proposals/${plan.id}">Reopen this proposal after sign-in</a></p><p>${plan.terms.sample ? "SAMPLE · NOT PAYABLE" : "Prepared course offer"} · ${escape(plan.state)}</p><ul>${plan.terms.courses.map((c) => `<li>${escape(c.description)} · ${escape(c.id)} version ${c.version} · CAD ${(c.amountCents / 100).toFixed(2)}</li>`).join("")}</ul><p>${plan.terms.cadence === "one_time" ? "One-time invoice" : "Monthly invoices until cancelled"} · starts ${escape(plan.terms.startsOn)} · ${plan.terms.tax ? `${escape(plan.terms.tax.label)} ${taxRate(plan.terms.tax)}` : "tax"} CAD ${(plan.terms.taxCents / 100).toFixed(2)}</p><p><strong>${plan.terms.cadence === "monthly" ? "Total each month" : "Total"}: CAD ${(invoiceTotal(plan.terms) / 100).toFixed(2)}</strong></p><p>Invoice issuer: ${escape(plan.terms.issuer)}${plan.terms.tax ? ` · ${escape(plan.terms.tax.label)} registration number ${escape(plan.terms.tax.registration)}` : ""}</p><p class="invoice-instructions">${escape(plan.terms.instructions)}</p>${planEnded(plan)}${plan.state === "offered" && plan.terms.startsOn < result.value.today ? `<p role="status">Acceptance closed on ${escape(plan.terms.startsOn)}. A proposal can be accepted only until its start date, so this one can no longer be accepted and will not bill any past month. Ask your administrator for a new proposal if you still want these courses.</p>` : plan.state === "offered" && result.value.unavailable[plan.id] ? `<p role="status">This proposal can no longer be accepted: ${escape(result.value.unavailable[plan.id]!.join(", "))} ${result.value.unavailable[plan.id]!.length === 1 ? "is" : "are"} not currently offered. No invoice was created. Ask your administrator for a new proposal if you still want these courses.</p>` : plan.state === "offered" ? `<form method="post" action="${memberPath}/plans/${plan.id}/accept">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", plan.revision)}<label>Invoice recipient name<input name="name" maxlength="200" value="${escape(profile.value?.name ?? "")}" required></label><label>Invoice email<input type="email" name="email" maxlength="254" value="${escape(profile.value?.email ?? "")}" required></label><label>Company name (optional)<input name="company" maxlength="200" value="${escape(profile.value?.company ?? "")}"></label><label class="check"><input type="checkbox" name="confirm" value="accept" required><span>I accept these exact courses and ${plan.terms.cadence === "monthly" ? "monthly recurring invoices until I cancel" : "one-time billing terms"}. Issued financial invoices can be retained for accounting after learning-account deletion.</span></label><button>Accept courses and create invoice</button></form>` : plan.state === "active" ? `<form method="post" action="${memberPath}/plans/${plan.id}/cancel">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", plan.revision)}<label class="check"><input type="checkbox" name="confirm" value="cancel" required><span>Stop future invoices; retain already issued invoices.</span></label><button class="secondary">Cancel future billing</button></form>` : ""}</article>`).join("")}` : ""}<p><a href="/account">My account</a></p></section>`,
       ),
     );
   });
   app.get(adminPath, async (req, res) => {
-    if (!valid(req, res, [], ["ownerId", "prepared", "status"])) return;
+    if (!valid(req, res, [], ["ownerId", "prepared", "status", "ended"]))
+      return;
     const selected = req.query.ownerId,
       prepared = req.query.prepared,
+      ended = req.query.ended,
       status = req.query.status ?? "all";
     if (
       (selected !== undefined && !invoiceUuid(selected)) ||
       (prepared !== undefined &&
         (prepared !== "1" || selected === undefined)) ||
+      (ended !== undefined &&
+        ((ended !== "withdrawn" && ended !== "cancelled") ||
+          selected === undefined)) ||
       !INVOICE_VIEWS.includes(status as InvoiceView)
     )
       return error(res, "invalid", undefined, true);
@@ -392,11 +419,11 @@ export function mountSimpleInvoiceRoutes(
     return res.send(
       page(
         "Invoices",
-        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "invoices")}<h1>Invoices</h1>${prepared ? '<p role="status">Proposal prepared. The student can now review and accept it under Invoices.</p>' : ""}${cards}${views}${
+        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "invoices")}<h1>Invoices</h1>${prepared ? '<p role="status">Proposal prepared. The student can now review and accept it under Invoices.</p>' : ""}${ended === "withdrawn" ? '<p role="status">Proposal withdrawn. The student can no longer accept it.</p>' : ended === "cancelled" ? '<p role="status">Agreement cancelled. No further monthly invoices will be issued; issued invoices are unchanged.</p>' : ""}${cards}${views}${
           invoices
             ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Invoices"><table class="member-table stack-table invoice-list"><thead><tr><th scope="col">Issued</th><th scope="col">Number</th><th scope="col">Student</th><th scope="col">For</th><th scope="col">Due</th><th scope="col">Amount</th><th scope="col">Balance</th><th scope="col">Status</th></tr></thead><tbody>${invoices}</tbody></table></div>`
             : `<p role="status">${VIEW_NAMES[view][2]}</p>`
-        }<details class="admin-details"${selected ? " open" : ""}><summary>More actions</summary><section class="admin-section" aria-labelledby="prepare-billing"><h2 id="prepare-billing">Prepare course billing</h2><p>Prepare courses for a registered student. No invoice is issued until the student accepts the exact terms.</p><form method="post" action="${adminPath}/plans">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required>${r.value.members.map((m) => `<option value="${m.id}">${escape(m.displayName ?? "Name needed")}</option>`).join("")}</select><fieldset><legend>Courses</legend>${r.value.courses.map((c) => `<label class="check"><input type="checkbox" name="courses" value="${escape(JSON.stringify([c.id, c.version]))}"><span>${escape(c.title)} · ${escape(c.id)} version ${c.version}</span></label><label>Amount for ${escape(c.title)} (CAD)<input name="amount_${escape(c.id)}_${c.version}" inputmode="decimal" value="0.00"></label>`).join("")}</fieldset><label for="invoice-cadence">Billing</label><select id="invoice-cadence" name="cadence"><option value="one_time">One-time</option><option value="monthly">Recurring monthly</option></select><label>Starts on<input type="date" name="startsOn" required></label>${store.tax ? `<p>${escape(store.tax.label)} at ${taxRate(store.tax)} is added to each invoice from its course subtotal.</p>` : '<label>Configured tax amount per invoice (CAD)<input name="tax" inputmode="decimal" value="0.00" required></label>'}<button>Prepare course billing proposal</button></form></section><section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="${adminPath}/due">${hidden("csrf", anti)}<button class="secondary">Generate due recurring invoices</button></form></section></details></section>`,
+        }<details class="admin-details"${selected ? " open" : ""}><summary>More actions</summary><section class="admin-section" aria-labelledby="prepare-billing"><h2 id="prepare-billing">Prepare course billing</h2><p>Prepare courses for a registered student. No invoice is issued until the student accepts the exact terms.</p><form method="post" action="${adminPath}/plans">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required>${r.value.members.map((m) => `<option value="${m.id}">${escape(m.displayName ?? "Name needed")}</option>`).join("")}</select><fieldset><legend>Courses</legend>${r.value.courses.map((c) => `<label class="check"><input type="checkbox" name="courses" value="${escape(JSON.stringify([c.id, c.version]))}"><span>${escape(c.title)} · ${escape(c.id)} version ${c.version}</span></label><label>Amount for ${escape(c.title)} (CAD)<input name="amount_${escape(c.id)}_${c.version}" inputmode="decimal" value="0.00"></label>`).join("")}</fieldset><label for="invoice-cadence">Billing</label><select id="invoice-cadence" name="cadence"><option value="one_time">One-time</option><option value="monthly">Recurring monthly</option></select><label>Starts on<input type="date" name="startsOn" required></label>${store.tax ? `<p>${escape(store.tax.label)} at ${taxRate(store.tax)} is added to each invoice from its course subtotal.</p>` : '<label>Configured tax amount per invoice (CAD)<input name="tax" inputmode="decimal" value="0.00" required></label>'}<button>Prepare course billing proposal</button></form></section>${openPlansSection(r.value.openPlans ?? [], anti)}<section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="${adminPath}/due">${hidden("csrf", anti)}<button class="secondary">Generate due recurring invoices</button></form></section></details></section>`,
       ),
     );
   });
@@ -608,6 +635,25 @@ export function mountSimpleInvoiceRoutes(
     } catch {
       return error(res, "invalid", undefined, true);
     }
+  });
+  // #869 PLANADMIN-01/03: withdraw an offer or cancel a monthly agreement.
+  app.post(`${adminPath}/plans/:id/end`, async (req, res) => {
+    if (!valid(req, res, ["confirm", "reason"])) return;
+    if (!store) return error(res, "unavailable", undefined, true);
+    if (req.body.confirm !== "end")
+      return error(res, "invalid", undefined, true);
+    const r = await store.endPlan(token(res), {
+      planId: req.params.id,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+      reason: req.body.reason,
+    });
+    return r.kind === "ready"
+      ? res.redirect(
+          303,
+          `${adminPath}?ownerId=${r.value.ownerId}&ended=${r.value.state}#course-plans`,
+        )
+      : error(res, r.kind, req.body.operationId, true);
   });
   app.post(`${adminPath}/due`, async (req, res) => {
     if (!valid(req, res)) return;

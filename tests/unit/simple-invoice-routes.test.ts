@@ -94,6 +94,9 @@ function fixture(disabled = false, noSender = false) {
     pay: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
     refund: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
     voidInvoice: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
+    endPlan: vi
+      .fn()
+      .mockResolvedValue(ready({ ownerId: id, state: "withdrawn" })),
     generateDue: vi.fn().mockResolvedValue(ready({ created: 0 })),
     claimEmail: vi.fn().mockResolvedValue(ready({ send: true, invoice })),
     finishEmail: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
@@ -1079,7 +1082,8 @@ it("LIST854-06 course billing and recurring invoices sit in one closed More acti
     `<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required><option value="${id}">Mei &lt;Tanaka&gt;</option><option value="${another(2, {}).id}">Name needed</option></select>`,
   );
   expect(more).toContain(
-    '</form></section><section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="/operator/invoices/due">',
+    // #869: open proposals and agreements sit between the two.
+    '</form></section><section class="admin-section" aria-labelledby="course-plans"><h2 id="course-plans">Course proposals and agreements</h2><p>No open proposals or monthly agreements.</p></section><section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="/operator/invoices/due">',
   );
   expect(more).toContain(
     '<button class="secondary">Generate due recurring invoices</button></form></section></details></section>',
@@ -2086,4 +2090,152 @@ it("MAILPDF-04 a PDF too large to email is refused before the invoice is claimed
   expect(f.service.claimEmail).not.toHaveBeenCalled();
   expect(f.service.finishEmail).not.toHaveBeenCalled();
   expect(f.sender.send).not.toHaveBeenCalled();
+});
+// #869: an administrator withdraws an offer or cancels a monthly agreement.
+it("PLANADMIN-01/03 lists open plans with a form that ends each one with a reason", async () => {
+  const f = fixture();
+  f.service.adminOverview.mockResolvedValue(
+    ready({
+      ...(listed([]).value as object),
+      openPlans: [
+        {
+          id,
+          state: "offered",
+          revision: 1,
+          cadence: "one_time",
+          startsOn: "2026-12-01",
+          student: "Mei <Tanaka>",
+          totalCents: 1100,
+        },
+        {
+          id,
+          state: "active",
+          revision: 3,
+          cadence: "monthly",
+          startsOn: "2026-11-01",
+          student: null,
+          totalCents: 3000,
+        },
+      ],
+    }),
+  );
+  const main = mainHtml((await f.get(admin)).text);
+  const plans = main.slice(main.indexOf('id="course-plans"'));
+  for (const text of [
+    "Mei &lt;Tanaka&gt;</strong> · One-time · CAD 11.00 · starts 2026-12-01 · Proposed, not accepted",
+    "Reason for withdrawing this proposal",
+    "Withdraw this proposal. The student can no longer accept it and sees your reason.",
+    '<button class="secondary">Withdraw proposal</button>',
+    "Name needed</strong> · Monthly · CAD 30.00 each month · starts 2026-11-01 · Accepted, invoicing monthly",
+    "Reason for cancelling this agreement",
+    "Stop invoicing this agreement from its next cycle. Invoices already issued are unchanged, and the student sees your reason.",
+    '<button class="secondary">Cancel agreement</button>',
+    `action="${admin}/plans/${id}/end"`,
+    '<input type="hidden" name="revision" value="3">',
+  ])
+    expect(plans).toContain(text);
+  f.service.adminOverview.mockResolvedValue(
+    ready({ ...(listed([]).value as object), openPlans: [] }),
+  );
+  expect(mainHtml((await f.get(admin)).text)).toContain(
+    "No open proposals or monthly agreements.",
+  );
+});
+it("PLANADMIN-01/03 ends a plan, says so, and refuses a missing confirmation or a stale form", async () => {
+  const f = fixture();
+  const r = await f.post(`${admin}/plans/${id}/end`, {
+    reason: "Wrong amount",
+    confirm: "end",
+  });
+  expect(r.status).toBe(303);
+  expect(r.headers.location).toBe(
+    `${admin}?ownerId=${id}&ended=withdrawn#course-plans`,
+  );
+  expect(f.service.endPlan).toHaveBeenLastCalledWith(token, {
+    planId: id,
+    expectedRevision: 1,
+    operationId: expect.any(String),
+    reason: "Wrong amount",
+  });
+  expect(
+    (await f.post(`${admin}/plans/${id}/end`, { reason: "x" })).status,
+  ).toBe(422);
+  f.service.endPlan.mockResolvedValueOnce({ kind: "conflict" });
+  expect(
+    (
+      await f.post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await f.post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+        extra: "1",
+      })
+    ).status,
+  ).not.toBe(303);
+  expect(
+    mainHtml((await f.get(`${admin}?ownerId=${id}&ended=withdrawn`)).text),
+  ).toContain(
+    '<p role="status">Proposal withdrawn. The student can no longer accept it.</p>',
+  );
+  expect(
+    mainHtml((await f.get(`${admin}?ownerId=${id}&ended=cancelled`)).text),
+  ).toContain(
+    '<p role="status">Agreement cancelled. No further monthly invoices will be issued; issued invoices are unchanged.</p>',
+  );
+  for (const bad of [
+    `${admin}?ended=withdrawn`,
+    `${admin}?ownerId=${id}&ended=gone`,
+  ])
+    expect((await f.get(bad)).status).not.toBe(200);
+  expect(
+    (
+      await fixture(true).post(`${admin}/plans/${id}/end`, {
+        reason: "x",
+        confirm: "end",
+      })
+    ).status,
+  ).toBe(503);
+});
+it("PLANADMIN-02/03 the student sees a withdrawn proposal or a cancelled agreement with the reason, and no form", async () => {
+  const f = fixture();
+  f.service.overview.mockResolvedValue(
+    ready({
+      plans: [
+        {
+          id,
+          terms,
+          state: "withdrawn",
+          revision: 2,
+          endReason: "Wrong <amount>",
+        },
+        {
+          id,
+          terms,
+          state: "cancelled",
+          revision: 4,
+          endReason: "Course ended",
+        },
+        { id, terms, state: "cancelled", revision: 3, endReason: null },
+      ],
+      invoices: [],
+      today: "2026-10-31",
+      unavailable: {},
+    }),
+  );
+  const main = mainHtml((await f.get(base)).text);
+  expect(main).toContain(
+    '<p role="status">Your administrator withdrew this proposal, so it can no longer be accepted. Reason: Wrong &lt;amount&gt;</p>',
+  );
+  expect(main).toContain(
+    '<p role="status">Your administrator cancelled this agreement from its next invoice. Invoices already issued are unchanged. Reason: Course ended</p>',
+  );
+  expect(main.match(/role="status">Your administrator/g)).toHaveLength(2);
+  expect(main).not.toContain("Accept courses and create invoice");
+  expect(main).not.toContain("Cancel future billing");
 });

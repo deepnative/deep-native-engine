@@ -24,7 +24,9 @@ export type BillingChangeAction =
   | "agreed_refund"
   | "agreed_other"
   | "monthly_plan_cancelled"
-  | "one_time_plan_cancelled";
+  | "one_time_plan_cancelled"
+  | "plan_withdrawn"
+  | "agreement_cancelled";
 export type BillingChange = {
   memberId: string;
   month?: string;
@@ -256,6 +258,9 @@ export function changeText(entry: ChangeEntry) {
     "billing:invoice_emailed": `emailed ${invoice}${money(entry.amountCents)} to ${person}`,
     "billing:invoice_email_unconfirmed": `tried to email ${invoice}${money(entry.amountCents)} to ${person}; it isn't known whether the email was sent`,
     "billing:invoice_email_simulated": `simulated emailing sample ${invoice}${money(entry.amountCents)} to ${person}; no email went out`,
+    // #869 PLANADMIN-05: the reason follows the sentence.
+    "billing:plan_withdrawn": `withdrew a course proposal${money(entry.amountCents)} for ${person}`,
+    "billing:agreement_cancelled": `cancelled the monthly course agreement${money(entry.amountCents)} for ${person} from its next invoice`,
     "billing:terms_saved": `saved new coaching terms for ${person}${money(entry.amountCents)}${entry.month ? ` starting ${escape(entry.month)}` : ""}`,
     ...Object.fromEntries(
       Object.entries(AGREED).map(([action, what]) => [
@@ -293,5 +298,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, and recording payments and refunds. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, entering, changing and returning hours, issuing, emailing and voiding invoices, and recording payments and refunds. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }
