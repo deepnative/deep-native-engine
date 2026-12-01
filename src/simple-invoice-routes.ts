@@ -443,7 +443,7 @@ export function mountSimpleInvoiceRoutes(
       : "";
     const cards = `<section class="invoice-summary" aria-label="Summary">${card(href("unpaid"), "Outstanding", cad(summary.outstandingCents), aging + samples)}${card(href("unpaid"), "Unpaid", String(summary.unpaid))}${card(href("not-sent"), "Not sent", String(summary.notSent))}${card("/operator#awaiting-review", "Hours to review", String(summary.hoursToReview))}</section>`;
     // #871 INVLIST-01: 100 invoices a page, newest first, in the chosen view.
-    const listed = Number(summary[VIEW_NAMES[view][1]] ?? 0),
+    const listed = Number(summary[VIEW_NAMES[view][1]]),
       pageHref = (n: number) => {
         const at = href(view);
         return n === 1
