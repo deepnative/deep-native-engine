@@ -169,7 +169,11 @@ it("OFFPUR-01/02/04/08/09 registers first, consolidates courses into one owner i
   expect(rendered.status).toBe(200);
   expect(rendered.text).toContain("SAMPLE · NOT PAYABLE");
   expect(rendered.text).toContain("陳");
-  expect(rendered.text).toContain("Print command");
+  // #878 SPDF-03: the student's page offers Download PDF, not the print hint.
+  expect(rendered.text).toContain(
+    `href="/account/purchases/invoices/${invoice.id}/pdf" download>Download PDF</a>`,
+  );
+  expect(rendered.text).not.toContain("Print command");
   expect(ready(await invoices.generateDue(admin)).created).toBe(0);
   expect(
     (
@@ -1249,6 +1253,55 @@ it("PDFDL-01/04/05 only an administrator downloads the invoice PDF; everyone els
     expect(body).not.toContain("%PDF");
     expect(body).toBe((missing.body as Buffer).toString("utf8"));
   }
+});
+it("SPDF-01/02/04 a student downloads only their own invoice PDF, the same as the administrator's; everyone else gets one refusal whether or not it exists", async () => {
+  const m = await accepted();
+  const download = (path: string, token?: string) =>
+    withLoopback(application, (s) => {
+      const r = request(s).get(path).set("Host", "127.0.0.1:3000");
+      return (token ? r.set("Cookie", `${COOKIE}=${token}`) : r)
+        .buffer(true)
+        .parse(binaryBody);
+    });
+  const pdfPath = `/account/purchases/invoices/${m.invoiceId}/pdf`,
+    missingPath = `/account/purchases/invoices/${randomUUID()}/pdf`;
+  const own = await download(pdfPath, m.token);
+  expect(own.status).toBe(200);
+  expect(own.headers["content-type"]).toBe("application/pdf");
+  expect(own.headers["cache-control"]).toBe("no-store");
+  const staffCopy = await download(
+    `/operator/invoices/${m.invoiceId}/pdf`,
+    admin,
+  );
+  expect(own.headers["content-disposition"]).toBe(
+    staffCopy.headers["content-disposition"],
+  );
+  // SPDF-01: the same PDF, text for text.
+  expect(pdfText(own.body as Buffer)).toBe(pdfText(staffCopy.body as Buffer));
+  expect(pdfText(own.body as Buffer)).toContain("Total CAD 30.00");
+  // SPDF-02/04: another student, staff and signed-out callers learn nothing.
+  const outsider = await member();
+  for (const token of [
+    outsider.token,
+    await staff("reviewer"),
+    admin,
+    undefined,
+  ]) {
+    const [real, missing] = [
+      await download(pdfPath, token),
+      await download(missingPath, token),
+    ];
+    expect(real.status).not.toBe(200);
+    expect(missing.status).toBe(real.status);
+    // Signed out is sent to sign in; the others get the refusal page.
+    expect(real.headers["content-type"]).toMatch(/^text\/(html|plain)/);
+    expect(real.headers["content-disposition"]).toBeUndefined();
+    const body = (real.body as Buffer).toString("utf8");
+    expect(body).not.toContain("%PDF");
+    expect(body).toBe((missing.body as Buffer).toString("utf8"));
+  }
+  // The owner learns their own missing invoice is missing, nothing more.
+  expect((await download(missingPath, m.token)).status).toBe(404);
 });
 it("MAILPDF-01 the invoice email carries the invoice PDF with its number and total", async () => {
   const m = await accepted();

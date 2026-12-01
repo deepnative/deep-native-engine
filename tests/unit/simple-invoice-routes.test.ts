@@ -415,8 +415,13 @@ it("OFFPUR-02 opens a private printable invoice and original operation without a
     const r = await f.get(path);
     expect(r.status).toBe(200);
     expect(r.text).toContain("陳");
-    expect(r.text).toContain("Print command");
   }
+  // #878 SPDF-03: the student downloads a PDF; the administrator's page
+  // keeps its print hint beside its own Download PDF.
+  expect((await f.get(`${admin}/${id}`)).text).toContain("Print command");
+  expect((await f.get(`${base}/invoices/${id}`)).text).not.toContain(
+    "Print command",
+  );
   f.service.invoice.mockResolvedValueOnce(
     ready({ ...invoice, delivery: "sent" }),
   );
@@ -1946,9 +1951,11 @@ it("PAGE854-05 the student's invoice page is unchanged: no action bar, What's ne
   ])
     expect(member).not.toContain(gone);
   expect(member).toContain("<h1>Invoice</h1>");
+  // #878 SPDF-03: Download PDF replaces the print hint.
   expect(member).toContain(
-    '<aside class="invoice-controls"><p>Use your browser’s Print command to print this invoice or save it as a PDF.</p><p class="back-link">',
+    `<aside class="invoice-controls"><p class="invoice-download"><a class="button secondary" href="${base}/invoices/${id}/pdf" download>Download PDF</a></p><p class="back-link">`,
   );
+  expect(member).not.toContain("Print command");
 });
 it("LIST854-07 the status words read the same from a list row or a stored invoice", () => {
   // A stored invoice carries numbers and may have no refund field.
@@ -2068,16 +2075,70 @@ it("PDFDL-04 a refused, missing, malformed or unavailable PDF request returns th
   expect(f.service.invoice).not.toHaveBeenCalled();
   expect((await fixture(true).get(`${admin}/${id}/pdf`)).status).toBe(503);
 });
-it("PDFDL-01 the administrator's invoice offers Download PDF; the student's page keeps its print hint only", async () => {
+it("PDFDL-01 the administrator's invoice offers Download PDF from its own address", async () => {
   for (const value of [invoice, voidInvoice, paidInvoice]) {
     const html = await adminPage(value);
     expect(html).toContain(
       `</div><p class="invoice-download"><a class="button secondary" href="${admin}/${id}/pdf" download>Download PDF</a></p>`,
     );
+    expect(html).not.toContain(`${base}/invoices/${id}/pdf`);
   }
-  const member = (await fixture().get(`${base}/invoices/${id}`)).text;
-  expect(member).not.toContain("Download PDF");
-  expect(member).not.toContain("/pdf");
+});
+
+// #878 SPDF: the student downloads their own invoice as the same PDF.
+it("SPDF-01/03 the student's invoice offers Download PDF, and its address downloads the same PDF as the administrator's", async () => {
+  const f = fixture();
+  for (const value of [invoice, voidInvoice, paidInvoice]) {
+    f.service.invoice.mockResolvedValueOnce(ready(value));
+    const page = (await f.get(`${base}/invoices/${id}`)).text;
+    expect(page).toContain(
+      `<p class="invoice-download"><a class="button secondary" href="${base}/invoices/${id}/pdf" download>Download PDF</a></p>`,
+    );
+    expect(page).not.toContain(`${admin}/${id}/pdf`);
+  }
+  const download = (path: string) =>
+    withLoopback(f.app, (s) =>
+      request(s).get(path).buffer(true).parse(binaryBody),
+    );
+  const own = await download(`${base}/invoices/${id}/pdf`);
+  expect(own.status).toBe(200);
+  expect(own.headers["content-type"]).toBe("application/pdf");
+  expect(own.headers["content-disposition"]).toBe(
+    'attachment; filename="DN-invented.pdf"',
+  );
+  expect(own.headers["cache-control"]).toBe("no-store");
+  expect(own.headers["x-content-type-options"]).toBe("nosniff");
+  // The student's own read: never the administrator's.
+  expect(f.service.invoice).toHaveBeenLastCalledWith(token, id, false);
+  const staff = await download(`${admin}/${id}/pdf`);
+  expect(pdfText(own.body as Buffer)).toBe(pdfText(staff.body as Buffer));
+  expect(pdfText(own.body as Buffer)).toContain("Total CAD 11.00");
+});
+it("SPDF-02/04 a refused, missing, malformed or unavailable student PDF request returns the usual invoice error page and no PDF", async () => {
+  for (const [kind, status] of [
+    ["denied", 403],
+    ["not-found", 404],
+    ["unavailable", 503],
+  ] as const) {
+    const f = fixture();
+    f.service.invoice.mockResolvedValueOnce({ kind });
+    const res = await f.get(`${base}/invoices/${id}/pdf`);
+    expect(res.status).toBe(status);
+    expect(res.headers["content-type"]).toMatch(/^text\/html/);
+    expect(res.headers["content-disposition"]).toBeUndefined();
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.text).toContain("Invoice request not confirmed");
+    expect(f.service.invoice).toHaveBeenCalledWith(token, id, false);
+  }
+  const f = fixture();
+  expect((await f.get(`${base}/invoices/not-a-uuid/pdf`)).status).toBe(422);
+  expect((await f.get(`${base}/invoices/${id}/pdf?download=1`)).status).toBe(
+    403,
+  );
+  expect(f.service.invoice).not.toHaveBeenCalled();
+  expect((await fixture(true).get(`${base}/invoices/${id}/pdf`)).status).toBe(
+    503,
+  );
 });
 
 // #880 MAILPDF: the invoice email carries the Download PDF.

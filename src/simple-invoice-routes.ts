@@ -13,6 +13,7 @@ import {
 } from "./simple-invoice-values.ts";
 import {
   simpleInvoiceDocument,
+  downloadPdf,
   type SimpleInvoiceDocument,
 } from "./simple-invoice-views.ts";
 import {
@@ -508,7 +509,14 @@ export function mountSimpleInvoiceRoutes(
       const i = r.value;
       if (!admin)
         return res.send(
-          simpleInvoiceDocument(i.document, false, i.payments, i.service),
+          simpleInvoiceDocument(
+            i.document,
+            false,
+            i.payments,
+            i.service,
+            "",
+            `${memberPath}/invoices/${i.id}/pdf`,
+          ),
         );
       const anti = csrf(token(res), options.secret),
         // WALK-04: offer only what the store would accept.
@@ -617,7 +625,7 @@ export function mountSimpleInvoiceRoutes(
         // PAGE854-04: only what the page already loads; delivery has no date.
         timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li><li>${simulated ? "Delivery simulated; no email sent" : DELIVERY_EVENT[i.delivery]}</li>${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
       // #877 PDFDL-01: the same invoice as a server-built PDF.
-      const download = `<p class="invoice-download"><a class="button secondary" href="${adminPath}/${i.id}/pdf" download>Download PDF</a></p>`;
+      const download = downloadPdf(`${adminPath}/${i.id}/pdf`);
       const html = simpleInvoiceDocument(
         i.document,
         true,
@@ -634,25 +642,34 @@ export function mountSimpleInvoiceRoutes(
   // #877 PDFDL-01/04/05: an administrator downloads the invoice as a PDF.
   // The store refuses every other caller before looking the invoice up, so
   // they get one answer whether or not it exists. Never cached.
-  app.get(`${adminPath}/:id/pdf`, async (req, res) => {
-    if (!valid(req, res)) return;
-    if (!store) return error(res, "unavailable", undefined, true);
-    const invoiceId = req.params.id;
-    if (!invoiceUuid(invoiceId)) return error(res, "invalid", undefined, true);
-    const r = await store.invoice(token(res), invoiceId, true);
-    if (r.kind !== "ready") return error(res, r.kind, undefined, true);
-    const pdf = await invoicePdf(
-      r.value.document,
-      r.value.payments,
-      r.value.service,
-    );
-    return res
-      .set({
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${invoicePdfFilename(r.value.document.number)}"`,
-      })
-      .send(pdf);
-  });
+  // #878 SPDF-01/02/04: a student downloads the same PDF of their own
+  // invoice. The store reads only the caller's own invoices, so another
+  // student's invoice is "not found" exactly like a made-up one.
+  for (const admin of [false, true]) {
+    const path = admin
+      ? `${adminPath}/:id/pdf`
+      : `${memberPath}/invoices/:id/pdf`;
+    app.get(path, async (req, res) => {
+      if (!valid(req, res)) return;
+      if (!store) return error(res, "unavailable", undefined, admin);
+      const invoiceId = req.params.id;
+      if (!invoiceUuid(invoiceId))
+        return error(res, "invalid", undefined, admin);
+      const r = await store.invoice(token(res), invoiceId, admin);
+      if (r.kind !== "ready") return error(res, r.kind, undefined, admin);
+      const pdf = await invoicePdf(
+        r.value.document,
+        r.value.payments,
+        r.value.service,
+      );
+      return res
+        .set({
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${invoicePdfFilename(r.value.document.number)}"`,
+        })
+        .send(pdf);
+    });
+  }
   app.post(`${memberPath}/plans/:id/accept`, async (req, res) => {
     if (!valid(req, res, ["confirm", "name", "email", "company"])) return;
     if (!store) return error(res, "unavailable");

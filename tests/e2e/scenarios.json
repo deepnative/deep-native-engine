@@ -3108,6 +3108,15 @@
       "expected": "Staff sign-in is not offered, proving the hosted presentation; each administration page opens with its heading, fits the page width and never says Not offered on this site; the support desk lets the administrator answer, the member reads the reply, and the revoked grant refuses a fresh read",
       "issues": [874],
       "critical": false
+    },
+    {
+      "id": "L357",
+      "actor": "Owning student, unrelated student and current billing administrator",
+      "preconditions": "Isolated nonpayable invoice mode, published eligible exact course items and a private sample invoice; desktop/mobile Chromium",
+      "steps": "#878 SPDF-01/02/03: the student accepts a course proposal and opens their invoice, sees Download PDF in place of the print hint and downloads the PDF; the administrator downloads the same invoice's PDF; an unrelated student requests the owner's invoice PDF address and a made-up one",
+      "expected": "The student's PDF is named by the SAMPLE- number and reads exactly like the administrator's; the unrelated student gets the same not-found refusal page for the real and the made-up invoice, with no PDF",
+      "issues": [878],
+      "critical": false
     }
   ],
   "fullMvp": [
