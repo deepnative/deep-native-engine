@@ -94,7 +94,7 @@ Issued      Number       Student     For                   Amount   Balance  Sta
   and balance 0, including refunded; Void = voided.
 - Counts, Outstanding and the filtered list are computed in SQL across all
   invoices, not from the 100 rows the page loads, so they stay right as
-  invoices grow. The list itself keeps its 100-row limit per view.
+  invoices grow. The list shows 100 rows per page in each view; #871 adds Newer and Older invoices links with "Showing 101–200 of N", so every invoice can be reached.
 - The number links to the invoice; the separate "Open" link column goes.
 - "Prepare course billing" and "Recurring invoices" move into one closed
   `More actions` area below the table (no behaviour change).

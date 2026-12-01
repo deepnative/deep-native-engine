@@ -3081,6 +3081,15 @@
       "expected": "The page says the account was deleted and that payments, refunds and voids can still be recorded but it can't be emailed; What's next says it can't be emailed; no Send action; no sideways scroll; the payment is recorded and the invoice reads paid in full with the notice still shown",
       "issues": [875],
       "critical": false
+    },
+    {
+      "id": "L348",
+      "actor": "Student and platform administrator",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local staff entry, sample invoicing, an invented student's accepted sample invoice and 104 copies of it, port0 server; desktop/mobile Chromium",
+      "steps": "INVLIST-01 INVAGE-01: the student accepts a one-time course invoice; the administrator opens Invoices, then Older invoices, then Newer invoices",
+      "expected": "The first page lists 100 rows and says Showing 1–100 of 105; Outstanding is CAD 0.00 of real money with Samples, not money CAD 1050.00 on its own line; no sideways scroll; Older invoices lists the last 5, including the oldest copy, and says Showing 101–105 of 105; Newer invoices returns to the first 100",
+      "issues": [871],
+      "critical": false
     }
   ],
   "fullMvp": [

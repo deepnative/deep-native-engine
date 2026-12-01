@@ -270,7 +270,7 @@ it("OFFPUR-10 generates distinct due periods for a previously accepted monthly a
   // Historical accepted agreement is fixture data, not a claim of past browser execution.
   const anchor = (
     await pool.query<{ day: string }>(
-      "SELECT to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM-DD') AS day",
+      "SELECT to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM-DD') AS day",
     )
   ).rows[0]!.day;
   const planId = randomUUID();
@@ -452,7 +452,7 @@ it("OFFPUR-10 accepted recurring consent survives browser expiry and uses the ac
   ).rows[0]!.terms;
   const anchor = (
     await pool.query<{ day: string }>(
-      "SELECT to_char(date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 month','YYYY-MM-DD') AS day",
+      "SELECT to_char(date_trunc('month',toronto_today())-interval '1 month','YYYY-MM-DD') AS day",
     )
   ).rows[0]!.day;
   const planId = randomUUID();
@@ -958,6 +958,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
+    148,
   ]);
   const owner = await member();
   const profile = ready(
@@ -973,6 +974,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
+    148,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1311,4 +1313,111 @@ it("DELINV-01/02 a deleted student's kept invoice takes a payment, a refund and 
     100,
     "not_sent",
   ]);
+});
+// #871 (owner, 30 November 2026): Toronto dates, paging past 100, and an
+// Outstanding total its aging lines add up to.
+const torontoDay = async (offsetDays = 0) =>
+  (
+    await pool.query<{ day: string }>(
+      "SELECT to_char(toronto_today()+$1::integer,'YYYY-MM-DD') AS day",
+      [offsetDays],
+    )
+  ).rows[0]!.day;
+
+it("INVDATE-01 a coaching period ending today in Toronto can't be invoiced yet; one that ended yesterday can", async () => {
+  const source = (
+    await pool.query<{ src: string }>(
+      "SELECT prosrc AS src FROM pg_proc WHERE proname='require_ended_coaching_period'",
+    )
+  ).rows[0]!.src;
+  expect(source).toContain("m.period_end<toronto_today()");
+  // One student per period: a student's periods can't overlap.
+  const period = async (endOffset: number) => {
+    const m = await member(),
+      key = await torontoDay(endOffset - 13);
+    await pool.query(
+      "INSERT INTO coaching_months(owner_id,month,minutes,name,email,state,revision,submitted_revision,period_start,period_end) VALUES($1,$2::text,60,'Invented student','invented-student@example.invalid','submitted',1,1,$2::date,$3::date)",
+      [m.id, key, await torontoDay(endOffset)],
+    );
+    return () =>
+      pool.query(
+        `INSERT INTO simple_invoices(id,owner_id,cycle,document,sample,total_cents,coaching_month)
+         VALUES($1,$2,0,'{}'::jsonb,true,100,$3::text)`,
+        [randomUUID(), m.id, key],
+      );
+  };
+  await expect((await period(0))()).rejects.toThrow(
+    "A coaching period is invoiced only after it has ended",
+  );
+  await (
+    await period(-1)
+  )();
+});
+
+it("INVDATE-02 a monthly cycle starting tomorrow in Toronto isn't invoiced yet", async () => {
+  const m = await member();
+  const startsOn = (
+    await pool.query<{ day: string }>(
+      "SELECT to_char((toronto_today()+1)-interval '1 month','YYYY-MM-DD') AS day",
+    )
+  ).rows[0]!.day;
+  const terms = (
+    await pool.query<{ terms: Record<string, unknown> }>(
+      "SELECT terms FROM simple_invoice_plans WHERE id=$1",
+      [ready(await invoices.propose(admin, proposal(m.id, "monthly"))).planId],
+    )
+  ).rows[0]!.terms;
+  const planId = randomUUID();
+  await pool.query(
+    "INSERT INTO simple_invoice_plans(id,owner_id,workspace_id,terms,state,accepted_at,recipient_name,recipient_email,next_cycle) VALUES($1,$2,$2,$3,'active',clock_timestamp(),'Invented student','invented-student@example.invalid',1)",
+    [planId, m.id, JSON.stringify({ ...terms, startsOn })],
+  );
+  let created = ready(await invoices.generateScheduled()).created;
+  while (created) created = ready(await invoices.generateScheduled()).created;
+  expect(
+    (
+      await pool.query("SELECT 1 FROM simple_invoices WHERE plan_id=$1", [
+        planId,
+      ])
+    ).rowCount,
+  ).toBe(0);
+});
+
+it("INVLIST-01 an administrator reaches the 101st invoice and the 101st student", async () => {
+  const m = await member();
+  const first = await accepted();
+  await pool.query(
+    `INSERT INTO simple_invoices(id,owner_id,cycle,document,sample,total_cents,created_at)
+     SELECT gen_random_uuid(),$1,0,jsonb_set(document,'{number}',to_jsonb('SAMPLE-P'||n)),true,total_cents,created_at+n*interval '1 second'
+       FROM simple_invoices, generate_series(1,100) n WHERE id=$2`,
+    [m.id, first.invoiceId],
+  );
+  const one = ready(await invoices.adminOverview(admin, m.id, "all", 1));
+  const two = ready(await invoices.adminOverview(admin, m.id, "all", 2));
+  expect(one.summary.all).toBe(100);
+  expect(one.invoices).toHaveLength(100);
+  expect(two.invoices).toHaveLength(0);
+  const everyone = ready(await invoices.adminOverview(admin));
+  expect(everyone.invoices).toHaveLength(100);
+  expect(everyone.summary.all).toBeGreaterThan(100);
+  const rest = ready(await invoices.adminOverview(admin, undefined, "all", 2));
+  expect(rest.invoices.length).toBe(everyone.summary.all - 100);
+  expect(
+    new Set([...everyone.invoices, ...rest.invoices].map((i) => i.id)).size,
+  ).toBe(everyone.summary.all);
+  for (let n = 0; n < 101; n++) await member();
+  const students = ready(await invoices.adminOverview(admin)).members;
+  expect(students.length).toBeGreaterThan(101);
+});
+
+it("INVAGE-01 Outstanding counts the real money its aging lines add up to; samples are apart", async () => {
+  const configured = simpleInvoiceStore(pool, { ...settings, sample: false });
+  await accepted("one_time", configured);
+  await accepted();
+  const s = ready(await invoices.adminOverview(admin)).summary;
+  expect(s.outstandingCents).toBe(
+    s.notYetDueCents + s.overdue1to30Cents + s.overdueOver30Cents,
+  );
+  expect(s.outstandingCents).toBeGreaterThan(0);
+  expect(s.sampleOutstandingCents).toBeGreaterThan(0);
 });

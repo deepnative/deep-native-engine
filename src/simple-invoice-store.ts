@@ -112,6 +112,8 @@ const VIEW_SQL: Record<InvoiceView, string> = {
   paid: PAID_SQL,
   void: VOID_SQL,
 };
+/** #871 INVLIST-01: invoices listed per page. */
+export const INVOICE_PAGE = 100;
 /** #854: totals across every matching invoice, not only the listed 100. */
 export interface InvoiceSummary {
   outstandingCents: number;
@@ -121,7 +123,12 @@ export interface InvoiceSummary {
   paid: number;
   void: number;
   hoursToReview: number;
-  /** #856: overdue invoices, and unpaid real money by age. */
+  /**
+   * #856: overdue invoices, and unpaid real money by age. #871 INVAGE-01:
+   * Outstanding is that same real money, so its aging lines add up to it;
+   * unpaid samples are counted apart and are never money.
+   */
+  sampleOutstandingCents?: number;
   overdue: number;
   notYetDueCents: number;
   overdue1to30Cents: number;
@@ -516,7 +523,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
   ): Promise<InvoiceResult<{ created: number }>> {
     const candidates = (
       await tx.query<{ id: string; owner_id: string }>(
-        `SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=(clock_timestamp() AT TIME ZONE 'UTC')::date AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("b.owner_id")} ORDER BY b.owner_id,b.id LIMIT 50`,
+        `SELECT b.id,b.owner_id FROM simple_invoice_plans b JOIN principals p ON p.id=b.owner_id JOIN workspaces w ON w.id=b.workspace_id WHERE b.state='active' AND b.accepted_at IS NOT NULL AND b.recipient_name IS NOT NULL AND b.recipient_email IS NOT NULL AND b.terms->>'cadence'='monthly' AND b.next_cycle<=1200 AND ((b.terms->>'startsOn')::date+make_interval(months=>b.next_cycle))::date<=toronto_today() AND p.revoked_at IS NULL AND w.deleting_at IS NULL AND NOT ${archivedStudent("b.owner_id")} ORDER BY b.owner_id,b.id LIMIT 50`,
       )
     ).rows;
     let created = 0;
@@ -533,12 +540,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
       ).rows[0];
       if (!plan || plan.state !== "active" || plan.nextCycle > 1200) continue;
+      // #871 INVDATE-02: a cycle falls due on its first day in Toronto, the
+      // day the invoice is dated, so it is never dated before its period.
       const period = invoicePeriod(plan.terms.startsOn, plan.nextCycle),
-        today = (
-          await tx.query<{ today: string }>(
-            "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS today",
-          )
-        ).rows[0]!.today;
+        today = await torontoToday(tx);
       if (
         period.start > today ||
         !(await coursesEligible(tx, plan.ownerId, plan.terms, false))
@@ -1572,9 +1577,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
           return fail("conflict");
         // PERIOD832-03: a defined period is invoiced only after its last day.
+        // #871 INVDATE-01: in Toronto, as issuing from a draft decides it.
         if (
           input.month.length === 10 &&
-          entry.periodEnd >= (await coachingClock(tx)).date
+          entry.periodEnd >= (await torontoToday(tx))
         )
           return fail("invalid");
         const money = await coachingInvoiceMoney(tx, input, entry.snapshot);
@@ -1894,10 +1900,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
       token: string,
       ownerId?: string,
       view: InvoiceView = "all",
+      /** #871 INVLIST-01: which 100 invoices of the view, from 1. */
+      page = 1,
     ) {
       if (
         (ownerId !== undefined && !invoiceUuid(ownerId)) ||
-        !INVOICE_VIEWS.includes(view)
+        !INVOICE_VIEWS.includes(view) ||
+        !Number.isSafeInteger(page) ||
+        page < 1 ||
+        page > 100000
       )
         return fail("invalid");
       return run(token, true, async (tx) => {
@@ -1905,7 +1916,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         const members = (
           await tx.query<{ id: string; displayName: string | null }>(
             // #881: an archived student is offered no plan.
-            `SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")} AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.id LIMIT 100`,
+            // #871 INVLIST-01: every active student, by name.
+            `SELECT l.id,l.display_name AS "displayName" FROM learners l JOIN workspaces w ON w.owner_principal_id=l.id WHERE w.deleting_at IS NULL AND NOT ${archivedStudent("l.id")} AND ($1::uuid IS NULL OR l.id=$1) ORDER BY l.display_name NULLS LAST,l.id`,
             [ownerId ?? null],
           )
         ).rows;
@@ -1928,14 +1940,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                COALESCE((i.document->>'sample')::boolean,false) AS sample,
                i.document->>'dueOn' AS "dueOn",${OVERDUE_DAYS_SQL} AS "overdueDays"
              FROM simple_invoices i LEFT JOIN learners l ON l.id=i.owner_id
-             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${VIEW_SQL[view]} ORDER BY i.created_at DESC LIMIT 100`,
-            [ownerId ?? null],
+             WHERE ($1::uuid IS NULL OR i.owner_id=$1) AND ${VIEW_SQL[view]} ORDER BY i.created_at DESC,i.id DESC LIMIT ${INVOICE_PAGE} OFFSET $2`,
+            [ownerId ?? null, (page - 1) * INVOICE_PAGE],
           )
         ).rows;
         const summary = (
           await tx.query<InvoiceSummary>(
             `SELECT
-               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL}),0)::float8 AS "outstandingCents",
+               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND NOT i.sample),0)::float8 AS "outstandingCents",
+               COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND i.sample),0)::float8 AS "sampleOutstandingCents",
                count(*)::integer AS "all",
                count(*) FILTER (WHERE ${UNPAID_SQL})::integer AS unpaid,
                count(*) FILTER (WHERE ${NOT_SENT_SQL})::integer AS "notSent",
@@ -1958,7 +1971,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             periodEnd: string;
             displayName: string | null;
           }>(
-            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND NOT ${archivedStudent("owner_id")} AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id LIMIT 100`,
+            `SELECT owner_id AS "ownerId",month,to_char(period_start,'YYYY-MM-DD') AS "periodStart",to_char(period_end,'YYYY-MM-DD') AS "periodEnd",l.display_name AS "displayName" FROM coaching_months JOIN learners l ON l.id=owner_id WHERE state='submitted' AND NOT ${archivedStudent("owner_id")} AND ($1::uuid IS NULL OR owner_id=$1) ORDER BY period_start,owner_id,month`,
             [ownerId ?? null],
           )
         ).rows;

@@ -774,8 +774,11 @@ it("INVOICELIST-01 reads each issued invoice with who it is for, its money and i
   expect(sql).toContain(
     "COALESCE(l.display_name,i.document->>'billedTo') AS student",
   );
-  expect(sql).toContain("ORDER BY i.created_at DESC LIMIT 100");
-  expect(values).toEqual([null]);
+  // #871 INVLIST-01: 100 a page, in a stable order.
+  expect(sql).toContain(
+    "ORDER BY i.created_at DESC,i.id DESC LIMIT 100 OFFSET $2",
+  );
+  expect(values).toEqual([null, 0]);
   await f.service.adminOverview(admin, ownerId);
   expect(
     f.query.mock.calls.some(
@@ -1352,4 +1355,18 @@ it("DELINV-02 refuses to claim an email for an invoice whose account was deleted
       String(sql).startsWith("UPDATE simple_invoices SET delivery"),
     ),
   ).toBe(false);
+});
+it("INVLIST-01 reads the chosen page of invoices and refuses an impossible page", async () => {
+  const f = fixture();
+  expect((await f.service.adminOverview(admin, undefined, "all", 3)).kind).toBe(
+    "ready",
+  );
+  const [, values] = (f.query.mock.calls as [string, unknown[]][]).find(
+    ([sql]) => sql.startsWith("SELECT i.id,i.revision,i.delivery"),
+  )!;
+  expect(values).toEqual([null, 200]);
+  for (const page of [0, -1, 1.5, 100001])
+    expect(
+      (await f.service.adminOverview(admin, undefined, "all", page)).kind,
+    ).toBe("invalid");
 });

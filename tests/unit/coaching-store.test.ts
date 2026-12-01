@@ -1553,16 +1553,17 @@ it("PERIOD832-03 a defined period is invoiced only after its last day, and the i
   };
   const input = { ...action, month: "2026-10-19" };
   const issue = input;
-  for (const date of ["2026-10-20", "2026-11-01"])
+  // #871 INVDATE-01: decided by the Toronto date, as issuing from a draft is.
+  for (const today of ["2026-10-20", "2026-11-01"])
     expect(
       (
-        await fixture({ admin: true, entry, date }).service.issueCoaching(
+        await fixture({ admin: true, entry, today }).service.issueCoaching(
           token,
           issue,
         )
       ).kind,
     ).toBe("invalid");
-  const f = fixture({ admin: true, entry, date: "2026-11-02" });
+  const f = fixture({ admin: true, entry, today: "2026-11-02" });
   expect((await f.service.issueCoaching(token, issue)).kind).toBe("ready");
   const inserted = f.query.mock.calls.find(([q]) =>
     q.includes("INSERT INTO simple_invoices"),

@@ -92,6 +92,17 @@ Owner decision of 30 November 2026. When a student deletes their account, a conf
 
 Scenarios DELINV-01..03: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L347 (`tests/e2e/deleted-account-invoice.spec.ts`, desktop and Pixel 7). No migration.
 
+## Toronto dates, invoices past 100 and Outstanding totals — #871
+
+Owner decision of 30 November 2026.
+
+- A coaching billing period counts as ended by the Toronto date on every issue path (reviewed hours, issue from draft, and the database guard). Before, the reviewed path used the UTC date, so between 19:00 or 20:00 and midnight Toronto time it could invoice a period ending that day. Calendar-month keys are unchanged: once submitted, a month can be invoiced as before #832.
+- A monthly cycle falls due on its first day in Toronto, the date its invoice is printed with, so it is never dated before its period. Course and monthly invoices stay Net 15, with no terms choice.
+- **Invoices** lists 100 per page in each view, with **Newer invoices** / **Older invoices** and "Showing 101–200 of N". The student list in **Prepare course billing** and the **Awaiting review** list show every active student and every submitted period.
+- **Outstanding** is real money, so Not yet due, 1–30 days overdue and Over 30 days overdue add up to it. Unpaid samples show on a separate "Samples, not money" line.
+
+Scenarios INVDATE-01/02, INVLIST-01, INVAGE-01: `tests/unit/simple-invoice-store.test.ts`, `tests/unit/simple-invoice-routes.test.ts`, `tests/unit/coaching-store.test.ts`, `tests/integration/simple-invoices.test.ts` and browser journey L348 (`tests/e2e/invoice-list-paging.spec.ts`, desktop and Pixel 7). Migration 148.
+
 ## Administration link — #656
 
 The header and `/account` show **Administration** only to a verified owner: the existing approved-owner check, with a current account and workspace. An ended or expired administrator session keeps the link, so an owner can enter again. The link appears from the first page after email verification. It grants nothing: `/admin` and the console still authorize every request and still refuse everyone else. The check is one read-only query on signed-in pages. Signed-out visitors and static assets make no query, and a failed check hides the link while the page still renders. Tests: ADMINLINK-01/02/03 in `tests/unit/app.test.ts` and `tests/integration/administrator-entry.test.ts`, with browser coverage in L281 and L284.

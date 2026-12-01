@@ -645,7 +645,7 @@ it("HOUR08 #844 LINK-01 coaching invoice controls link an unpaid correction to t
 it("ADMINCON02 preserves exact learner selection and rejects forged selection queries", async () => {
   const f = fixture();
   expect((await f.get("/operator/invoices?ownerId=" + id)).status).toBe(200);
-  expect(f.service.adminOverview).toHaveBeenLastCalledWith(token, id, "all");
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(token, id, "all", 1);
   expect((await f.get("/operator/invoices?ownerId=wrong")).status).toBe(422);
   expect((await f.get("/operator/invoices?ownerId=a&ownerId=b")).status).toBe(
     422,
@@ -1002,6 +1002,7 @@ it("LIST854-02 status views name their counts and mark the one shown", async () 
       token,
       undefined,
       view,
+      1,
     );
     expect([...shown.matchAll(/aria-current="page">([^<]+)</g)]).toHaveLength(
       1,
@@ -1947,6 +1948,7 @@ it("TERMS856-23 the list shows the Due column, — for old invoices, and Overdue
     token,
     undefined,
     "overdue",
+    1,
   );
 });
 it("TERMS856-24 the invoice page shows the due date, and What's next says how long it is overdue", async () => {
@@ -2449,4 +2451,72 @@ it("DELINV-02 the send route refuses a deleted student's invoice before claiming
   );
   expect(f.service.claimEmail).not.toHaveBeenCalled();
   expect(f.sender.send).not.toHaveBeenCalled();
+});
+// #871: 100 invoices a page, and Outstanding counts the money its lines age.
+it("INVLIST-01 pages the invoice list 100 at a time within the chosen view and student", async () => {
+  const f = fixture();
+  const many = (all: number) =>
+    ready({
+      ...(listed([listRow]).value as object),
+      summary: { ...zero, all, unpaid: 250 },
+    });
+  f.service.adminOverview.mockResolvedValue(many(250));
+  const first = mainHtml((await f.get(admin)).text);
+  expect(first).toContain(
+    `<nav class="invoice-pages" aria-label="Invoice pages"><p>Showing 1–100 of 250</p> <a href="${admin}?page=2">Older invoices</a></nav>`,
+  );
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "all",
+    1,
+  );
+  const last = mainHtml((await f.get(`${admin}?page=3`)).text);
+  expect(last).toContain(
+    `<p>Showing 201–250 of 250</p><a href="${admin}?page=2">Newer invoices</a></nav>`,
+  );
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "all",
+    3,
+  );
+  const second = mainHtml(
+    (await f.get(`${admin}?ownerId=${id}&status=unpaid&page=2`)).text,
+  );
+  expect(second).toContain(
+    `<a href="${admin}?ownerId=${id}&amp;status=unpaid">Newer invoices</a> <a href="${admin}?ownerId=${id}&amp;status=unpaid&amp;page=3">Older invoices</a>`,
+  );
+  const beyond = mainHtml((await f.get(`${admin}?page=9`)).text);
+  expect(beyond).toContain(
+    `<p>No invoices on page 9</p><a href="${admin}?page=3">Newer invoices</a></nav>`,
+  );
+  f.service.adminOverview.mockResolvedValue(many(100));
+  expect(mainHtml((await f.get(admin)).text)).not.toContain("invoice-pages");
+  for (const bad of ["0", "-1", "x", "1234567", "01"])
+    expect((await f.get(`${admin}?page=${bad}`)).status).not.toBe(200);
+});
+it("INVAGE-01 Outstanding is real money, aged in its lines; unpaid samples are named apart", async () => {
+  const f = fixture();
+  f.service.adminOverview.mockResolvedValue(
+    ready({
+      ...(listed([listRow]).value as object),
+      summary: {
+        ...zero,
+        outstandingCents: 3000,
+        notYetDueCents: 1000,
+        overdue1to30Cents: 1500,
+        overdueOver30Cents: 500,
+        sampleOutstandingCents: 1100,
+      },
+    }),
+  );
+  const main = mainHtml((await f.get(admin)).text);
+  expect(main).toContain(
+    '<span>Outstanding</span> <strong>CAD 30.00</strong><span class="invoice-aging">Not yet due CAD 10.00</span><span class="invoice-aging">1–30 days overdue CAD 15.00</span><span class="invoice-aging">Over 30 days overdue CAD 5.00</span><span class="invoice-aging">Samples, not money CAD 11.00</span>',
+  );
+  f.service.adminOverview.mockResolvedValue(listed([listRow], zero));
+  expect(mainHtml((await f.get(admin)).text)).not.toContain(
+    "Samples, not money",
+  );
 });

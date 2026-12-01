@@ -17,7 +17,7 @@ the student to press Submit.
 1. **Due dates and payment terms.** Every new invoice carries payment terms
    and a due date, printed on the invoice the student sees.
 2. **Overdue and aging.** An invoice with a balance after its due date is
-   *Overdue*. The admin Invoices page shows it, and splits outstanding money
+   _Overdue_. The admin Invoices page shows it, and splits outstanding money
    by age.
 3. **Short sequential numbers.** New invoices are numbered INV-0001, INV-0002
    and so on.
@@ -56,7 +56,8 @@ the student to press Submit.
 ## Approaches considered
 
 **Numbers**
-- A. *Picked:* a gapless counter row, updated inside the issue transaction
+
+- A. _Picked:_ a gapless counter row, updated inside the issue transaction
   (`UPDATE … SET next = next + 1 RETURNING`). A rolled-back issue consumes no
   number.
 - B. A Postgres sequence. Simpler, but rollbacks and retries leave gaps.
@@ -65,14 +66,16 @@ the student to press Submit.
   they have already been sent.
 
 **Due date storage**
-- A. *Picked:* `terms` and `dueOn` stored in `document` (printed, immutable),
+
+- A. _Picked:_ `terms` and `dueOn` stored in `document` (printed, immutable),
   with overdue computed in SQL from `document->>'dueOn'`. One source of
   truth, and the data is small.
 - B. A separate `due_on` column. Faster to query, but it can drift from the
   printed document. Not needed at this size.
 
 **Issue from a draft**
-- A. *Picked (the owner chose this):* the administrator issues from the draft
+
+- A. _Picked (the owner chose this):_ the administrator issues from the draft
   with a required reason, recorded and shown to the student, in the same way
   as hour corrections (#832).
 - B. Keep student submission mandatory. Rejected by the owner.
@@ -86,7 +89,7 @@ the student to press Submit.
 - **Where terms are chosen:** a "Payment terms" select on each admin issue
   form (reviewed coaching month, issue from draft, coaching terms invoice).
 - **Recurring course-billing invoices:** these are issued automatically, so
-  there is no form and they use the default (Net 15). *Builder/owner call:*
+  there is no form and they use the default (Net 15). _Builder/owner call:_
   this does not change the price the student agreed to; it is only a due date.
 - **Stored fields:** `document.terms` and `document.dueOn` (YYYY-MM-DD),
   where `dueOn = issuedOn + days`.
@@ -100,7 +103,7 @@ the student to press Submit.
   `dueOn < toronto_today()`.
 - **Status badge:** "Overdue" (a new `.badge-overdue`, a warning colour that
   stays readable in dark mode) replaces "Unpaid" on overdue invoices.
-- **New view:** *Overdue*, with a count, placed after *Unpaid*. *Unpaid*
+- **New view:** _Overdue_, with a count, placed after _Unpaid_. _Unpaid_
   still includes overdue invoices.
 - **Summary card:** the Outstanding card gains three lines: "Not yet due",
   "1–30 days overdue" and "Over 30 days overdue". Old invoices with no due
@@ -113,11 +116,11 @@ the student to press Submit.
 ### 3. Short numbers
 
 - **Migration:** creates `simple_invoice_numbers(series text PRIMARY KEY,
-  next integer)` with two rows, `real` and `sample`.
+next integer)` with two rows, `real` and `sample`.
 - **Real invoices:** get `INV-0001` onward. The format pads to four digits
   and grows past 9999.
 - **Sample (not payable) invoices:** get `SAMPLE-0001` onward, so the real
-  sequence has no gaps. *My call.*
+  sequence has no gaps. _My call._
 - **Old invoices:** keep `DN-<uuid>`.
 - **Where the number comes from:** all three issue paths (course billing
   `issue()`, `issueCoaching`, `issueCoachingTerms`) take the number from the
@@ -146,7 +149,7 @@ the student to press Submit.
   - writes the `coaching_submissions` snapshot (as submit does, but with the
     admin as actor)
   - records the reason in a new table `coaching_admin_issues(owner_id, month,
-    revision, reason, actor_id, created_at)`
+revision, reason, actor_id, created_at)`
   - issues the invoice exactly as `issueCoaching` does
   - logs a `billing_change_events` entry `issued_from_draft`
 - **The student sees:** on their coaching page for that month, "Your
@@ -188,5 +191,6 @@ the student to press Submit.
    - The counter seed is idempotent (`ON CONFLICT DO NOTHING`).
    - The `billing_change_events` action CHECK is extended with
      `issued_from_draft`.
-   - Sample invoices are excluded from aging, as they already are from
-     Outstanding.
+   - Sample invoices are excluded from aging, and (#871 INVAGE-01) from
+     Outstanding too, so its lines add up to it; unpaid samples show on a
+     separate "Samples, not money" line.

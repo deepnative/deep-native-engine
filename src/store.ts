@@ -298,6 +298,7 @@ export async function migrate(pool: Pool) {
       "145-change-history-invoices-reasons.sql",
       "146-admin-plan-withdraw-cancel.sql",
       "147-payment-reversals.sql",
+      "148-toronto-period-ended.sql",
     ].map((name) =>
       readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
     ),

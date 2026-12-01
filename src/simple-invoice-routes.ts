@@ -17,6 +17,7 @@ import {
 } from "./simple-invoice-views.ts";
 import {
   INVOICE_VIEWS,
+  INVOICE_PAGE,
   type AdminInvoiceRow,
   type OpenPlan,
   type InvoicePlan,
@@ -392,13 +393,21 @@ export function mountSimpleInvoiceRoutes(
     );
   });
   app.get(adminPath, async (req, res) => {
-    if (!valid(req, res, [], ["ownerId", "prepared", "status", "ended"]))
+    if (
+      !valid(req, res, [], ["ownerId", "prepared", "status", "ended", "page"])
+    )
       return;
     const selected = req.query.ownerId,
       prepared = req.query.prepared,
       ended = req.query.ended,
-      status = req.query.status ?? "all";
+      status = req.query.status ?? "all",
+      // #871 INVLIST-01: which 100 invoices of the view.
+      pageText = req.query.page ?? "1",
+      pageNumber = /^[1-9]\d{0,5}$/.test(String(pageText))
+        ? Number(pageText)
+        : 0;
     if (
+      !pageNumber ||
       (selected !== undefined && !invoiceUuid(selected)) ||
       (prepared !== undefined &&
         (prepared !== "1" || selected === undefined)) ||
@@ -410,7 +419,7 @@ export function mountSimpleInvoiceRoutes(
       return error(res, "invalid", undefined, true);
     const view = status as InvoiceView;
     if (!store) return error(res, "unavailable", undefined, true);
-    const r = await store.adminOverview(token(res), selected, view);
+    const r = await store.adminOverview(token(res), selected, view, pageNumber);
     if (r.kind !== "ready") return error(res, r.kind, undefined, true);
     const anti = csrf(token(res), options.secret);
     const invoices = r.value.invoices.map(invoiceRow).join(""),
@@ -428,7 +437,24 @@ export function mountSimpleInvoiceRoutes(
       `<a href="${link}"><span>${name}</span> <strong>${value}</strong>${more}</a>`;
     // #856: the Outstanding card splits real money by how late it is.
     const aging = `<span class="invoice-aging">Not yet due ${cad(summary.notYetDueCents)}</span><span class="invoice-aging">1–30 days overdue ${cad(summary.overdue1to30Cents)}</span><span class="invoice-aging">Over 30 days overdue ${cad(summary.overdueOver30Cents)}</span>`;
-    const cards = `<section class="invoice-summary" aria-label="Summary">${card(href("unpaid"), "Outstanding", cad(summary.outstandingCents), aging)}${card(href("unpaid"), "Unpaid", String(summary.unpaid))}${card(href("not-sent"), "Not sent", String(summary.notSent))}${card("/operator#awaiting-review", "Hours to review", String(summary.hoursToReview))}</section>`;
+    // #871 INVAGE-01: Outstanding is real money, as its aging lines are.
+    const samples = summary.sampleOutstandingCents
+      ? `<span class="invoice-aging">Samples, not money ${cad(summary.sampleOutstandingCents)}</span>`
+      : "";
+    const cards = `<section class="invoice-summary" aria-label="Summary">${card(href("unpaid"), "Outstanding", cad(summary.outstandingCents), aging + samples)}${card(href("unpaid"), "Unpaid", String(summary.unpaid))}${card(href("not-sent"), "Not sent", String(summary.notSent))}${card("/operator#awaiting-review", "Hours to review", String(summary.hoursToReview))}</section>`;
+    // #871 INVLIST-01: 100 invoices a page, newest first, in the chosen view.
+    const listed = Number(summary[VIEW_NAMES[view][1]] ?? 0),
+      pageHref = (n: number) => {
+        const at = href(view);
+        return n === 1
+          ? at
+          : `${at}${at.includes("?") ? "&amp;" : "?"}page=${n}`;
+      },
+      first = (pageNumber - 1) * INVOICE_PAGE;
+    const pager =
+      listed > INVOICE_PAGE
+        ? `<nav class="invoice-pages" aria-label="Invoice pages"><p>${first < listed ? `Showing ${first + 1}–${Math.min(first + INVOICE_PAGE, listed)} of ${listed}` : `No invoices on page ${pageNumber}`}</p>${pageNumber > 1 ? `<a href="${pageHref(Math.min(pageNumber - 1, Math.ceil(listed / INVOICE_PAGE)))}">Newer invoices</a>` : ""}${first + INVOICE_PAGE < listed ? ` <a href="${pageHref(pageNumber + 1)}">Older invoices</a>` : ""}</nav>`
+        : "";
     const views = `<nav class="invoice-views" aria-label="Invoice views">${INVOICE_VIEWS.map((v) => `<a href="${href(v)}"${v === view ? ' aria-current="page"' : ""}>${VIEW_NAMES[v][0]} (${summary[VIEW_NAMES[v][1]]})</a>`).join("")}</nav>`;
     return res.send(
       page(
@@ -437,7 +463,7 @@ export function mountSimpleInvoiceRoutes(
           invoices
             ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Invoices"><table class="member-table stack-table invoice-list"><thead><tr><th scope="col">Issued</th><th scope="col">Number</th><th scope="col">Student</th><th scope="col">For</th><th scope="col">Due</th><th scope="col">Amount</th><th scope="col">Balance</th><th scope="col">Status</th></tr></thead><tbody>${invoices}</tbody></table></div>`
             : `<p role="status">${VIEW_NAMES[view][2]}</p>`
-        }<details class="admin-details"${selected ? " open" : ""}><summary>More actions</summary><section class="admin-section" aria-labelledby="prepare-billing"><h2 id="prepare-billing">Prepare course billing</h2><p>Prepare courses for a registered student. No invoice is issued until the student accepts the exact terms.</p><form method="post" action="${adminPath}/plans">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required>${r.value.members.map((m) => `<option value="${m.id}">${escape(m.displayName ?? "Name needed")}</option>`).join("")}</select><fieldset><legend>Courses</legend>${r.value.courses.map((c) => `<label class="check"><input type="checkbox" name="courses" value="${escape(JSON.stringify([c.id, c.version]))}"><span>${escape(c.title)} · ${escape(c.id)} version ${c.version}</span></label><label>Amount for ${escape(c.title)} (CAD)<input name="amount_${escape(c.id)}_${c.version}" inputmode="decimal" value="0.00"></label>`).join("")}</fieldset><label for="invoice-cadence">Billing</label><select id="invoice-cadence" name="cadence"><option value="one_time">One-time</option><option value="monthly">Recurring monthly</option></select><label>Starts on<input type="date" name="startsOn" required></label>${store.tax ? `<p>${escape(store.tax.label)} at ${taxRate(store.tax)} is added to each invoice from its course subtotal.</p>` : '<label>Configured tax amount per invoice (CAD)<input name="tax" inputmode="decimal" value="0.00" required></label>'}<button>Prepare course billing proposal</button></form></section>${openPlansSection(r.value.openPlans ?? [], anti)}<section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="${adminPath}/due">${hidden("csrf", anti)}<button class="secondary">Generate due recurring invoices</button></form></section></details></section>`,
+        }${pager}<details class="admin-details"${selected ? " open" : ""}><summary>More actions</summary><section class="admin-section" aria-labelledby="prepare-billing"><h2 id="prepare-billing">Prepare course billing</h2><p>Prepare courses for a registered student. No invoice is issued until the student accepts the exact terms.</p><form method="post" action="${adminPath}/plans">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}<label for="invoice-owner">Student</label><select id="invoice-owner" name="ownerId" required>${r.value.members.map((m) => `<option value="${m.id}">${escape(m.displayName ?? "Name needed")}</option>`).join("")}</select><fieldset><legend>Courses</legend>${r.value.courses.map((c) => `<label class="check"><input type="checkbox" name="courses" value="${escape(JSON.stringify([c.id, c.version]))}"><span>${escape(c.title)} · ${escape(c.id)} version ${c.version}</span></label><label>Amount for ${escape(c.title)} (CAD)<input name="amount_${escape(c.id)}_${c.version}" inputmode="decimal" value="0.00"></label>`).join("")}</fieldset><label for="invoice-cadence">Billing</label><select id="invoice-cadence" name="cadence"><option value="one_time">One-time</option><option value="monthly">Recurring monthly</option></select><label>Starts on<input type="date" name="startsOn" required></label>${store.tax ? `<p>${escape(store.tax.label)} at ${taxRate(store.tax)} is added to each invoice from its course subtotal.</p>` : '<label>Configured tax amount per invoice (CAD)<input name="tax" inputmode="decimal" value="0.00" required></label>'}<button>Prepare course billing proposal</button></form></section>${openPlansSection(r.value.openPlans ?? [], anti)}<section class="admin-section" aria-labelledby="recurring-invoices"><h2 id="recurring-invoices">Recurring invoices</h2><form method="post" action="${adminPath}/due">${hidden("csrf", anti)}<button class="secondary">Generate due recurring invoices</button></form></section></details></section>`,
       ),
     );
   });
