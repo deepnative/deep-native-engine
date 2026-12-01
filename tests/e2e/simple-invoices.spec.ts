@@ -9,6 +9,7 @@ import {
 import { openInvoicePanel } from "../support/invoice-panels.ts";
 import { pdfText } from "../support/pdf-text.ts";
 import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 // Staff credentials remain outside browser traces and captures.
 test.use({ trace: "off" });
 type Fixture = Awaited<ReturnType<typeof reviewedContentFixture>>;
@@ -366,6 +367,67 @@ test("[L268] private invoices deny outsiders and unpaid corrections retain the o
     await expect(
       member.getByRole("table", { name: "Included courses" }),
     ).toContainText("FND-001 version 2");
+  } finally {
+    await f.close();
+  }
+});
+
+test("[L357] a student downloads their own invoice as the same PDF the administrator gets, and no one else's", async ({
+  browser,
+}, info) => {
+  const f = await reviewedContentFixture(browser, info, {
+    sampleInvoices: true,
+  });
+  try {
+    const member = await f.member();
+    const { admin } = await offer(f, member);
+    const invoiceId = await accept(member);
+    // #878 SPDF-03: Download PDF replaces the print hint.
+    const controls = member.locator(".invoice-controls");
+    await expect(
+      controls.getByRole("link", { name: "Download PDF", exact: true }),
+    ).toBeVisible();
+    await expect(controls).not.toContainText("Print command");
+    await member.screenshot({
+      path: info.outputPath("student-invoice-download-pdf.png"),
+      fullPage: true,
+    });
+    // SPDF-01: the downloaded PDF is the administrator's, text for text.
+    const downloading = member.waitForEvent("download");
+    await controls
+      .getByRole("link", { name: "Download PDF", exact: true })
+      .click();
+    const pdf = await downloading;
+    expect(pdf.suggestedFilename()).toMatch(/^SAMPLE-\d{4,}\.pdf$/);
+    const own = pdfText(await readFile((await pdf.path())!));
+    for (const expected of [
+      "SAMPLE · NOT PAYABLE",
+      `Invoice ${pdf.suggestedFilename().slice(0, -4)}`,
+      "FND-001 version 2",
+      "Total CAD 30.00",
+    ])
+      expect(own).toContain(expected);
+    const staffCopy = await admin.page.request.get(
+      f.origin + "/operator/invoices/" + invoiceId + "/pdf",
+    );
+    expect(staffCopy.status()).toBe(200);
+    expect(pdfText(await staffCopy.body())).toBe(own);
+    // SPDF-02: another student gets the same refusal as for a made-up invoice.
+    const outsider = await f.member();
+    const pdfPath = "/account/purchases/invoices/" + invoiceId + "/pdf";
+    const refused = await outsider.request.get(f.origin + pdfPath);
+    const missing = await outsider.request.get(
+      f.origin + "/account/purchases/invoices/" + randomUUID() + "/pdf",
+    );
+    expect(refused.status()).toBe(404);
+    expect(missing.status()).toBe(404);
+    expect(refused.headers()["content-type"]).toMatch(/^text\/html/);
+    expect(refused.headers()["content-disposition"]).toBeUndefined();
+    expect(await refused.text()).toBe(await missing.text());
+    await outsider.goto(f.origin + pdfPath);
+    await expect(
+      outsider.getByRole("heading", { name: "Invoice request not confirmed" }),
+    ).toBeVisible();
   } finally {
     await f.close();
   }
