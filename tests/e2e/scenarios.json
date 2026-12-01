@@ -3045,6 +3045,15 @@
       "expected": "The coach-only account lands on /coach and reaches its own hours; the used and malformed links say Link unavailable and lead to the sign-in page; signed out, /coach answers 401 with Sign in to open Coaching and a working Sign in link; no sideways scroll",
       "issues": [874, 867],
       "critical": false
+    },
+    {
+      "id": "L354",
+      "actor": "Platform administrator and member",
+      "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, the hosted site's presentation on a port0 loopback server, sample invoicing, local support assignment, invented request and reply; desktop/mobile Chromium",
+      "steps": "HOSTEDADMIN-01/02: the administrator opens staff sign-in; links their verified email and enters administration; opens Invoices, Roles, History and Students from the Administration menu; a member sends a support request; the administrator answers it from the support desk, replies, and revokes the grant",
+      "expected": "Staff sign-in is not offered, proving the hosted presentation; each administration page opens with its heading, fits the page width and never says Not offered on this site; the support desk lets the administrator answer, the member reads the reply, and the revoked grant refuses a fresh read",
+      "issues": [874],
+      "critical": false
     }
   ],
   "fullMvp": [

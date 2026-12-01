@@ -8602,3 +8602,27 @@ it("STAFFHIDE-01/02 the hosted site offers no reviewer, operator, moderator or e
   expect(refused.text).toContain('href="/admin"');
   expect(refused.text).not.toContain('href="/staff/sign-in"');
 });
+it("#874 hostedPresentation gives a loopback test server the hosted site's hidden flows; without it loopback stays local", async () => {
+  const options = {
+    secret: "hosted-presentation-secret",
+    localStaffEntry: true,
+    supportRequests: disabledSupportRequestStore(),
+  };
+  const presented = await listenLoopback(
+    app(storage(), { ...options, origin, hostedPresentation: true } as never),
+  );
+  const plain = await listenLoopback(
+    app(storage(), { ...options, origin, hostedOrigin: origin } as never),
+  );
+  managedServers.push(presented, plain);
+  const shown = await request(presented)
+    .get("/staff/sign-in")
+    .set("Host", host)
+    .expect(404);
+  expect(shown.text).toContain("<h1>Not offered on this site</h1>");
+  // An http origin is never hosted, even when it names itself as hosted.
+  await request(plain)
+    .get("/staff/sign-in")
+    .set("Host", host)
+    .expect((r) => expect(r.text).not.toContain("Not offered on this site"));
+});

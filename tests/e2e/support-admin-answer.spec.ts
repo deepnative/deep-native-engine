@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { testPool } from "../support/database.ts";
@@ -11,6 +11,9 @@ import { administratorEntry } from "../../src/administrator-entry.ts";
 import { staffEntryStore } from "../../src/staff-entry.ts";
 import { supportRequestStore } from "../../src/support-requests.ts";
 import { supportAssignmentStore } from "../../src/support-assignment.ts";
+import { accountRoleAdmin } from "../../src/account-role-admin.ts";
+import { simpleInvoiceStore } from "../../src/simple-invoice-store.ts";
+import { expectReadableAtNarrowWidth } from "../support/narrow-readability.ts";
 
 // ADMSUP-01–04 (#39): on the hosted configuration an administrator who
 // entered through their verified account answers a member's support request.
@@ -18,7 +21,7 @@ import { supportAssignmentStore } from "../../src/support-assignment.ts";
 test.use({ trace: "off" });
 const control = testPool();
 let pool: Pool, name: string | undefined;
-// shi@deepnative.io holds the seeded admin role, so this file owns its database.
+// shi@ and tom@deepnative.io hold the seeded admin roles, so this file owns its database.
 // Setup runs in beforeAll, outside the journey's own time budget.
 test.beforeAll(async () => {
   name = "dne_test_" + randomBytes(16).toString("hex");
@@ -34,7 +37,7 @@ test.afterAll(async () => {
   await control.end();
 });
 
-async function boot(page: Page) {
+async function boot(page: Page, hosted = false) {
   const members = store(pool);
   let origin = "http://127.0.0.1:0",
     link = "";
@@ -59,6 +62,14 @@ async function boot(page: Page) {
       staffEntry: staffEntryStore(pool),
       supportRequests: supportRequestStore(pool),
       supportAssignment: supportAssignmentStore(pool),
+      roleAdmin: accountRoleAdmin(pool),
+      simpleInvoices: simpleInvoiceStore(pool, {
+        sample: true,
+        issuer: "Invented issuer",
+        instructions: "Sample not payable",
+      }),
+      // #874: the hosted site's presentation and hidden flows on loopback.
+      hostedPresentation: hosted,
     }),
   );
   const bound = server.address();
@@ -76,9 +87,9 @@ async function boot(page: Page) {
     origin,
     server,
     join,
-    async verifyAdmin() {
+    async verifyAdmin(address = "shi@deepnative.io") {
       await page.goto(origin + "/email/attach");
-      await page.getByLabel("Email address").fill("shi@deepnative.io");
+      await page.getByLabel("Email address").fill(address);
       await page
         .getByRole("button", { name: "Send verification link" })
         .click();
@@ -96,7 +107,56 @@ test("[L310] ADMSUP-01..04 an administrator answers a member's support request t
   page,
   browser,
 }) => {
-  const f = await boot(page);
+  await answerAndRevoke(page, browser, await boot(page));
+});
+
+// #874 HOSTEDADMIN-01/02: L310 passed while the hosted site hid the support
+// desk, because loopback http is never detected as hosted. This journey runs
+// the administrator's own pages with the hosted presentation.
+test("[L354] HOSTEDADMIN-01/02 on the hosted presentation an administrator enters, opens Students, Invoices, Roles and History, and answers a support request", async ({
+  page,
+  browser,
+}) => {
+  const f = await boot(page, true);
+  // HOSTEDADMIN-01: the hosted site really is presented: staff sign-in is off.
+  const off = await page.goto(f.origin + "/staff/sign-in");
+  expect(off!.status()).toBe(404);
+  await expect(
+    page.getByRole("heading", { name: "Not offered on this site" }),
+  ).toBeVisible();
+  // The other seeded owner: L310 already linked the first in this database.
+  await f.verifyAdmin("tom@deepnative.io");
+  await page.goto(f.origin + "/admin");
+  await page.getByRole("button", { name: "Enter administration" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Students", level: 1 }),
+  ).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "Administration" });
+  for (const [link, heading] of [
+    ["Invoices", "Invoices"],
+    ["Roles", "Roles"],
+    ["History", "Change history"],
+    ["Students", "Students"],
+  ] as const) {
+    await menu.getByRole("link", { name: link, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: heading, level: 1 }),
+    ).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(
+      "Not offered on this site",
+    );
+    await expectReadableAtNarrowWidth(page, `hosted ${heading}`);
+  }
+  // HOSTEDADMIN-02: the support desk works as in L310.
+  await answerAndRevoke(page, browser, f, true);
+});
+
+async function answerAndRevoke(
+  page: Page,
+  browser: Browser,
+  f: Awaited<ReturnType<typeof boot>>,
+  entered = false,
+) {
   const memberContext = await browser.newContext(),
     member = await memberContext.newPage();
   try {
@@ -123,12 +183,14 @@ test("[L310] ADMSUP-01..04 an administrator answers a member's support request t
     const requestId = new URL(member.url()).pathname.split("/").at(-1)!;
 
     // The administrator enters through their verified account and finds it.
-    await f.verifyAdmin();
-    await page.goto(f.origin + "/admin");
-    await page.getByRole("button", { name: "Enter administration" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Students", level: 1 }),
-    ).toBeVisible();
+    if (!entered) {
+      await f.verifyAdmin();
+      await page.goto(f.origin + "/admin");
+      await page.getByRole("button", { name: "Enter administration" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Students", level: 1 }),
+      ).toBeVisible();
+    }
     await page.goto(f.origin + "/staff");
     await page
       .getByRole("link", { name: "Support request assignments", exact: true })
@@ -217,4 +279,4 @@ test("[L310] ADMSUP-01..04 an administrator answers a member's support request t
     await memberContext.close();
     await closeLoopback(f.server);
   }
-});
+}
