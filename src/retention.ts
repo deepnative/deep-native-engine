@@ -1,5 +1,6 @@
-// #12 D08 owner decisions, 9 and 10 November 2026, for the demo only and not
-// legally reviewed. One place for the periods the account page, the response
+import { demoSiteOn } from "./hosting-presentation.ts";
+
+// #12 D08 owner decisions, 9 and 10 November 2026. One place for the periods the account page, the response
 // to a deletion and /terms all name, so they can't say different things.
 // See assets/docs/MEMBER-DELETION-RETENTION.md.
 
@@ -15,8 +16,12 @@ export function billingRetainedUntil(date: string) {
   const year = Number(date.slice(0, 4));
   return `Your issued invoices and their payment records are kept until December 31, ${year}, then removed automatically.`;
 }
-/** RETAIN-01: what such a kept invoice holds, and nothing more. */
-export const BILLING_RETAINED_FIELDS =
-  "They hold only what the invoice needs: its number and date, the issuer, the billing name, company and email, the items, amounts and tax, whether it was voided, and the payments and refunds recorded. Sample invoices are deleted with the account.";
+/**
+ * RETAIN-01: what such a kept invoice holds, and nothing more. #894 LAUNCH-15:
+ * only the demo site has sample invoices, so only it mentions them.
+ */
+export function billingRetainedFields(): string {
+  return `They hold only what the invoice needs: its number and date, the issuer, the billing name, company and email, the items, amounts and tax, whether it was voided, and the payments and refunds recorded.${demoSiteOn() ? " Sample invoices are deleted with the account." : ""}`;
+}
 /** RETAIN-02: the backup expiry. */
 export const BACKUP_RETENTION = `Copies in service backups are kept for up to ${BACKUP_RETENTION_DAYS} days, then they expire.`;
