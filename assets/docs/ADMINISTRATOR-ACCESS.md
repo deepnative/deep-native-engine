@@ -30,9 +30,9 @@ Local test/rehearsal setup explicitly models verified synthetic authority in new
 | ADMINONLY03 legacy/revoked/expired denial and serialization     | staff-entry unit, native administrator-entry, shared authorization regressions, browsers L270–L271 |
 | ADMINONLY04 retained learner identity/work and signout          | native administrator-entry, browsers L269/L271                                                     |
 | ADMINONLY05 unknown transaction outcome and deliberate recovery | entry/route unit tests, native administrator-entry, browser L272                                   |
-| ADMINEXP-03 stale form after the cookie expired names the cause | `tests/unit/app.test.ts`, browser L345                                                             |
-| ADMINEXP-04 the same on coaching, invoice and role forms        | `tests/unit/app.test.ts`, `tests/unit/coaching-routes.test.ts`, browser L345                       |
-| ADMINEXP-05 a student's stale form keeps the refresh message    | `tests/unit/app.test.ts`, browser L345                                                             |
-| ADMINEXP-06 Enter ends an expired session by itself             | `tests/unit/administrator-entry.test.ts`, native administrator-entry, browser L345                 |
+| ADMINEXP-03 stale form after the cookie expired names the cause | `tests/unit/app.test.ts`, browser L348                                                             |
+| ADMINEXP-04 the same on coaching, invoice and role forms        | `tests/unit/app.test.ts`, `tests/unit/coaching-routes.test.ts`, browser L348                       |
+| ADMINEXP-05 a student's stale form keeps the refresh message    | `tests/unit/app.test.ts`, browser L348                                                             |
+| ADMINEXP-06 Enter ends an expired session by itself             | `tests/unit/administrator-entry.test.ts`, native administrator-entry, browser L348                 |
 
 These are executable scenario mappings, not a claim that a particular revision has passed or deployed. Consult issue565's original verification and release evidence. Console570 and billing profiles571 are separate dependent features. Payable invoices, invoice email, payments, new providers and qualified/full-MVP acceptance remain outside this slice.

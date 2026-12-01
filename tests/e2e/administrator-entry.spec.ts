@@ -1391,7 +1391,7 @@ test("[L301] CHANGELOG-01/02/03/04 an administrator reads who changed roles and 
     await coachContext.close();
   }
 });
-test("[L345] ADMINEXP-03/04/05/06 a form left open after the administrator session ended says so, changes nothing, and Enter administration works straight away", async ({
+test("[L348] ADMINEXP-03/04/05/06 a form left open after the administrator session ended says so, changes nothing, and Enter administration works straight away", async ({
   page,
 }) => {
   const owner = await fixture(page);

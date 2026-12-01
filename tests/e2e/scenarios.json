@@ -3047,7 +3047,7 @@
       "critical": false
     },
     {
-      "id": "L345",
+      "id": "L348",
       "actor": "Platform administrator who is also a student",
       "preconditions": "Dedicated synthetic PostgreSQL database dropped afterwards, local owner entry, invented addresses, administrator session expired in the database, port0 server; desktop/mobile Chromium",
       "steps": "ADMINEXP-03/04/05/06: the owner enters administration and opens Roles; the session expires and they give a role from the open form; they follow Open Administration and choose Enter administration; they open Roles, the session expires and the browser drops the administration cookie, and they give a role again; then they submit their own billing details form with a stale form token",
