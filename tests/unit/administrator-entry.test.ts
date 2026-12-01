@@ -103,6 +103,20 @@ it("ADMINONLY02/03 denies malformed, unverified, missing and already-entered ide
   f.state.previous = true;
   f.query.mockClear();
   expect(await f.store.enter(token)).toEqual({ kind: "unended" });
+  // #861 ADMINEXP-06: only an expired earlier session for this sign-in is
+  // ended first, before the check for a running one.
+  const sql = f.query.mock.calls.map(([q]) => q);
+  const ended = sql.findIndex((q) =>
+    q.startsWith("UPDATE administrator_sessions"),
+  );
+  expect(ended).toBeGreaterThan(-1);
+  expect(ended).toBeLessThan(
+    sql.findIndex((q) => q.startsWith("SELECT 1 FROM administrator_sessions")),
+  );
+  expect(sql[ended]).toContain("a.member_id=$1 AND a.member_token_hash=$2");
+  expect(sql[ended]).toContain(
+    "(a.expires_at<=clock_timestamp() OR s.expires_at<=clock_timestamp())",
+  );
   expect(f.query.mock.calls.some(([sql]) => sql.startsWith("INSERT"))).toBe(
     false,
   );

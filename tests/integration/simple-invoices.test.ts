@@ -957,7 +957,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
-    133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
+    133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145,
   ]);
   const owner = await member();
   const profile = ready(
@@ -972,7 +972,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
-    133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
+    133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1118,6 +1118,30 @@ it("NOEMAIL-01/02/03 a coaching month with no invoice email is requested, issued
   expect(
     ready(await invoices.invoice(m.token, issued.invoiceId)).delivery,
   ).toBe("not_sent");
+});
+// #892 LAUNCH-07: after launch the site runs configured invoicing. A sample
+// invoice left from the demo site is never claimed for a real email.
+it("LAUNCH-07 a configured site never claims a demo-site sample invoice for email", async () => {
+  const m = await accepted();
+  const before = ready(await invoices.invoice(m.token, m.invoiceId));
+  expect(before.document.sample).toBe(true);
+  expect(
+    (before.document as { recipientEmail?: string }).recipientEmail,
+  ).toBeTruthy();
+  const launched = simpleInvoiceStore(pool, { ...settings, sample: false });
+  expect(launched.sample).toBe(false);
+  expect(
+    (
+      await launched.claimEmail(admin, {
+        invoiceId: m.invoiceId,
+        expectedRevision: before.revision,
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const after = ready(await invoices.invoice(m.token, m.invoiceId));
+  expect(after.delivery).toBe("not_sent");
+  expect(after.revision).toBe(before.revision);
 });
 it("TERMS856-08 recurring course-billing invoice gets a short number and net_15", async () => {
   const toronto = (

@@ -1,6 +1,6 @@
 import { portalActions } from "./backend-portal-presentation.ts";
 import { readableTime } from "./display-time.ts";
-import { hostingText } from "./hosting-presentation.ts";
+import { staffRecordsLabel } from "./hosting-presentation.ts";
 import type {
   InvoiceCashGroup,
   InvoiceFlag,
@@ -241,7 +241,7 @@ export function invoiceReconciliationPage(
     : '<p role="status">No invoices are flagged.</p>';
   return page(
     "Invoice and cash reconciliation",
-    `${menu}<article class="reading"><p class="eyebrow">ADMINISTRATOR · ${hostingText("PREVIEW RECORDS", "TEST DATA")} · NOT A LIVE FIGURE</p><h1>Invoice and cash reconciliation</h1><p>One read-only snapshot comparing each invoice with its recorded receipts and refunds. Sample and other invoices are shown apart and are never added together.</p><p>As of <time datetime="${escape(snapshot.asOf.toISOString())}">${readableTime(snapshot.asOf)}</time>. Late records can change these totals on a later read.</p>${snapshot.groups.map(groupSection).join("")}<section class="portal-card" data-manual-check><h2>Staff change history</h2><p>Each member's recorded receipts and refunds compared with staff change history. No member is named here.</p>${fields(
+    `${menu}<article class="reading"><p class="eyebrow">ADMINISTRATOR · ${staffRecordsLabel()} · NOT A LIVE FIGURE</p><h1>Invoice and cash reconciliation</h1><p>One read-only snapshot comparing each invoice with its recorded receipts and refunds. Sample and other invoices are shown apart and are never added together.</p><p>As of <time datetime="${escape(snapshot.asOf.toISOString())}">${readableTime(snapshot.asOf)}</time>. Late records can change these totals on a later read.</p>${snapshot.groups.map(groupSection).join("")}<section class="portal-card" data-manual-check><h2>Staff change history</h2><p>Each member's recorded receipts and refunds compared with staff change history. No member is named here.</p>${fields(
       [
         ["manual.compared", "Members compared", String(manual.comparedMembers)],
         [

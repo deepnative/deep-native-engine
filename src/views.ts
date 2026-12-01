@@ -16,6 +16,7 @@ import {
 import { isReviewedAssignment } from "./reviewed-assignments.ts";
 import { isReviewedFoundation } from "./foundation-pack.ts";
 import {
+  demoSiteOn,
   eventText,
   hostingText,
   memberContributionsOn,
@@ -374,13 +375,21 @@ function serviceStatusText({ kind, state }: AdapterReadiness) {
     ? "Settings are in place. The provider connection has not been verified."
     : "Turned off. This service is not connected here.";
 }
+/**
+ * LAUNCH-04 (#892): demo application mode means simulated services, not a demo
+ * site. Only the demo site says DEMO SITE.
+ */
+function siteLabel(mode: ApplicationMode): string {
+  if (mode === "demo" && !demoSiteOn()) return "SIMULATED SERVICES";
+  return `${escape(mode.toUpperCase())} SITE`;
+}
 export function readinessPage(
   mode: ApplicationMode,
   adapters: AdapterReadiness[],
 ) {
   return page(
     "Service status",
-    `<section class="error-page"><p class="eyebrow">${escape(mode.toUpperCase())} SITE</p><h1>Service status</h1><p class="lead">This page shows how this site connects to outside services. A simulated result never means a message was sent, a payment was taken, a file was uploaded or an outside provider was contacted.</p><ul>${adapters
+    `<section class="error-page"><p class="eyebrow">${siteLabel(mode)}</p><h1>Service status</h1><p class="lead">This page shows how this site connects to outside services. A simulated result never means a message was sent, a payment was taken, a file was uploaded or an outside provider was contacted.</p><ul>${adapters
       .map(
         (adapter) =>
           `<li><strong>${SERVICE_NAMES[adapter.kind]}</strong> · ${SERVICE_STATES[adapter.state]}<br><span>${escape(serviceStatusText(adapter))}</span></li>`,
@@ -1033,7 +1042,7 @@ function signupFields(
   const option = (value: string, label: string) =>
     `<option value="${value}"${country === value ? " selected" : ""}>${label}</option>`;
   // #12 D02: asked first, and checked before anything is looked up or saved.
-  const countries = `<label for="signup_country">Country where you live</label><select id="signup_country" name="signup_country" required aria-describedby="signup_country_rule"${invalid("signup_country")}>${option("", "Choose a country")}${CUSTOMER_COUNTRIES.map((item) => option(item.code, item.name)).join("")}${option("other", "Another country")}</select><p id="signup_country_rule" class="small">${escape(OPERATOR_STATEMENT)} <a href="/terms">Terms and privacy for this demo</a> (not legally reviewed).</p>`;
+  const countries = `<label for="signup_country">Country where you live</label><select id="signup_country" name="signup_country" required aria-describedby="signup_country_rule"${invalid("signup_country")}>${option("", "Choose a country")}${CUSTOMER_COUNTRIES.map((item) => option(item.code, item.name)).join("")}${option("other", "Another country")}</select><p id="signup_country_rule" class="small">${escape(OPERATOR_STATEMENT)} ${demoSiteOn() ? '<a href="/terms">Terms and privacy for this demo</a> (not legally reviewed).' : '<a href="/terms">Terms and privacy</a>.'}</p>`;
   return `<fieldset class="signup-fields"><legend>Create your account</legend><p class="small">Your email is your username. You are signed in as soon as you press Start my learning path, and you can sign in with your password from then on. We send a link to verify the email in the background.</p>${countries}<label for="signup_email">Email address</label><input id="signup_email" name="signup_email" type="email" autocomplete="username" maxlength="254" required value="${escape(email)}"${invalid("signup_email")}><label for="signup_password">Password</label><input id="signup_password" name="signup_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="signup_password_rule"${invalid("signup_password")}><p id="signup_password_rule" class="small">12 to 128 characters. A short phrase is easiest to remember.</p></fieldset>`;
 }
 export function welcome(

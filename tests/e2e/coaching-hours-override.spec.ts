@@ -155,7 +155,11 @@ test("[L338] OVR832-01/06/07/08 NOHOURS-05 TERMS856-40/45/47 an administrator ch
     // 8. #856 TERMS856-40/45/47: the student saves last month's hours but
     //    never requests the invoice. Once that month has ended, the
     //    administrator issues it from the draft with a reason the student sees.
+    //    #871: the coaching pages count months in UTC but a period ends in
+    //    Toronto, so on the 1st before 05:00 UTC last month hasn't ended yet.
+    //    Two months back has ended in both at any hour.
     await s.goto(f.origin + "/account/coaching");
+    await s.locator("nav.month-nav a").first().click();
     await s.locator("nav.month-nav a").first().click();
     const last = new URL(s.url()).searchParams.get("month")!;
     await s.getByLabel("Hours", { exact: true }).fill("2");

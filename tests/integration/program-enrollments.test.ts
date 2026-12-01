@@ -93,24 +93,14 @@ it("PROGRAM-02/03/05/ENR-02/05 admits once only after explicit confirmation and 
       .set("Cookie", `${COOKIE}=${token}`)
       .type("form")
       .send({ csrf: csrf(token, secret), ...fields });
+  // #872: no page opens the term any more; only an administrator's store
+  // command does.
   expect(
-    (
-      await post("/operator/programs/open", memberToken, {
-        confirm: "yes",
-        revision: "1",
-        digest: PROGRAM_DIGEST,
-      })
-    ).status,
-  ).toBe(403);
-  expect(
-    (
-      await post("/operator/programs/open", admin, {
-        confirm: "yes",
-        revision: "1",
-        digest: PROGRAM_DIGEST,
-      })
-    ).status,
-  ).toBe(303);
+    (await programs.change(memberToken, "open", 1, PROGRAM_DIGEST)).kind,
+  ).toBe("denied");
+  expect((await programs.change(admin, "open", 1, PROGRAM_DIGEST)).kind).toBe(
+    "ready",
+  );
   await members.save(memberToken, {
     revision: 0,
     instruction: "Invented first plan retained before enrollment",
@@ -247,15 +237,9 @@ it("PROGRAM-02/03/05/ENR-02/05 admits once only after explicit confirmation and 
         activity.contentId === newerLesson.id && activity.contentVersion === 3,
     ),
   ).toBe(false);
-  expect(
-    (
-      await post("/operator/programs/close", admin, {
-        confirm: "yes",
-        revision: "2",
-        digest: PROGRAM_DIGEST,
-      })
-    ).status,
-  ).toBe(303);
+  expect((await programs.change(admin, "close", 2, PROGRAM_DIGEST)).kind).toBe(
+    "ready",
+  );
   expect(
     (await post(`${PROGRAM_PATH}/enroll`, memberToken, fields)).status,
   ).toBe(303);

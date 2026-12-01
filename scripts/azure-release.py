@@ -49,14 +49,18 @@ CONFIG = {
     "DNE_LOCAL_SUPPORT_ASSIGNMENT": "enabled",
 }
 # Owner-authorized real invoicing (issue #624, 3 Nov 2026). Configured mode
-# issues payable CAD invoices with offline e-Transfer instructions; nothing
-# debits a card or bank account. Every release sets exactly these values.
-INVOICE = {"DNE_INVOICE_MODE": "sample"}
-# DEMOSITE-01 (#667, 4 Nov 2026): the owner turned the hosted engine into a visible
-# demo with test data only. Sample invoices are nonpayable and send no email.
-# The owner removed the site-wide banner on 30 Nov 2026 (#876) and kept demo mode.
+# issues payable CAD invoices from the Deep Native Inc. issuer record (HST 13%)
+# with offline e-Transfer or cheque instructions; nothing debits a card or bank
+# account. LAUNCH-01 (#892, 30 Nov 2026): the owner launched the hosted site, so
+# invoices are real again. Every release sets exactly these values.
+INVOICE = {"DNE_INVOICE_MODE": "configured", "DNE_INVOICE_CURRENCY": "CAD"}
+# DEMOSITE-01 (#667, 4 Nov 2026) made the hosted engine a visible demo. LAUNCH-01
+# (#892, 30 Nov 2026): the owner ended demo mode; the site is officially launched
+# for internal users. DNE_APP_MODE stays "demo" (no live AI provider, #783).
+# LAUNCH-12: the owner's launch cleanup (every account without the Admin role,
+# every sample invoice) runs once at start-up; later starts skip it.
 # Every release sets exactly these values.
-DEMO = {"DNE_DEMO_SITE": "enabled"}
+DEMO = {"DNE_DEMO_SITE": "disabled", "DNE_LAUNCH_CLEANUP": "892"}
 # CONTRIB-HOSTED-01 (#40, 4 Nov 2026): members may share an editorially accepted
 # contribution with signed-in members. The owner chose info@deepnative.io as the
 # contribution review contact on #97. Every release sets exactly these values.

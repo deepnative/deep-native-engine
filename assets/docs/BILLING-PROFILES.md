@@ -2,7 +2,7 @@
 
 Open **My account** and use **Billing details** to save a recipient name, an optional company and an optional invoice email; a blank email keeps the saved address or the verified sign-in email, and with neither the form asks for one. The old `/account/billing` address redirects there. These fields are private to the current member and never replace the verified sign-in email. No card, CVV, bank credential, payment preference machinery or provider is collected. Saving a profile creates no charge, enrollment or agreement, and remains available while invoicing is disabled.
 
-Course proposals suggest the saved recipient; the learner can edit it before explicitly accepting the displayed courses, published versions, CAD amounts, tax, one-time/monthly cadence and start date. Acceptance snapshots those submitted details through the existing invoice engine. Profile changes never rewrite accepted invoices, recurring agreement recipients or already saved/submitted coaching drafts. New coaching months suggest the same profile without changing a saved month. Payment, invoice and learning/access state remain separate; sample invoices are not payable and do not grant paid service.
+Course proposals suggest the saved recipient; the learner can edit it before explicitly accepting the displayed courses, published versions, CAD amounts, tax, one-time/monthly cadence and start date. Acceptance snapshots those submitted details through the existing invoice engine. Profile changes never rewrite accepted invoices, recurring agreement recipients or submitted coaching periods. A coaching period that is still a draft, or was returned for correction, shows the current billing details as its **Invoice to** and is saved and requested with them ([#864](https://github.com/deepnative/deep-native-engine/issues/864)); new coaching periods use them too. Payment, invoice and learning/access state remain separate; sample invoices are not payable and do not grant paid service.
 
 The **Reopen this proposal after sign-in** link remembers only a proposal UUID in an authenticated, HttpOnly,15-minute selection cookie. It exposes no proposal contents before account authorization. Existing registration and verified-email recovery return to that selection; account creation does not transfer another member’s proposal. Reopen the link after signing in when the cookie expires or another device is used, or inspect Courses and invoices from My account. Existing public program selection/confirmation remains unchanged.
 
@@ -39,6 +39,9 @@ Migration086 creates only the member-owned billing_profiles table with cascade e
 | PWEMAIL-01..04 capture at password sign-in (#801)                         | member-password-access unit (real DB); L285                                              |
 | SIGNEMAIL-01..05 readable verified email, capture, clearing, logs, export | member-email-access and billing-profile units; coaching-invoices PostgreSQL; L280        |
 | RECIPIENT-05 company on the invoice                                       | views, email, coaching-store and simple-invoice-store units; both PostgreSQL files; L280 |
+| RECIP-01 changed details reach a draft period and its request (#864)      | coaching route units; L344                                                               |
+| RECIP-02 the same for a period returned for correction                    | coaching route units; L344                                                               |
+| RECIP-03 a submitted or invoiced period keeps its recipient               | coaching route units; L344                                                               |
 
 ## Acceptance mapping
 

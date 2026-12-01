@@ -1170,23 +1170,38 @@ class AzureReleasePreservation(unittest.TestCase):
         app['properties']['template'] = r.prepare(app, 'a'*40, self.receipt())['properties']['template']
         return app
 
-    def test_azinv01_release_sets_owner_approved_demo_site_with_sample_invoices(self):
-        # DEMOSITE-01 (#667, 4 Nov 2026): the owner turned the hosted engine into a
-        # visible demo. Invoices are nonpayable samples and send no email.
+    def test_launch01_release_sets_launched_site_with_configured_cad_invoices(self):
+        # LAUNCH-01 (#892, owner 30 Nov 2026): the hosted site is officially launched.
+        # It is no longer the demo site, and invoices are real configured CAD invoices.
+        # DNE_APP_MODE stays demo: no live AI provider (#783), not a demo site.
         r = self.release()
-        self.assertEqual(r.INVOICE, {'DNE_INVOICE_MODE': 'sample'})
-        self.assertEqual(r.DEMO, {'DNE_DEMO_SITE': 'enabled'})
+        self.assertEqual(r.INVOICE, {'DNE_INVOICE_MODE': 'configured', 'DNE_INVOICE_CURRENCY': 'CAD'})
+        self.assertEqual(r.DEMO, {'DNE_DEMO_SITE': 'disabled', 'DNE_LAUNCH_CLEANUP': '892'})
         released = {**r.INVOICE, **r.DEMO}
         cutover = r.env_values(r.prepare(self.app(), 'a'*40, self.receipt())['properties']['template']['containers'][0])
         self.assertEqual({k: cutover[k] for k in released}, released)
         app = self.durable()
-        app['properties']['template']['containers'][0]['env'] = [v for v in app['properties']['template']['containers'][0]['env'] if not v['name'].startswith('DNE_INVOICE_') and v['name'] != 'DNE_DEMO_SITE']
+        app['properties']['template']['containers'][0]['env'] = [v for v in app['properties']['template']['containers'][0]['env'] if not v['name'].startswith('DNE_INVOICE_') and v['name'] not in r.DEMO]
         before = r.env_values(app['properties']['template']['containers'][0])
         after = r.env_values(r.prepare(app, 'b'*40)['properties']['template']['containers'][0])
         self.assertEqual({k: after[k] for k in released}, released)
         for key in ('DNE_RELEASE_REVISION', *released, *r.FEATURES): before.pop(key, None); after.pop(key)
         self.assertEqual(before, after, 'Invoice settings must not change any other app setting.')
         self.assertEqual(after['DNE_APP_MODE'], 'demo')
+
+    def test_launch12_hosted_runtime_accepts_the_launch_release_and_runs_the_cleanup(self):
+        # LAUNCH-12 (#892): the released app settings start the hosted app as the
+        # launched site, with the one-time launch cleanup switched on.
+        r = self.release()
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node is required by the application gate.')
+        script = ("import { config } from './src/config.ts';"
+                  "const s = config(process.env);"
+                  "process.stdout.write(JSON.stringify({hosted: Boolean(s.hosted), demoSite: s.demoSite, launchCleanup: s.launchCleanup}));")
+        env = {'PATH': os.environ['PATH'], **r.CONFIG, **r.INVOICE, **r.DEMO, **r.FEATURES}
+        result = subprocess.run([node, '--input-type=module', '-e', script], cwd=SOURCE, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        self.assertEqual(json.loads(result.stdout), {'hosted': True, 'demoSite': False, 'launchCleanup': True})
 
     def test_contrib01_release_enables_member_contribution_sharing(self):
         # CONTRIB-HOSTED-01 (#40, 4 Nov 2026): owner-chosen review contact on #97 lets
@@ -1238,8 +1253,9 @@ class AzureReleasePreservation(unittest.TestCase):
         names = [v['name'] for v in container['env']]
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual({k: r.env_values(container)[k] for k in r.INVOICE}, r.INVOICE)
-        # Earlier configured-invoice values do not linger in the demo release.
+        # Earlier invoice values do not linger: the issuer comes from its record.
         self.assertNotIn('DNE_INVOICE_ISSUER', names)
+        self.assertEqual(names.count('DNE_INVOICE_CURRENCY'), 1)
         proxy = r.prepare(app, 'b'*40)['properties']['template']['containers'][1]
         self.assertFalse(any(v['name'].startswith('DNE_INVOICE_') for v in proxy.get('env', [])))
 
@@ -1259,7 +1275,12 @@ class AzureReleasePreservation(unittest.TestCase):
         env = {'PATH': os.environ['PATH'], **r.INVOICE, **r.DEMO}
         result = subprocess.run([node, '--input-type=module', '-e', script], cwd=SOURCE, env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
-        self.assertTrue(json.loads(result.stdout)['sample'])
+        # LAUNCH-01: real Deep Native Inc. invoices, never samples.
+        settings = json.loads(result.stdout)
+        self.assertFalse(settings['sample'])
+        self.assertEqual(settings['issuer'], 'Deep Native Inc. · Ontario, Canada')
+        self.assertIn('713254472RT0001', json.dumps(settings))
+        self.assertIn('Pay by Interac e-Transfer to info@deepnative.io or by cheque to Deep Native Inc.', settings['instructions'])
 
     def test_hosted14_refuses_foreign_target_lost_certificate_and_concurrent_changes(self):
         r = self.release()

@@ -179,9 +179,10 @@ it("ROLEADMIN-03/04 removes roles but never the acting administrator's own admin
   const tom = await staff();
   const tomHash = hash("tom@deepnative.io"),
     shiHash = hash("shi@deepnative.io");
+  // LASTADMIN-01: Shi has not signed up, so Tom is the last administrator.
   expect(
     await admin.remove(tom.credential, { emailHash: tomHash, role: "admin" }),
-  ).toEqual({ kind: "self" });
+  ).toEqual({ kind: "last-administrator" });
   expect((await admin.roles(tom.credential)).kind).toBe("ready");
   // Removing one's own coach role is allowed.
   expect(
@@ -376,4 +377,119 @@ it("DEFCOACH-02/03/05 default coaches reach existing and new learners once", asy
   );
   const bo = await fixture("bo@example.test");
   expect(await coachesOf(bo.id)).toEqual([{ coach: shiHash, by: null }]);
+});
+
+it("LASTADMIN-01/04 counts only live accounts as administrators; a pending grant can be removed", async () => {
+  const tom = await staff();
+  const tomHash = hash("tom@deepnative.io"),
+    shiHash = hash("shi@deepnative.io"),
+    laterHash = hash("later@example.test");
+  expect(
+    await admin.grant(tom.credential, {
+      email: "later@example.test",
+      roles: ["admin"],
+    }),
+  ).toEqual({ kind: "ready" });
+  // Two pending Admin grants (Shi's and the later address) are not administrators.
+  expect(
+    await admin.remove(tom.credential, { emailHash: tomHash, role: "admin" }),
+  ).toEqual({ kind: "last-administrator" });
+  // LASTADMIN-04: the pending grant is listed with no account and can be removed.
+  const listed = await admin.roles(tom.credential);
+  expect(
+    listed.kind === "ready" &&
+      listed.value.holders.find((h) => h.emailHash === laterHash),
+  ).toMatchObject({ people: [], roles: ["admin"] });
+  expect(
+    await admin.remove(tom.credential, { emailHash: laterHash, role: "admin" }),
+  ).toEqual({ kind: "ready" });
+  // An account whose deletion has started is not an administrator either.
+  const shi = await fixture("shi@deepnative.io", "Invented Shi");
+  await pool.query(
+    "UPDATE workspaces SET deleting_at=clock_timestamp() WHERE owner_principal_id=$1",
+    [shi.id],
+  );
+  expect(
+    await admin.remove(tom.credential, { emailHash: tomHash, role: "admin" }),
+  ).toEqual({ kind: "last-administrator" });
+  await pool.query(
+    "UPDATE workspaces SET deleting_at=NULL WHERE owner_principal_id=$1",
+    [shi.id],
+  );
+  // With Shi signed up, Tom is not the last, but still keeps his own role.
+  expect(
+    await admin.remove(tom.credential, { emailHash: tomHash, role: "admin" }),
+  ).toEqual({ kind: "self" });
+  expect(
+    await admin.remove(tom.credential, { emailHash: shiHash, role: "admin" }),
+  ).toEqual({ kind: "ready" });
+  expect(await events()).toEqual([
+    { action: "granted", role: "admin" },
+    { action: "removed", role: "admin" },
+    { action: "removed", role: "admin" },
+  ]);
+});
+
+it("LASTADMIN-02 two administrators removing each other at once leave one", async () => {
+  const tom = await staff();
+  const shi = await staff("shi@deepnative.io", "Invented Shi");
+  const tomHash = hash("tom@deepnative.io"),
+    shiHash = hash("shi@deepnative.io");
+  // Hold the administrators lock so both removals start before either runs.
+  const holder = await pool.connect();
+  try {
+    await holder.query("BEGIN");
+    await holder.query(
+      "SELECT pg_advisory_xact_lock(hashtext('administrators'))",
+    );
+    const both = Promise.all([
+      admin.remove(tom.credential, { emailHash: shiHash, role: "admin" }),
+      admin.remove(shi.credential, { emailHash: tomHash, role: "admin" }),
+    ]);
+    for (let waiting = 0; waiting < 2;) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      waiting = (
+        await pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+        )
+      ).rows[0]!.n;
+    }
+    await holder.query("COMMIT");
+    const results = (await both).map((r) => r.kind).sort();
+    // The second removal finds its own administrator session ended.
+    expect(results).toEqual(["denied", "ready"]);
+  } finally {
+    holder.release();
+  }
+  expect(
+    (
+      await pool.query(
+        "SELECT email_hash FROM account_roles WHERE role='admin' AND email_hash=ANY($1)",
+        [[tomHash, shiHash]],
+      )
+    ).rowCount,
+  ).toBe(1);
+  expect(await events()).toEqual([{ action: "removed", role: "admin" }]);
+});
+
+it("LASTADMIN-03 looks up the accounts that use a typed email before an Admin grant", async () => {
+  const tom = await staff();
+  await fixture("ada@example.test", "Invented Ada");
+  expect(await admin.lookup(tom.credential, "  Ada@Example.test ")).toEqual({
+    kind: "ready",
+    value: { email: "ada@example.test", people: ["Invented Ada"] },
+  });
+  expect(await admin.lookup(tom.credential, "nobody@example.test")).toEqual({
+    kind: "ready",
+    value: { email: "nobody@example.test", people: [] },
+  });
+  expect(await admin.lookup(tom.credential, "not an email")).toEqual({
+    kind: "invalid",
+  });
+  const student = await fixture("member@example.test");
+  expect(await admin.lookup(student.token, "ada@example.test")).toEqual({
+    kind: "denied",
+  });
+  // Looking up changes nothing.
+  expect(await events()).toEqual([]);
 });

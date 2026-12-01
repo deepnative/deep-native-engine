@@ -703,7 +703,7 @@ it("HOUR05 stale draft saves and correction decisions recover from the current s
   ).toBe(409);
 });
 
-it("BILLPROFILE03 suggests the saved recipient only on a new member coaching month, never overwriting a retained draft", async () => {
+it("BILLPROFILE03 suggests the saved recipient on a new member coaching month; #864 RECIP-01 also on a retained draft", async () => {
   const f = fixture();
   f.profiles.suggest.mockResolvedValue(
     ready({
@@ -720,8 +720,9 @@ it("BILLPROFILE03 suggests the saved recipient only on a new member coaching mon
   );
   f.profiles.suggest.mockResolvedValueOnce({ kind: "unavailable" });
   expect((await f.get("/account/coaching")).status).toBe(503);
+  // #864 RECIP-01: saved billing details now replace a draft's recipient.
   f.service.coachingOverview.mockResolvedValue(ready(value));
-  expect((await f.get("/account/coaching")).text).not.toContain(
+  expect((await f.get("/account/coaching")).text).toContain(
     'value="Reusable &lt;recipient&gt;"',
   );
 });
@@ -986,9 +987,17 @@ it("RECIPIENT-01/02/03 a new month carries the member or saved recipient in the 
   expect(text).toContain(
     "Invoice to: <strong>Saved</strong> · Invented &lt;Co&gt; · saved@example.invalid.",
   );
-  // A retained draft with an email keeps its own company, even a blank one.
+  // #864 RECIP-01: a retained draft takes the saved company too.
   f.service.coachingOverview.mockResolvedValue(
     ready({ ...value, entry: { ...entry, company: "Draft Co" } }),
+  );
+  expect((await f.get("/account/coaching")).text).toContain(
+    '<input type="hidden" name="company" value="Invented &lt;Co&gt;">',
+  );
+  // With only a suggested sign-in email, a draft with an email keeps its own
+  // company, even a blank one.
+  f.profiles.suggest.mockResolvedValue(
+    ready({ name: "Signed in", email: "signin@example.invalid", revision: 0 }),
   );
   expect((await f.get("/account/coaching")).text).toContain(
     '<input type="hidden" name="company" value="Draft Co">',
@@ -1145,8 +1154,19 @@ it("NOEMAIL-01 the hours form has no recipient inputs, only one invoice-to line 
   // The suggestion is read even when a draft exists.
   expect(f.profiles.suggest).toHaveBeenCalledWith(token);
 });
-it("NOEMAIL-01 prefers the draft's email, then the saved recipient's, then a name with no email", async () => {
+it("NOEMAIL-01 prefers saved billing details, then the draft's email, then the suggested sign-in email, then a name with no email", async () => {
   const f = fixture();
+  // A suggestion from the sign-in email (no billing details saved yet,
+  // revision 0) leaves a draft's own email in place.
+  f.profiles.suggest.mockResolvedValue(
+    ready({ name: "Signed in", email: "signin@example.invalid", revision: 0 }),
+  );
+  let text = (await f.get("/account/coaching")).text;
+  expect(hiddenRecipient(text)).toEqual([
+    "Invented &lt;member&gt;",
+    "recipient@example.invalid",
+    "",
+  ]);
   f.profiles.suggest.mockResolvedValue(
     ready({
       name: "Saved <name>",
@@ -1155,12 +1175,12 @@ it("NOEMAIL-01 prefers the draft's email, then the saved recipient's, then a nam
       revision: 1,
     }),
   );
-  // A draft with an email wins over the saved recipient.
-  let text = (await f.get("/account/coaching")).text;
+  // #864 RECIP-01: saved billing details win over a draft's email.
+  text = (await f.get("/account/coaching")).text;
   expect(hiddenRecipient(text)).toEqual([
-    "Invented &lt;member&gt;",
-    "recipient@example.invalid",
-    "",
+    "Saved &lt;name&gt;",
+    "saved@example.invalid",
+    "Saved Co",
   ]);
   // A draft without an email takes the whole saved recipient.
   f.service.coachingOverview.mockResolvedValue(
@@ -1192,6 +1212,62 @@ it("NOEMAIL-01 prefers the draft's email, then the saved recipient's, then a nam
   expect(hiddenRecipient((await f.get("/account/coaching")).text)[0]).toBe(
     "Saved",
   );
+});
+it("RECIP-01/02/03 changed billing details reach a draft or a returned month, never a submitted or invoiced one", async () => {
+  const f = fixture();
+  f.profiles.suggest.mockResolvedValue(
+    ready({
+      name: "New <payer>",
+      email: "new@example.invalid",
+      company: "New Co",
+      revision: 2,
+    }),
+  );
+  // RECIP-01: the draft was saved for the old recipient.
+  let text = (await f.get("/account/coaching")).text;
+  expect(invoiceTo(text)).toContain(
+    "Invoice to: <strong>New &lt;payer&gt;</strong> · New Co · new@example.invalid.",
+  );
+  expect(text).not.toContain("recipient@example.invalid");
+  // Requesting sends the new recipient, so the saved draft is updated first.
+  expect(hiddenRecipient(text)).toEqual([
+    "New &lt;payer&gt;",
+    "new@example.invalid",
+    "New Co",
+  ]);
+  // RECIP-02: a month returned for correction is a draft again.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, entry: { ...entry, returnReason: "Correct <time>" } }),
+  );
+  text = (await f.get("/account/coaching")).text;
+  expect(text).toContain("Returned for correction");
+  expect(invoiceTo(text)).toContain(
+    "Invoice to: <strong>New &lt;payer&gt;</strong> · New Co · new@example.invalid.",
+  );
+  // RECIP-03: a submitted month keeps the recipient it was submitted with.
+  for (const state of ["submitted", "invoiced"]) {
+    f.service.coachingOverview.mockResolvedValue(
+      ready({
+        ...value,
+        entry: {
+          ...entry,
+          state,
+          revision: 2,
+          submittedRevision: 2,
+          snapshot,
+          invoiceId: state === "invoiced" ? id : null,
+        },
+      }),
+    );
+    // The student is offered no form that could change it; the
+    // administrator still reads the submitted recipient.
+    text = (await f.get("/account/coaching")).text;
+    expect(text).not.toContain('id="hours-form"');
+    expect(text).not.toContain("new@example.invalid");
+    expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
+      "<p>Invoice to: Invented &lt;member&gt; · recipient@example.invalid</p>",
+    );
+  }
 });
 it("NOEMAIL-01 falls back to the account name, then Student", async () => {
   const f = fixture();
@@ -2349,7 +2425,7 @@ it("ADMINEXP-02 says the administrator session ended when a coaching action is r
   });
   expect(r.status).toBe(403);
   expect(r.text).toContain(
-    'Your administrator session has ended or was not entered. Open <a href="/admin">Administration</a>, end the earlier session if it asks you to, then enter administration and try again.',
+    'Your administrator session has ended. Nothing was changed. An administrator session lasts up to eight hours, or until it is ended. Open <a href="/admin">Administration</a>, choose Enter administration, then open the page again and resubmit.',
   );
   expect(r.text).not.toContain("Check the period");
 });

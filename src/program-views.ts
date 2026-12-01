@@ -84,12 +84,4 @@ export function myCoursesPage(
     }${coaching}<p><a href="${PROGRAM_PATH}">${hostingText("Explore local foundation program", "Explore the foundation program")}</a> · <a href="/progress">Existing saved work and activity</a> · <a href="/account">My account</a> · <a href="/member/export">${privateRecordsLabel()}</a> · <a href="/learn">Continue learning</a></p></section>`,
   );
 }
-export function programAdminPage(item: ProgramOverview, csrf: string) {
-  const action = item.state === "not_open" ? "open" : "close";
-  const heading = hostingText("Local program inventory", "Program inventory");
-  return page(
-    heading,
-    `<section class="reading">${disclosure()}<h1>${heading}</h1><p>State: ${escape(item.state.replaceAll("_", " "))} · revision ${item.revision}. Current course availability: ${escape(item.availability.replaceAll("_", " "))}.</p><p>Opening requires ordinary editor import, distinct reviewer source/rights approval and editor publication of all six exact reviewed foundation versions. This operation does not publish content or provision teaching staff. Closure is terminal for this prototype.</p>${item.state !== "closed" ? `<form method="post" action="/operator/programs/${action}">${hidden("csrf", csrf)}${hidden("revision", item.revision)}${hidden("digest", item.digest)}${confirm(`${action === "open" ? "Open" : "Close"} this exact ${hostingText("local inventory", "inventory")} only.`)}<button type="submit">${action === "open" ? "Open" : "Close"} ${hostingText("local term", "this term")}</button></form>` : hostingText("<p>This local term is closed. No reopening is available.</p>", "<p>This term is closed. No reopening is available.</p>")}<p><a href="/operator/programs">Inspect current state after an uncertain response</a> · <a href="${PROGRAM_PATH}">Public program</a></p></section>`,
-  );
-}
 export const programConfirmationPath = PROGRAM_CONFIRM_PATH;
