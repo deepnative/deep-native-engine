@@ -358,6 +358,24 @@ it("RECON-07 late and out-of-order events are flagged and still counted", async 
   );
 });
 
+// #871/#892: "late" compares months in Toronto, as payments are dated. A
+// payment received on the last Toronto day of a month and recorded in the
+// first hours of the 1st UTC (still that day in Toronto) is not late.
+it("RECON-11 a payment recorded just after midnight UTC on the 1st, still the same day in Toronto, is not late", async () => {
+  const record = async (recordedAt: string) => {
+    const i = await issued();
+    await pool.query(
+      "INSERT INTO simple_invoice_payments(id,invoice_id,amount_cents,received_on,kind,evidence_reference,recorded_at) VALUES($1,$2,1,'2026-11-30','receipt','Invented stray',$3)",
+      [randomUUID(), i.invoiceId, recordedAt],
+    );
+    return (await flagsOf(i.invoiceId))?.flags ?? [];
+  };
+  // 03:00 UTC on 1 Dec is 22:00 on 30 Nov in Toronto.
+  expect(await record("2026-12-01T03:00:00Z")).not.toContain("late_recorded");
+  // 06:00 UTC on 1 Dec is 1 Dec in Toronto: a later month, so late.
+  expect(await record("2026-12-01T06:00:00Z")).toContain("late_recorded");
+});
+
 it("RECON-08 staff change history is compared per member without naming them", async () => {
   const agrees = await issued();
   await pay(agrees, 1000);
