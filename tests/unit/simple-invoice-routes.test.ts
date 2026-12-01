@@ -562,7 +562,8 @@ it("OFFPUR-02 offers no email action when invoice email is not configured", asyn
   expect(r.text).not.toContain(">Send invoice email</button>");
   // #854: What's next says so and opens the payment panel instead.
   expect(r.text).toContain(
-    "<p>Invoice email is not set up on this service; the student sees it under Invoices. Record a payment when it arrives.</p>",
+    // #910: and says to download the PDF and send it.
+    "<p>Download the PDF and send it to 陳 yourself. Record a payment when it arrives.</p>",
   );
   expect(r.text).toContain(">Record offline payment</button>");
 });
@@ -575,14 +576,16 @@ it("LAUNCH-06 a real invoice with email off says so, offers Download PDF and sen
   f.service.invoice.mockResolvedValueOnce(ready(real));
   const page = (await f.get(`${admin}/${id}`)).text;
   expect(page).toContain(
-    "<p>Invoice email is not set up on this service; the student sees it under Invoices. Record a payment when it arrives.</p>",
+    // #910: and says to download the PDF and send it.
+    "<p>Download the PDF and send it to 陳 yourself. Record a payment when it arrives.</p>",
   );
   expect(page).toContain(
     `<a class="button secondary" href="${admin}/${id}/pdf" download>Download PDF</a>`,
   );
   expect(page).not.toContain('href="#send"');
   expect(page).not.toMatch(/email sent|delivery simulated|simulate/i);
-  expect(page).toContain("<li>Not sent</li>");
+  // #910 NOEMAILUI-01: no delivery line while email is off.
+  expect(page).not.toContain("<li>Not sent</li>");
   const posted = await f.post(`${admin}/${id}/email`, { confirm: "send" });
   expect(posted.status).toBe(503);
   expect(f.service.claimEmail).not.toHaveBeenCalled();
@@ -652,7 +655,9 @@ it("NOEMAIL-03 an invoice with no email address offers no send form and says whe
     ready({ ...invoice, document: { ...doc, recipientEmail: "" } }),
   );
   const unconfigured = (await none.get(`${admin}/${id}`)).text;
-  expect(unconfigured).toContain("Invoice email is not set up on this service");
+  expect(unconfigured).toContain(
+    "Download the PDF and send it to 陳 yourself.",
+  );
   expect(unconfigured).not.toContain("No email on file");
   // A posted send the store refuses sends nothing.
   f.service.claimEmail.mockResolvedValueOnce({ kind: "invalid" });
@@ -1849,7 +1854,8 @@ it("PAGE854-03 What's next names the one usual next step and opens its panel", a
   expect(open(noEmail)).toEqual(["payment"]);
   const noSender = await adminPage(invoice, true);
   expect(next(noSender)).toContain(
-    "<p>Invoice email is not set up on this service; the student sees it under Invoices. Record a payment when it arrives.</p>",
+    // #910: and says to download the PDF and send it.
+    "<p>Download the PDF and send it to 陳 yourself. Record a payment when it arrives.</p>",
   );
   expect(open(noSender)).toEqual(["payment"]);
 });
@@ -2674,4 +2680,135 @@ it("STUDUE-01/03/04 the student's list names a sent invoice's due date and says 
     "Paid",
   ]);
   expect(items.join()).not.toMatch(/\d+ days?/);
+});
+
+// #910 (owner, 1 December 2026): while invoice email is not set up, the
+// administrator downloads the PDF and sends it; no page offers or reports
+// email delivery.
+it("NOEMAILUI-01 with no sender the invoice page has no Send, no delivery word or line, and says to download the PDF", async () => {
+  const real = { ...invoice, document: { ...doc, sample: false } };
+  const page = await adminPage(real, true);
+  expect(page).toContain(
+    '<p class="invoice-state"><span class="badge badge-unpaid">Unpaid</span></p>',
+  );
+  expect(page).not.toContain("invoice-delivery");
+  expect(page).not.toContain('href="#send"');
+  expect(page).not.toContain('id="send"');
+  expect(page).toContain("<ol><li>Issued 31 Oct 2026</li></ol>");
+  expect(page.match(/<section class="whats-next"[\s\S]*?<\/section>/)![0]).toBe(
+    `<section class="whats-next" aria-labelledby="whats-next"><h2 id="whats-next">What’s next</h2><p>Download the PDF and send it to 陳 yourself. Record a payment when it arrives.</p><a class="button secondary" href="/operator/invoices/${id}/pdf" download>Download PDF</a> <a class="button" href="#payment">Record payment</a></section>`,
+  );
+  expect(page).toContain(
+    '<section id="payment" class="action-panel suggested"',
+  );
+  for (const word of [
+    "Not sent",
+    "Sent by email",
+    "email is not set up",
+    "emailed",
+  ])
+    expect(page).not.toContain(word);
+  // A deleted student's kept invoice says nothing about email either.
+  const kept = await adminPage({ ...real, ownerId: null }, true);
+  expect(kept).toContain(
+    "The student's account was deleted. This invoice is kept for the tax record: payments, refunds and voids can still be recorded.</p>",
+  );
+  expect(kept).toContain(
+    "<p>Download the PDF and send it to 陳 yourself. Record a payment when it arrives.</p>",
+  );
+  expect(kept).not.toContain("emailed");
+  // A paid invoice has no delivery word and no download step.
+  const paid = await adminPage(paidInvoice, true);
+  expect(paid).not.toContain("invoice-delivery");
+  expect(paid).toContain("<p>Paid in full on 2 Nov 2026.</p></section>");
+});
+it("NOEMAILUI-02 with no sender the invoice list has no Not sent tab, card or row word; ?status=not-sent shows All", async () => {
+  const f = fixture(false, true);
+  f.service.adminOverview.mockResolvedValue(listed([listRow]));
+  const main = mainHtml((await f.get("/operator/invoices")).text);
+  expect(main).not.toContain("Not sent");
+  expect(main).not.toContain("not-sent");
+  expect(main).toContain(
+    '<a href="/operator/invoices?status=unpaid"><span>Unpaid</span> <strong>1</strong></a><a href="/operator#awaiting-review">',
+  );
+  expect(main).toContain(
+    '<nav class="invoice-views" aria-label="Invoice views"><a href="/operator/invoices" aria-current="page">All (3)</a><a href="/operator/invoices?status=unpaid">Unpaid (1)</a><a href="/operator/invoices?status=overdue">Overdue (1)</a><a href="/operator/invoices?status=paid">Paid (1)</a><a href="/operator/invoices?status=void">Void (1)</a></nav>',
+  );
+  expect(main).toContain(
+    '<div class="invoice-status"><span class="badge badge-unpaid">Unpaid</span></div>',
+  );
+  const direct = await f.get("/operator/invoices?status=not-sent");
+  expect(direct.status).toBe(200);
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "all",
+    1,
+  );
+  expect(mainHtml(direct.text)).toContain(
+    '<a href="/operator/invoices" aria-current="page">All (3)</a>',
+  );
+});
+// #910 (owner, 1 December 2026): with no invoice email the store counts an
+// unsent invoice as overdue from its due date; the pages show what it says.
+it("NOEMAILUI-05/06 with no sender an unsent invoice shows its due date and Overdue without a count; with a sender it shows neither", async () => {
+  const unsent = {
+    ...invoice,
+    document: { ...doc, sample: false, dueOn: "2026-11-15" },
+  };
+  const student = async (noSender: boolean, overdueDays: number | null) => {
+    const f = fixture(false, noSender);
+    f.service.overview.mockResolvedValue(
+      ready({
+        plans: [],
+        invoices: [
+          { ...unsent, overdueDays },
+          {
+            ...unsent,
+            overdueDays: null,
+            document: { ...unsent.document, dueOn: "2026-12-15" },
+          },
+        ],
+        today: "2026-11-27",
+        unavailable: {},
+      }),
+    );
+    return [
+      ...mainHtml((await f.get(base)).text).matchAll(
+        /<li><a [^>]+>([\s\S]*?)<\/li>/g,
+      ),
+    ].map((m) => m[1]!.replace(/<[^>]+>/g, "").split(" — ")[2]);
+  };
+  expect(await student(true, 12)).toEqual([
+    "Overdue · due 15 Nov 2026",
+    "Unpaid · due 15 Dec 2026",
+  ]);
+  // NOEMAILUI-06: with a sender an unsent invoice has no due date shown, and
+  // the store never calls it overdue.
+  expect(await student(false, null)).toEqual(["Unpaid", "Unpaid"]);
+  // The administrator's page and list read Overdue as for a sent invoice.
+  const page = await adminPage({ ...unsent, overdueDays: 12 }, true);
+  expect(page).toContain(
+    '<p class="invoice-state"><span class="badge badge-overdue">Overdue</span></p><p class="invoice-due">Due 15 Nov 2026</p>',
+  );
+  expect(page).toContain(
+    "<p>Overdue by 12 days. Record a payment when it arrives.</p>",
+  );
+  expect(page).not.toContain("Not sent");
+  const f = fixture(false, true);
+  f.service.adminOverview.mockResolvedValue(
+    listed([{ ...listRow, overdueDays: 12 }]),
+  );
+  const list = mainHtml(
+    (await f.get("/operator/invoices?status=overdue")).text,
+  );
+  expect(f.service.adminOverview).toHaveBeenLastCalledWith(
+    token,
+    undefined,
+    "overdue",
+    1,
+  );
+  expect(list).toContain(
+    '<div class="invoice-status"><span class="badge badge-overdue">Overdue</span> 12 days overdue</div>',
+  );
 });

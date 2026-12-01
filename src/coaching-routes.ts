@@ -164,6 +164,8 @@ function coachesDetails(
 function coursesDetails(
   chosen: NonNullable<AdministratorConsole["selected"]>,
   ownerId: string,
+  /** #910: invoice email is set up; otherwise invoices carry no Sent word. */
+  email = true,
 ) {
   const count = (n: number, one: string) =>
     n ? [`${n} ${one}${n === 1 ? "" : "s"}`] : [];
@@ -184,7 +186,7 @@ function coursesDetails(
       "Invoices",
       chosen.invoices.map(
         (i) =>
-          `<a href="/operator/invoices/${escape(i.id)}">${escape(shortInvoiceNumber(i.number))}</a> · ${money(Number(i.totalCents))} · ${i.delivery === "sent" ? "Sent" : "Not sent"}`,
+          `<a href="/operator/invoices/${escape(i.id)}">${escape(shortInvoiceNumber(i.number))}</a> · ${money(Number(i.totalCents))}${email ? ` · ${i.delivery === "sent" ? "Sent" : "Not sent"}` : ""}`,
       ),
     );
   const summary =
@@ -528,6 +530,8 @@ export function mountCoachingRoutes(
     agreedChanges?: CoachingAgreedChangesStore;
     /** #881: archive, unarchive and guarded delete of a student. */
     studentAccounts?: StudentAccounts;
+    /** #910: whether invoice email is set up; only its presence is read. */
+    invoiceSender?: unknown;
   },
   /** #850: the student's coaches and course records on their page. */
   student: {
@@ -621,7 +625,7 @@ export function mountCoachingRoutes(
     res.send(
       page(
         "Coaching hours by month",
-        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Coaching hours by month</h1><p>Choose a student to set an hourly rate or billing period, or to review submitted hours.</p>${coachingDashboardSection(students, adminPath, sort)}<section class="portal-card" aria-labelledby="awaiting-review"><h2 id="awaiting-review">Awaiting review</h2><ul class="portal-list">${result.value.coachingPending.map((m) => `<li><a href="${adminPath}/${m.ownerId}?month=${m.month}">${escape(m.displayName ?? "Name needed")} · ${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></li>`).join("") || "<li>No submitted hours await review.</li>"}</ul></section>${renewals}</section>`,
+        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Coaching hours by month</h1><p>Choose a student to set an hourly rate or billing period, or to review submitted hours.</p>${coachingDashboardSection(students, adminPath, sort, Boolean(options.invoiceSender))}<section class="portal-card" aria-labelledby="awaiting-review"><h2 id="awaiting-review">Awaiting review</h2><ul class="portal-list">${result.value.coachingPending.map((m) => `<li><a href="${adminPath}/${m.ownerId}?month=${m.month}">${escape(m.displayName ?? "Name needed")} · ${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></li>`).join("") || "<li>No submitted hours await review.</li>"}</ul></section>${renewals}</section>`,
       ),
     );
   });
@@ -892,7 +896,11 @@ export function mountCoachingRoutes(
           v.ownerId,
         );
         if (courses?.kind === "ready" && courses.value.selected)
-          side += coursesDetails(courses.value.selected, v.ownerId);
+          side += coursesDetails(
+            courses.value.selected,
+            v.ownerId,
+            Boolean(options.invoiceSender),
+          );
         // #881: archive, unarchive or delete, last in the side column.
         if (options.studentAccounts) {
           const status = await options.studentAccounts.status(

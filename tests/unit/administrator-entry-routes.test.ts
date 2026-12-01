@@ -54,6 +54,8 @@ function fixture(
     missing?: boolean;
     billing?: boolean;
     missingConsole?: boolean;
+    /** #910: invoice email is not set up. */
+    noSender?: boolean;
   } = {},
 ) {
   const state: {
@@ -99,6 +101,7 @@ function fixture(
       localStaffEntry: !options.disabled,
       mode: options.live ? "live" : "local",
       simpleInvoices: options.billing ? {} : undefined,
+      invoiceSender: options.noSender ? undefined : { send: async () => {} },
     },
   );
   return { app, state, fn };
@@ -1397,4 +1400,56 @@ it("STAFFHIDE-05 the hosted work-waiting card lists only support requests", () =
   const local = workWaitingCard(invented, all);
   for (const key of ["support", "feedback", "workflow", "contributions"])
     expect(local).toContain(`data-work-queue="${key}"`);
+});
+// #910 NOEMAILUI-03: while invoice email is not set up, a student's invoices
+// list without a Sent / Not sent word.
+it("NOEMAILUI-03 with no sender the student page lists invoices without delivery words", async () => {
+  const f = fixture({ noSender: true }),
+    id = "11111111-1111-4111-8111-111111111111",
+    member = {
+      id,
+      displayName: "Invented member",
+      background: "",
+      goal: "",
+      joined,
+    };
+  f.state.directory = {
+    kind: "ready",
+    value: {
+      members: [member],
+      courses: [],
+      ...listing,
+      selected: {
+        member,
+        enrollments: [],
+        plans: [],
+        invoices: [
+          {
+            id,
+            number: "DN-2026-0001",
+            totalCents: "1200",
+            delivery: "not_sent",
+          },
+          { id, number: "DN-2026-0002", totalCents: "5000", delivery: "sent" },
+        ],
+      },
+    },
+  } as AdministratorConsoleResult;
+  const main = mainHtml(
+    (
+      await (
+        await http(f.app)
+      )
+        .get("/operator?ownerId=" + id)
+        .set("Cookie", `dne_staff=${credential}`)
+    ).text,
+  );
+  expect(main).toContain(
+    `<a href="/operator/invoices/${id}">DN-2026-0001</a> · CAD 12.00</li>`,
+  );
+  expect(main).toContain(
+    `<a href="/operator/invoices/${id}">DN-2026-0002</a> · CAD 50.00</li>`,
+  );
+  expect(main).not.toContain("Sent");
+  expect(main).not.toContain("Not sent");
 });
