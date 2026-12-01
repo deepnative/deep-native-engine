@@ -12,6 +12,7 @@ import {
 } from "./invoice-selection.ts";
 import type { BillingProfileStore } from "./billing-profile.ts";
 import { mountCoachingRoutes } from "./coaching-routes.ts";
+import { mountCoachingAttention } from "./coaching-attention.ts";
 import { mountAccountViews } from "./account-view-routes.ts";
 import { mountCoachView } from "./coach-view-routes.ts";
 import type { MemberSharing } from "./member-sharing.ts";
@@ -693,6 +694,8 @@ export function app(
     options,
     mode,
   );
+  // #865 STUNOTE-01: the student's Coaching link shows periods needing them.
+  mountCoachingAttention(app, options.simpleInvoices);
   // Signup and password sign-in spend scrypt and email for anyone; bound them
   // per visitor and for the whole service before doing that work (#728).
   const anonymousRefusal = async (
@@ -6226,9 +6229,10 @@ export function app(
           errorPage(
             "Confirm before deleting",
             hostingText(
-              "Check the confirmation box on your learning path before deleting this preview.",
-              "Check the confirmation box on your learning path before deleting your account.",
+              "Check the confirmation box under Your data on My account before deleting this preview.",
+              "Check the confirmation box under Your data on My account before deleting your account.",
             ),
+            { href: "/account#your-data", label: "Return to My account" },
           ),
         );
       return;
