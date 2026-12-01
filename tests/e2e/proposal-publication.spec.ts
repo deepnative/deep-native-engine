@@ -371,10 +371,14 @@ test("[L228] quarantine, account erasure and current staff authority prevent fut
     ).toBe(403);
     await a.owner.goto(running.origin + "/account");
     await a.owner
-      .getByLabel("Delete my local preview and all its saved work.")
-      .check();
+      .getByRole("link", { name: "Delete this preview", exact: true })
+      .click();
+    await a.owner.getByLabel("Type DELETE to confirm").fill("DELETE");
     await a.owner
-      .getByRole("button", { name: "Delete this preview", exact: true })
+      .getByRole("button", {
+        name: "Permanently delete this preview",
+        exact: true,
+      })
       .click();
     expect(
       (

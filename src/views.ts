@@ -141,8 +141,37 @@ export function deletionKept() {
 function deletionSummary() {
   return `<p>This cannot be undone. Issued invoices stay for ${BILLING_RETENTION_YEARS} years for tax records, and backup copies for up to ${BACKUP_RETENTION_DAYS} days.</p><details class="deletion-details"><summary>What stays after deletion</summary>${deletionKept()}</details>`;
 }
-function deleteAccountForm(csrf: string) {
-  return `<form class="delete-form" method="post" action="/delete">${hidden(csrf)}<label class="check"><input type="checkbox" name="confirm" value="yes" required><span>${hostingText("Delete my local preview and all its saved work.", "Delete my account and all its saved work.")}</span></label><button class="secondary" type="submit">${hostingText("Delete this preview", "Delete my account")}</button></form>`;
+// #911 (owner, 1 December 2026): My account only links to the confirmation
+// page; nothing is deleted until DELETE is typed there.
+function deleteAccountLink() {
+  return `<a class="button secondary" href="/account/delete">${hostingText("Delete this preview", "Delete my account")}</a>`;
+}
+/** #911 DELCONF-03: the word typed to confirm, case-sensitive, trimmed. */
+export const DELETE_CONFIRMATION = "DELETE";
+export function deleteConfirmed(value: unknown) {
+  return typeof value === "string" && value.trim() === DELETE_CONFIRMATION;
+}
+/**
+ * #911 DELCONF-01..05: the separate confirmation page. `unpaid` is the number
+ * of the student's unpaid issued invoices, or null when it couldn't be read.
+ */
+export function deleteAccountPage(
+  csrf: string,
+  unpaid: number | null,
+  error = false,
+) {
+  const heading = hostingText("Delete this preview?", "Delete your account?");
+  const warning =
+    unpaid === null
+      ? `<div class="notice delete-unpaid" role="note"><p>If you have unpaid invoices, deleting does not cancel them: they stay owing and are kept. Contact <a href="mailto:${SERVICE_CONTACT}">${SERVICE_CONTACT}</a> about paying them.</p></div>`
+      : unpaid > 0
+        ? `<div class="notice delete-unpaid" role="note"><h2>You have ${unpaid === 1 ? "an unpaid invoice" : `${unpaid} unpaid invoices`}</h2><p>Deleting your account does not cancel ${unpaid === 1 ? "it" : "them"}: ${unpaid === 1 ? "it stays owing and is" : "they stay owing and are"} kept. Contact <a href="mailto:${SERVICE_CONTACT}">${SERVICE_CONTACT}</a> about paying ${unpaid === 1 ? "it" : "them"}.</p></div>`
+        : "";
+  const message = `Type ${DELETE_CONFIRMATION} in capital letters to delete ${hostingText("this preview", "your account")}. Nothing was deleted.`;
+  return page(
+    error ? "Error in your delete confirmation" : heading,
+    `<section class="delete-account-page"><h1>${heading}</h1>${error ? `<div class="notice" role="alert"><p><a href="#delete_confirm">${message}</a></p></div>` : ""}<p class="lead">This cannot be undone.</p>${warning}<h2>What is deleted</h2><ul><li>Your profile and billing details</li><li>Your saved work, files and sharing choices</li><li>Your coaching hours and drafts</li></ul><p>You are signed out on every browser.</p><h2>What is kept</h2><ul><li>Issued invoices, for ${BILLING_RETENTION_YEARS} years for tax records, no longer linked to your account</li><li>Backup copies, for up to ${BACKUP_RETENTION_DAYS} days, then they expire</li></ul><details class="deletion-details"><summary>Everything that is kept</summary>${deletionKept()}</details><form class="delete-confirm-form" method="post" action="/delete">${hidden(csrf)}<label for="delete_confirm">Type ${DELETE_CONFIRMATION} to confirm</label><input type="text" id="delete_confirm" name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="delete_confirm_help${error ? " delete_confirm_error" : ""}"${error ? ' aria-invalid="true"' : ""}><p id="delete_confirm_help" class="small">In capital letters.</p>${error ? `<p id="delete_confirm_error" class="field-error">${message}</p>` : ""}<div class="actions"><button class="button-danger" type="submit">${hostingText("Permanently delete this preview", "Permanently delete my account")}</button><a class="button secondary" href="/account#your-data">${hostingText("Keep this preview", "Keep my account")}</a></div></form></section>`,
+  );
 }
 function landingNotice(notice?: LandingNotice) {
   if (notice === "deleted" || notice?.startsWith("deleted-until-"))
@@ -1164,7 +1193,7 @@ export function accountPage(
   const { billing, profileState } = extra;
   return page(
     profileState ? "Error in your profile" : "My account",
-    `<div class="account-page"><div class="account-intro"><h1>My account</h1>${learner.displayName ? `<p class="member-display-name">${escape(learner.displayName)}</p>` : '<p role="status"><a href="#display_name">Add your display name</a> so administrators can recognize your account.</p>'}<p class="small">Student reference: <code>${escape(learner.id)}</code>. Give this to support when arranging courses.</p>${administrationLink('<p class="account-inline-links"><a href="/admin">Administration</a></p>')}</div>${recovery}<section class="profile-form" id="profile"><h2>Your learning profile</h2><form method="post" action="/profile">${hidden(csrf)}${profileState ? profileErrorSummary(profileState) : ""}${profileFields(learner, profileState?.attempted, profileState?.errors)}<button type="submit">Save my profile</button></form></section>${billing ? billingSection(billing, csrf) : ""}${sharingPage ? '<section class="account-sharing"><p><a href="/account/sharing">Who can see my work</a></p></section>' : ""}<section class="account-data" id="your-data"><h2>Your data</h2><p><a class="button secondary" href="/member/export">${privateRecordsLabel()}</a></p><div class="account-delete"><h3>Delete your account</h3>${deletionSummary()}${deleteAccountForm(csrf)}</div></section></div>`,
+    `<div class="account-page"><div class="account-intro"><h1>My account</h1>${learner.displayName ? `<p class="member-display-name">${escape(learner.displayName)}</p>` : '<p role="status"><a href="#display_name">Add your display name</a> so administrators can recognize your account.</p>'}<p class="small">Student reference: <code>${escape(learner.id)}</code>. Give this to support when arranging courses.</p>${administrationLink('<p class="account-inline-links"><a href="/admin">Administration</a></p>')}</div>${recovery}<section class="profile-form" id="profile"><h2>Your learning profile</h2><form method="post" action="/profile">${hidden(csrf)}${profileState ? profileErrorSummary(profileState) : ""}${profileFields(learner, profileState?.attempted, profileState?.errors)}<button type="submit">Save my profile</button></form></section>${billing ? billingSection(billing, csrf) : ""}${sharingPage ? '<section class="account-sharing"><p><a href="/account/sharing">Who can see my work</a></p></section>' : ""}<section class="account-data" id="your-data"><h2>Your data</h2><p><a class="button secondary" href="/member/export">${privateRecordsLabel()}</a></p><div class="account-delete"><h3>Delete your account</h3>${deletionSummary()}${deleteAccountLink()}</div></section></div>`,
   );
 }
 export function dashboard(

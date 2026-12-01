@@ -132,8 +132,14 @@ test("[L289] FRICTION-01/02/05/06/12 READABLE-01..03 a member sees what happened
     // FRICTION-02: deletion is offered on My account and confirmed afterwards.
     await page.goto(`${origin}/account`);
     await page.getByRole("heading", { name: "Delete your account" }).waitFor();
-    await page.locator('.account-delete input[name="confirm"]').check();
-    await page.locator(".account-delete button").click();
+    // #911: the control opens the separate confirmation page.
+    await page
+      .getByRole("link", { name: "Delete this preview", exact: true })
+      .click();
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page
+      .getByRole("button", { name: "Permanently delete this preview" })
+      .click();
     await expect(
       page.getByRole("status").filter({ hasText: "were deleted" }),
     ).toBeVisible();

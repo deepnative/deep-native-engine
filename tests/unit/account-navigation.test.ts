@@ -4,7 +4,13 @@ import { withAdministration } from "../../src/administration-presentation.ts";
 import { withCurrentPath } from "../../src/navigation-presentation.ts";
 import { withAccountView, type AccountRole } from "../../src/account-view.ts";
 import { withHosting } from "../../src/hosting-presentation.ts";
-import { accountPage, dashboard, page } from "../../src/views.ts";
+import {
+  accountPage,
+  dashboard,
+  deleteAccountPage,
+  deleteConfirmed,
+  page,
+} from "../../src/views.ts";
 
 const views = (view: AccountRole) => ({
   roles: ["student", "coach", "admin"] as AccountRole[],
@@ -69,7 +75,12 @@ it.each(["linked", "unlinked", "unavailable"] as const)(
     );
     // #846 ACCOUNT-01: the header carries the destinations; no button row.
     expect(main).not.toContain('class="account-links"');
-    expect(main.match(/<a class="button secondary" href=/g)).toHaveLength(1);
+    // The two buttons are the export and (#911) the delete confirmation page.
+    expect(
+      [...main.matchAll(/<a class="button secondary" href="([^"]+)"/g)].map(
+        (m) => m[1],
+      ),
+    ).toEqual(["/member/export", "/account/delete"]);
   },
 );
 it.each(["linked", "unlinked", "unavailable"] as const)(
@@ -134,11 +145,11 @@ it.each(statuses)(
   "ACCT-PLAIN-02 hosted %s account page (password %s) has no local-preview wording",
   (status, passwordSet) => {
     const hosted = withHosting(true, () => accountText(status, passwordSet));
-    expect(hosted).toContain("Delete my account and all its saved work.");
+    // #911: My account links to the confirmation page, with no checkbox.
+    expect(hosted).toContain("Delete my account");
     expect(hosted).toContain("Appointments are not scheduled here.");
     expect(hosted).not.toMatch(/preview/i);
     const local = withHosting(false, () => accountText(status, passwordSet));
-    expect(local).toContain("Delete my local preview and all its saved work.");
     expect(local).toContain("Delete this preview");
     expect(local).toContain("This preview does not schedule appointments.");
   },
@@ -224,4 +235,82 @@ it("ERASE-06/#846 PROFILE-01 the learning path has no delete form of its own", (
   expect(html).not.toContain('action="/delete"');
   expect(html).not.toContain("deletion-note");
   expect(html).not.toContain("Delete my account");
+});
+
+// #911 (owner, 1 December 2026): the separate page before a student deletes.
+const deletePageText = (unpaid: number | null, error = false) =>
+  withHosting(true, () => deleteAccountPage("a".repeat(64), unpaid, error))
+    .match(/<main id="main">([\s\S]*)<\/main>/)![1]!
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:?])/g, "$1");
+it("DELCONF-02 the confirmation page lists what is deleted and kept, and warns only about unpaid invoices", () => {
+  const text = deletePageText(0);
+  for (const sentence of [
+    "Delete your account?",
+    "This cannot be undone.",
+    "What is deleted",
+    "Your profile and billing details",
+    "Your saved work, files and sharing choices",
+    "Your coaching hours and drafts",
+    "You are signed out on every browser.",
+    "What is kept",
+    "Issued invoices, for 6 years for tax records, no longer linked to your account",
+    "Backup copies, for up to 30 days, then they expire",
+    "Everything that is kept",
+    ...KEPT_AFTER_DELETION,
+    "Type DELETE to confirm",
+    "Permanently delete my account",
+    "Keep my account",
+  ])
+    expect(text, sentence).toContain(sentence);
+  expect(text).not.toMatch(/preview|unpaid/i);
+  expect(deletePageText(1)).toContain(
+    "You have an unpaid invoice Deleting your account does not cancel it: it stays owing and is kept. Contact info@deepnative.io about paying it.",
+  );
+  expect(deletePageText(3)).toContain(
+    "You have 3 unpaid invoices Deleting your account does not cancel them: they stay owing and are kept. Contact info@deepnative.io about paying them.",
+  );
+  // Unknown: a conditional reminder, never silence.
+  expect(deletePageText(null)).toContain(
+    "If you have unpaid invoices, deleting does not cancel them: they stay owing and are kept. Contact info@deepnative.io about paying them.",
+  );
+  const html = withHosting(true, () => deleteAccountPage("a".repeat(64), 0));
+  expect(html).toContain(
+    '<form class="delete-confirm-form" method="post" action="/delete">',
+  );
+  expect(html).toContain('name="csrf" value="' + "a".repeat(64) + '"');
+  expect(html).toContain(
+    '<a class="button secondary" href="/account#your-data">Keep my account</a>',
+  );
+  expect(html).not.toContain('type="checkbox"');
+  expect(html).not.toContain("aria-invalid");
+  const error = withHosting(true, () =>
+    deleteAccountPage("a".repeat(64), 0, true),
+  );
+  expect(error).toContain("<title>Error in your delete confirmation");
+  expect(error).toContain('role="alert"');
+  expect(error).toContain('aria-invalid="true"');
+  expect(error).toContain(
+    'aria-describedby="delete_confirm_help delete_confirm_error"',
+  );
+  expect(deletePageText(0, true)).toContain(
+    "Type DELETE in capital letters to delete your account. Nothing was deleted.",
+  );
+});
+it("DELCONF-03 only DELETE, trimmed and case-sensitive, confirms", () => {
+  for (const value of ["DELETE", " DELETE ", "\tDELETE\n"])
+    expect(deleteConfirmed(value), value).toBe(true);
+  for (const value of [
+    undefined,
+    "",
+    "delete",
+    "Delete",
+    "DELETED",
+    "DE LETE",
+    "yes",
+    ["DELETE"],
+    1,
+  ])
+    expect(deleteConfirmed(value), String(value)).toBe(false);
 });

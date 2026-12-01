@@ -129,8 +129,13 @@ test("[L70] operator sees only a suppressed local usefulness snapshot after a me
     expect(forged.status()).toBe(200);
     expect((await forged.json()).usefulness).toEqual(report.usefulness);
     await page.goto("/account");
-    await page.getByLabel("Delete my local preview").check();
-    await page.getByRole("button", { name: "Delete this preview" }).click();
+    await page
+      .getByRole("link", { name: "Delete this preview", exact: true })
+      .click();
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page
+      .getByRole("button", { name: "Permanently delete this preview" })
+      .click();
     expect(
       (
         await pool.query("SELECT 1 FROM lesson_usefulness WHERE member_id=$1", [

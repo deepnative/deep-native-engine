@@ -666,14 +666,20 @@ for (const [index, [background, goal]] of audiences.entries()) {
           exact: true,
         }),
       ).toBeVisible();
-      await page.getByLabel("Delete my local preview").check();
+      await page
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await page.getByLabel("Type DELETE to confirm").fill("DELETE");
       const erasedMemberReply = page.waitForResponse(
         (reply) =>
           new URL(reply.url()).pathname === "/delete" &&
           reply.request().method() === "POST",
       );
       await page
-        .getByRole("button", { name: "Delete this preview", exact: true })
+        .getByRole("button", {
+          name: "Permanently delete this preview",
+          exact: true,
+        })
         .click();
       const deletionReply = await erasedMemberReply;
       expect(deletionReply.status()).toBe(303);

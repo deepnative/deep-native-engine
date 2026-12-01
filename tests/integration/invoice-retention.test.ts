@@ -188,3 +188,34 @@ it("RETEXP-02 an account's kept-invoice date is 31 December six years after its 
     ).rows[0]!.d,
   ).toBe("2032-12-31");
 });
+
+it("DELCONF-02 counts only the account's own real, unvoided invoices that are still owed", async () => {
+  const owner = await member(),
+    other = await member(),
+    none = await member();
+  const row = (
+    ownerId: string,
+    paid: number,
+    extra: { sample?: boolean; voided?: boolean } = {},
+  ) =>
+    pool.query(
+      "INSERT INTO simple_invoices(id,owner_id,cycle,document,sample,total_cents,paid_cents,void_reason,voided_at) VALUES($1,$2,0,$3,$4,11300,$5,$6,$7)",
+      [
+        randomUUID(),
+        ownerId,
+        { number: "INV-DELCONF", issuedOn: `${year}-03-15` },
+        extra.sample ?? false,
+        paid,
+        extra.voided ? "Invented void reason" : null,
+        extra.voided ? new Date() : null,
+      ],
+    );
+  await row(owner, 0);
+  await row(owner, 4000);
+  await row(owner, 11300);
+  await row(owner, 0, { sample: true });
+  await row(owner, 0, { voided: true });
+  await row(other, 0);
+  expect(await retention.unpaidCount(owner)).toBe(2);
+  expect(await retention.unpaidCount(none)).toBe(0);
+});

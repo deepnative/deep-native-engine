@@ -426,13 +426,13 @@ it("removes every current member-linked local row and object through the real ro
   const ownerLink = await evidence.issueDownload(owner.token, first.evidenceId);
   expect(ownerLink.kind).toBe("issued");
 
-  await postDelete(unrelated.token, { csrf: "bad", confirm: "yes" }).then(
+  await postDelete(unrelated.token, { csrf: "bad", confirm: "DELETE" }).then(
     (response) => expect(response.status).toBe(403),
   );
   const attacker = await member();
   await postDelete(attacker.token, {
     csrf: csrf(attacker.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
     member_id: owner.id,
   }).then((response) => expect(response.status).toBe(303));
   expect(await db.session(attacker.token)).toMatchObject({ kind: "new" });
@@ -441,13 +441,18 @@ it("removes every current member-linked local row and object through the real ro
     csrf: csrf(owner.token, secret),
     confirm: "no",
   }).then((response) => expect(response.status).toBe(422));
+  // #911 DELCONF-03: a lower-case word deletes nothing either.
+  await postDelete(owner.token, {
+    csrf: csrf(owner.token, secret),
+    confirm: "delete",
+  }).then((response) => expect(response.status).toBe(422));
   await pool.query(
     "UPDATE principals SET expires_at=CURRENT_TIMESTAMP-INTERVAL '1 second' WHERE id=$1",
     [owner.id],
   );
   await postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   }).then((response) => expect(response.status).toBe(303));
   expect(
     await count({ table: "principals", column: "id", value: owner.id }),
@@ -458,7 +463,7 @@ it("removes every current member-linked local row and object through the real ro
   );
   await postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   }).then((response) => expect(response.status).toBe(303));
   for (const row of tracked.slice(0, tracked.length / 2))
     expect(await count(row), `${row.table} owner after deletion`).toBe(0);
@@ -542,7 +547,7 @@ it("reports object and database deletion failures and safely finishes on retry",
     )
   ).rows.map((row) => row.storage_key);
   expect(keys).toHaveLength(2);
-  const form = { csrf: csrf(owner.token, secret), confirm: "yes" };
+  const form = { csrf: csrf(owner.token, secret), confirm: "DELETE" };
 
   const failedObject = await postDelete(owner.token, form);
   expect(failedObject.status).toBe(503);
@@ -621,7 +626,7 @@ it("resumes an accepted local deletion after restart even when its session has e
 
   const failed = await postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   });
   expect(failed.status).toBe(503);
   expect(
@@ -719,7 +724,7 @@ it("serializes two recovery workers and leaves an unrelated member untouched", a
     (
       await postDelete(owner.token, {
         csrf: csrf(owner.token, secret),
-        confirm: "yes",
+        confirm: "DELETE",
       })
     ).status,
   ).toBe(503);
@@ -767,7 +772,7 @@ it("does not accept a new deletion after the owner expires during its principal 
   ]);
   const pending = postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   }).then((response) => response);
   let observedWait = false;
   let held = true;
@@ -840,7 +845,7 @@ it("lets an in-flight evidence upload finish before accepting deletion without a
   await uploading;
   const pendingDelete = postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   }).then((response) => response);
   let observedWait = false;
   try {
@@ -909,7 +914,7 @@ it("converges when recovery overlaps the original confirmed deletion", async () 
   ).rows[0]!.storage_key;
   const pendingDelete = postDelete(owner.token, {
     csrf: csrf(owner.token, secret),
-    confirm: "yes",
+    confirm: "DELETE",
   }).then((response) => response);
   await removing;
   try {

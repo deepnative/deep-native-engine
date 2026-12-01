@@ -421,9 +421,15 @@ for (const [index, [background, goal]] of audiences.entries()) {
       // progress were observed. An absent receipt must not imply no prior commit.
       // #846: the delete control is on My account only.
       await page.goto(new URL("/account", page.url()).href);
-      await page.getByLabel("Delete my local preview").check();
       await page
-        .getByRole("button", { name: "Delete this preview", exact: true })
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await page
+        .getByRole("button", {
+          name: "Permanently delete this preview",
+          exact: true,
+        })
         .click();
       const absentTab = administratorContext.waitForEvent("page");
       await administrator

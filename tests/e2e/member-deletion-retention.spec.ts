@@ -67,8 +67,14 @@ test("[L318] ERASE-06 a member reads what stays after deletion, then deletes the
     );
     expect(await noSidewaysScroll(page)).toBe(true);
 
-    await page.locator('.account-delete input[name="confirm"]').check();
-    await page.locator(".account-delete button").click();
+    // #911: the control opens the separate confirmation page.
+    await page
+      .getByRole("link", { name: "Delete this preview", exact: true })
+      .click();
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page
+      .getByRole("button", { name: "Permanently delete this preview" })
+      .click();
     await expect(
       page.getByRole("status").filter({ hasText: "were deleted" }),
     ).toBeVisible();

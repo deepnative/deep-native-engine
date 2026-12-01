@@ -50,6 +50,27 @@ it("RETEXP-02 reads the account's last kept-invoice date, and says nothing speci
   expect(await r.retainedUntil("owner")).toBeNull();
 });
 
+it("DELCONF-02 counts the account's real, unvoided, still-owed invoices, and says unknown when it can't", async () => {
+  const query = vi
+    .fn()
+    .mockResolvedValueOnce({ rows: [{ n: 2 }] })
+    .mockResolvedValueOnce({ rows: [] })
+    .mockRejectedValueOnce(Error("down"));
+  const r = invoiceRetention(pool(query));
+  expect(await r.unpaidCount("owner")).toBe(2);
+  expect(query.mock.calls[0]![1]).toEqual(["owner"]);
+  const sql = String(query.mock.calls[0]![0]);
+  for (const part of [
+    "owner_id=$1",
+    "NOT sample",
+    "voided_at IS NULL",
+    "total_cents-paid_cents>0",
+  ])
+    expect(sql).toContain(part);
+  expect(await r.unpaidCount("owner")).toBeNull();
+  expect(await r.unpaidCount("owner")).toBeNull();
+});
+
 it("RETEXP-01 removes a bounded batch of unlinked, expired invoices and reports a failed sweep", async () => {
   const query = vi
     .fn()

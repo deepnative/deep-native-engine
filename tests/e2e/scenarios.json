@@ -2762,7 +2762,7 @@
       "id": "L318",
       "actor": "Member deleting their account",
       "preconditions": "Dedicated synthetic PostgreSQL database, one invented member created through the ordinary start form, port0 server; desktop/mobile Chromium",
-      "steps": "ERASE-06: the member opens What stays after deletion on My account, reads what stays after deletion, ticks the confirmation and deletes the account",
+      "steps": "ERASE-06: the member opens What stays after deletion on My account, reads what stays after deletion, opens the confirmation page, types DELETE and deletes the account",
       "expected": "The account page says what deletion removes and lists the five kinds of records that stay (issued invoices first) and that backup copies go when backups expire; deletion is confirmed and the account row is gone; no sideways scrolling",
       "issues": [40],
       "critical": false
@@ -3152,6 +3152,15 @@
       "steps": "#905 item 1, #906 INVNUM-01, INVFMT-01..03, INVLAYOUT-01/02: the student requests the previous period, the administrator issues it, the student opens the invoice page and both download the PDF; the administrator then issues the student's coaching-terms invoice",
       "expected": "The first real invoice of the Toronto year is DN-YYYY-0001 and the next DN-YYYY-0002; the page and PDF show the Deep Native mark, issuer, email and HST number with no address, the number once, Bill To, the line with item, student and period, hours, rate and amount, totals, Balance Due and the payment note naming the number, and no One-time billing on coaching invoices; the student's and administrator's PDFs are identical",
       "issues": [905, 906],
+      "critical": false
+    },
+    {
+      "id": "L362",
+      "actor": "Student deleting their account",
+      "preconditions": "Dedicated synthetic PostgreSQL database, one invented member created through the ordinary start form, one invented unpaid invoice, port0 server, 375px wide, keyboard only; desktop/mobile Chromium",
+      "steps": "#911 DELCONF-01..06: the student opens Delete on My account, reads the confirmation page, keeps the account, returns with an unpaid invoice, submits a lower-case and an empty word, POSTs without the confirmation, then types DELETE and presses Permanently delete",
+      "expected": "My account has no checkbox and opening the page deletes nothing; it lists what is deleted and kept and warns about the unpaid invoice only when there is one; Keep returns to My account; wrong, empty or missing words re-show the page with an error and delete nothing; DELETE deletes, signs out and shows the retention notice, and the invoice stays unlinked; no sideways scroll",
+      "issues": [911],
       "critical": false
     }
   ],

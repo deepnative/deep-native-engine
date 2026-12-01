@@ -234,7 +234,7 @@ it("HOSTED-02 accepts exact HTTPS member forms with secure cookies and rejects f
     .set("Origin", hostedOrigin)
     .set("Cookie", cookie)
     .type("form")
-    .send({ csrf, confirm: "yes" })
+    .send({ csrf, confirm: "DELETE" })
     .expect(303);
   expect(files.removeWorkspace).toHaveBeenCalledOnce();
   expect(db.remove).toHaveBeenCalledWith(member.id);
@@ -4154,32 +4154,75 @@ it("retains invalid answers without claiming they were saved, then saves valid i
     }),
   );
 });
-it("requires confirmation and deletes only the current learner before clearing its cookie", async () => {
+it("DELCONF-01/03/04/05 deletes only after DELETE is typed on the confirmation page, and only the current learner", async () => {
   const files = evidenceStorage(),
     { agent, csrf } = await client(files);
   active();
-  const unconfirmed = await agent
+  // DELCONF-01: My account links to the confirmation page; opening it deletes nothing.
+  activeAccount();
+  const account = await agent.get("/account").set("Host", host).expect(200);
+  expect(account.text).toContain(
+    'href="/account/delete">Delete this preview</a>',
+  );
+  expect(account.text).not.toContain('action="/delete"');
+  expect(account.text).not.toContain('name="confirm"');
+  active();
+  const confirmation = await agent
+    .get("/account/delete")
+    .set("Host", host)
+    .expect(200);
+  expect(confirmation.text).toContain("<h1>Delete this preview?</h1>");
+  expect(confirmation.text).toContain(
+    '<label for="delete_confirm">Type DELETE to confirm</label>',
+  );
+  expect(confirmation.text).toContain(
+    '<button class="button-danger" type="submit">Permanently delete this preview</button>',
+  );
+  // DELCONF-05: Keep returns to My account.
+  expect(confirmation.text).toContain(
+    '<a class="button secondary" href="/account#your-data">Keep this preview</a>',
+  );
+  expect(db.remove).not.toHaveBeenCalled();
+  // DELCONF-03/05: missing, empty, lower-case, padded-wrong or old-checkbox
+  // confirmations re-show the page with an error and delete nothing.
+  for (const form of [
+    { csrf },
+    { csrf, confirm: "" },
+    { csrf, confirm: "delete" },
+    { csrf, confirm: "Delete" },
+    { csrf, confirm: "DELET" },
+    { csrf, confirm: "yes" },
+  ]) {
+    const refused = await agent
+      .post("/delete")
+      .set("Host", host)
+      .set("Origin", origin)
+      .type("form")
+      .send(form)
+      .expect(422);
+    expect(refused.text).toContain("<h1>Delete this preview?</h1>");
+    expect(refused.text).toContain(
+      "Type DELETE in capital letters to delete this preview. Nothing was deleted.",
+    );
+    expect(refused.text).toContain('aria-invalid="true"');
+  }
+  // A forged token never deletes, even with the word.
+  await agent
     .post("/delete")
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
-    .send({ csrf })
-    .expect(422);
-  // #867 WORDING-02: the refusal names where the confirmation box is now
-  // and returns there.
-  expect(unconfirmed.text).toContain(
-    "Check the confirmation box under Your data on My account before deleting this preview.",
-  );
-  expect(unconfirmed.text).toContain(
-    '<a class="button" href="/account#your-data">Return to My account</a>',
-  );
+    .send({ csrf: "0".repeat(64), confirm: "DELETE" })
+    .expect(403);
   expect(db.remove).not.toHaveBeenCalled();
+  expect(files.removeWorkspace).not.toHaveBeenCalled();
+  // DELCONF-04: the trimmed word deletes the current learner only.
   const deleted = await agent
     .post("/delete")
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
-    .send({ csrf, confirm: "yes", learner_id: "other" })
+    .send({ csrf, confirm: " DELETE ", learner_id: "other" })
     .expect(303);
   expect(db.remove).toHaveBeenCalledWith("owned");
   expect(files.removeWorkspace).toHaveBeenCalledWith(
@@ -4199,6 +4242,49 @@ it("requires confirmation and deletes only the current learner before clearing i
     "Your account and its saved work were deleted, and you are signed out.Not everything is erased yet. Issued invoices and the payments and refunds recorded against them are kept after the account is deleted, following Canada Revenue Agency record-keeping rules: until December 31, 6 years after the tax year of the invoice (Deep Native Inc.'s tax year ends on December 31). An invoice from 2026 is kept until December 31, 2032. Then the invoice and its payment records are removed automatically. Copies in service backups are kept for up to 30 days, then they expire. See everything that is kept.",
   );
   expect(status).toContain('<a href="/terms#deletion-kept">');
+});
+it("DELCONF-02 the confirmation page warns about the student's own unpaid invoices only when there are some", async () => {
+  const invoiceRetention = {
+    retainedUntil: vi.fn().mockResolvedValue(null),
+    unpaidCount: vi
+      .fn()
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1),
+  };
+  const agent = await managedAgent(
+    app(db, {
+      origin,
+      secret: "secret",
+      evidence: evidenceStorage(),
+      invoiceRetention,
+    }),
+  );
+  const home = await agent.get("/").set("Host", host).expect(200);
+  const csrf = home.text.match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
+  active();
+  const owing = await agent
+    .get("/account/delete")
+    .set("Host", host)
+    .expect(200);
+  expect(owing.text).toContain("<h2>You have 2 unpaid invoices</h2>");
+  expect(invoiceRetention.unpaidCount).toHaveBeenCalledWith("owned");
+  const clear = await agent
+    .get("/account/delete")
+    .set("Host", host)
+    .expect(200);
+  expect(clear.text).not.toContain("unpaid");
+  // The refusal re-reads them, and deletes nothing.
+  const refused = await agent
+    .post("/delete")
+    .set("Host", host)
+    .set("Origin", origin)
+    .type("form")
+    .send({ csrf, confirm: "delete" })
+    .expect(422);
+  expect(refused.text).toContain("<h2>You have an unpaid invoice</h2>");
+  expect(db.remove).not.toHaveBeenCalled();
+  expect(invoiceRetention.retainedUntil).not.toHaveBeenCalled();
 });
 it("RETEXP-02 reads the kept invoices' date before deleting and names it on the landing page", async () => {
   const invoiceRetention = {
@@ -4220,7 +4306,7 @@ it("RETEXP-02 reads the kept invoices' date before deleting and names it on the 
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
-    .send({ csrf, confirm: "yes" })
+    .send({ csrf, confirm: "DELETE" })
     .expect(303);
   expect(invoiceRetention.retainedUntil).toHaveBeenCalledWith("owned");
   expect(
@@ -5165,7 +5251,7 @@ it("reports unknown pages and storage failures without leaking secrets or claimi
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
-    .send({ csrf, confirm: "yes" })
+    .send({ csrf, confirm: "DELETE" })
     .expect(503);
 });
 it("handles completed or saved paths without inventing formal assessment", async () => {
@@ -7608,6 +7694,7 @@ it("HOSTEDCOPY-01/02 hosted member pages describe a real account while the local
     "/progress",
     "/lesson",
     "/account",
+    "/account/delete",
     "/account/coaching",
     "/email/sign-in",
     "/assignments/attempts",
@@ -7632,7 +7719,10 @@ it("HOSTEDCOPY-01/02 hosted member pages describe a real account while the local
   expect(landing!.text).not.toContain("Delete this preview");
   hosted.db.session.mockResolvedValue(hosted.signedIn);
   const refused = await hosted.post("/delete", {});
-  expect(refused!.text).toContain("before deleting your account");
+  expect(refused!.status).toBe(422);
+  expect(refused!.text).toContain(
+    "Type DELETE in capital letters to delete your account. Nothing was deleted.",
+  );
 
   // HOSTEDCOPY-02: the local preview wording is unchanged.
   const localActivity = await local.get("/progress");
@@ -7642,7 +7732,9 @@ it("HOSTEDCOPY-01/02 hosted member pages describe a real account while the local
   const localAttempts = await local.get("/assignments/attempts");
   expect(localAttempts!.text).toContain("1 private local submission");
   const localRefusal = await local.post("/delete", {});
-  expect(localRefusal!.text).toContain("before deleting this preview");
+  expect(localRefusal!.text).toContain(
+    "Type DELETE in capital letters to delete this preview. Nothing was deleted.",
+  );
   local.db.session.mockResolvedValue({ kind: "new" });
   expect((await local.get("/", true))!.text).toContain(
     "Use Delete this preview",
@@ -8251,7 +8343,7 @@ it("FRICTION-02/05 explains a deleted account and a signed-out bounce once", asy
     .set("Host", host)
     .set("Origin", origin)
     .type("form")
-    .send({ csrf, confirm: "yes" })
+    .send({ csrf, confirm: "DELETE" })
     .expect(303);
   db.session.mockResolvedValue({ kind: "missing" } as never);
   const landing = await agent.get("/").set("Host", host).expect(200);
@@ -8263,7 +8355,8 @@ it("FRICTION-02/05 explains a deleted account and a signed-out bounce once", asy
     csrf,
     "unlinked",
   );
-  expect(account).toMatch(/action="\/delete"/);
+  // #911: My account reaches deletion through the confirmation page.
+  expect(account).toMatch(/href="\/account\/delete"/);
 });
 it("FRICTION-06 offers no member tools on staff pages to a signed-out visitor", async () => {
   const signedOut = await managedAgent(

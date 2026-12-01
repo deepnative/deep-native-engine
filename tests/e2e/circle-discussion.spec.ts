@@ -58,8 +58,13 @@ async function sharing(page: Page, origin: string, circle: string) {
 }
 async function erase(page: Page, origin: string) {
   await page.goto(`${origin}/account`);
-  await page.getByLabel("Delete my local preview").check();
-  await page.getByRole("button", { name: "Delete this preview" }).click();
+  await page
+    .getByRole("link", { name: "Delete this preview", exact: true })
+    .click();
+  await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+  await page
+    .getByRole("button", { name: "Permanently delete this preview" })
+    .click();
   await expect(
     page.getByRole("button", { name: "Start my learning path" }),
   ).toBeVisible();

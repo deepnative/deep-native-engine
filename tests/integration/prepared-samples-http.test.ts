@@ -573,7 +573,7 @@ it("PREPARED-08 repeat migration does not backfill a legacy member upload into p
 it("PREPARED-07 account erasure removes provided origins, receipts and evidence", async () => {
   const m = await member();
   await source(m);
-  await m.post("/delete", { confirm: "yes" }).expect(303);
+  await m.post("/delete", { confirm: "DELETE" }).expect(303);
   for (const table of [
     "provided_evidence_origins",
     "provided_evidence_operations",

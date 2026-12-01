@@ -333,12 +333,14 @@ for (const [index, [background, goal]] of audiences.entries())
       ).toHaveCount(0);
       await page.goto(origin + "/account");
       await page
-        .getByLabel("Delete my local preview and all its saved work.", {
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await page
+        .getByRole("button", {
+          name: "Permanently delete this preview",
           exact: true,
         })
-        .check();
-      await page
-        .getByRole("button", { name: "Delete this preview", exact: true })
         .click();
       await admin.reload();
       await expect(item).toHaveCount(0);

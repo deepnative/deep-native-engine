@@ -148,6 +148,8 @@ import {
 import {
   welcome,
   accountPage,
+  deleteAccountPage,
+  deleteConfirmed,
   billingOutcome,
   attemptOperationRecoveryPage,
   dashboard,
@@ -518,7 +520,8 @@ export function app(
     agreedChanges?: CoachingAgreedChangesStore;
     /** #881: an administrator archives, unarchives or deletes a student. */
     studentAccounts?: StudentAccounts;
-    invoiceRetention?: Pick<InvoiceRetention, "retainedUntil">;
+    invoiceRetention?: Pick<InvoiceRetention, "retainedUntil"> &
+      Partial<Pick<InvoiceRetention, "unpaidCount">>;
     testProviderEvents?: TestProviderEvents;
     billingProfiles?: BillingProfileStore;
     invoiceSender?: InvoiceSender;
@@ -4666,6 +4669,19 @@ export function app(
     return res.status(profileState ? 422 : 200).send(html);
   }
   app.get("/account", (req, res) => sendAccount(req, res));
+  // #911 DELCONF-01/02: a separate page; opening it deletes nothing.
+  const unpaidInvoices = async (ownerId: string) =>
+    options.invoiceRetention?.unpaidCount
+      ? options.invoiceRetention.unpaidCount(ownerId)
+      : 0;
+  app.get("/account/delete", async (_req, res) => {
+    res.send(
+      deleteAccountPage(
+        res.locals.csrf as string,
+        await unpaidInvoices((res.locals.learner as Learner).id),
+      ),
+    );
+  });
   app.get("/learn", async (_req, res) => {
     const member = res.locals.learner as Learner;
     const [progress, published, choice, activity, readiness] =
@@ -6229,17 +6245,16 @@ export function app(
     res.redirect(303, "/lesson");
   });
   app.post("/delete", async (req, res) => {
-    if (req.body.confirm !== "yes") {
+    // #911 DELCONF-03/05: only the typed word DELETE deletes; anything else,
+    // or nothing, re-shows the confirmation page and deletes nothing.
+    if (!deleteConfirmed(req.body.confirm)) {
       res
         .status(422)
         .send(
-          errorPage(
-            "Confirm before deleting",
-            hostingText(
-              "Check the confirmation box under Your data on My account before deleting this preview.",
-              "Check the confirmation box under Your data on My account before deleting your account.",
-            ),
-            { href: "/account#your-data", label: "Return to My account" },
+          deleteAccountPage(
+            res.locals.csrf as string,
+            await unpaidInvoices((res.locals.learner as Learner).id),
+            true,
           ),
         );
       return;
