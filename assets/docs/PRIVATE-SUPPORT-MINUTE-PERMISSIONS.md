@@ -33,6 +33,8 @@ Use creation recovery-only mode for rollback, and pause support writes if necess
 
 These are local synthetic acceptance boundaries, not full-MVP or qualified acceptance. The exact delivery revision and completed gate/demo evidence are recorded on the live issue.
 
+> **30 November 2026 ([#874](https://github.com/deepnative/deep-native-engine/issues/874), owner decision):** this tool is off on the hosted site, so it is off in the browser tests too, and its browser journeys L207–L209 (`tests/e2e/support-time-grant-admin.spec.ts`) were removed. The unit and PostgreSQL tests named below still run.
+
 | Scenario | Observable outcome | Executable evidence |
 | --- | --- | --- |
 | SUPPORT-GRANT-01 | Normal member/operator references and administrator navigation; checks reveal no source text or mutation | Config/route unit tests, native integration, L207–L209 |
