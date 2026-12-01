@@ -81,8 +81,16 @@ export async function issuedInvoiceWithPayment(
 /** The member confirms deletion on My account; returns the response notice. */
 export async function deleteAccount(f: Fixture, member: Page) {
   await member.goto(f.origin + "/account");
-  await member.locator('.account-delete input[name="confirm"]').check();
-  await member.locator(".account-delete button").click();
+  // #911: My account opens the confirmation page; typing DELETE confirms.
+  await member
+    .getByRole("link", { name: /^Delete (my account|this preview)$/ })
+    .click();
+  await member.getByLabel("Type DELETE to confirm").fill("DELETE");
+  await member
+    .getByRole("button", {
+      name: /^Permanently delete (my account|this preview)$/,
+    })
+    .click();
   const status = member.getByRole("status").filter({ hasText: "were deleted" });
   await expect(status).toBeVisible();
   return status;

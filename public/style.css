@@ -701,6 +701,42 @@ progress {
 .delete-form .check {
   margin-bottom: 12px;
 }
+/* #911: the separate confirmation page before a student deletes their account. */
+.delete-account-page {
+  max-width: 720px;
+  margin: 32px 0 56px;
+}
+.delete-account-page h2 {
+  font-size: 20px;
+  margin: 28px 0 8px;
+}
+.delete-account-page .delete-unpaid h2 {
+  margin-top: 0;
+}
+.delete-account-page .notice a {
+  overflow-wrap: anywhere;
+}
+.delete-confirm-form {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.delete-confirm-form input {
+  max-width: 260px;
+}
+.delete-confirm-form .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+.button-danger {
+  background: #a3261b;
+  border-color: #a3261b;
+}
+.button-danger:hover {
+  background: #7f1d14;
+}
 .breadcrumb {
   display: flex;
   justify-content: space-between;

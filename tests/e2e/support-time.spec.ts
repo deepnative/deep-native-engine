@@ -415,8 +415,13 @@ for (const [index, [background, goal]] of audiences.entries()) {
           .reduce((total, row) => total + row.quantity, 0),
       ).toBe(15);
       await page.goto("/account");
-      await page.getByLabel("Delete my local preview").check();
-      await page.getByRole("button", { name: "Delete this preview" }).click();
+      await page
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await page
+        .getByRole("button", { name: "Permanently delete this preview" })
+        .click();
       expect((await page.request.get("/api/member/export")).status()).toBe(403);
       await session(page, operatorToken);
       expect((await page.goto(unresolvedHref))!.status()).toBe(403);

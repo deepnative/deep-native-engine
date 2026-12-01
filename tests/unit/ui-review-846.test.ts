@@ -50,7 +50,9 @@ it("PROFILE-01 the learning page links to the one profile form on My account", (
       /type="checkbox" name="(?:background_tags|domain_tags|it_roles)"/g,
     ),
   ).toHaveLength(19);
-  expect(account.match(/action="\/delete"/g)).toHaveLength(1);
+  // #911: one way to delete, through the confirmation page.
+  expect(account.match(/href="\/account\/delete"/g)).toHaveLength(1);
+  expect(account).not.toContain('action="/delete"');
 });
 
 it("PROFILE-01 pages that send a member to change their time zone point at My account", () => {
@@ -112,7 +114,7 @@ it("ACCOUNT-01 My account runs who you are, profile, billing, sharing, then your
     "<h2>Your data</h2>",
     'href="/member/export"',
     "<h3>Delete your account</h3>",
-    'action="/delete"',
+    'href="/account/delete"',
   ].map((part) => html.indexOf(part));
   expect(order.every((at) => at >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -122,7 +124,10 @@ it("ACCOUNT-01 My account runs who you are, profile, billing, sharing, then your
   expect(html).not.toContain('href="/learn"');
   expect(html).not.toContain('href="/account/coaching"');
   expect(html).not.toContain('href="/account/billing"');
-  expect(html).not.toContain('class="button secondary" href="/account/');
+  // #911: the delete confirmation page is the one account button.
+  expect(
+    html.match(/class="button secondary" href="\/account\/(?!delete")/),
+  ).toBeNull();
   expect(html).not.toContain("eyebrow");
 });
 
@@ -191,7 +196,7 @@ it.each([true, false])(
     expect(details).toContain("Canada Revenue Agency record-keeping rules");
     expect(details).toContain("until December 31, 6 years after the tax year");
     expect(data.indexOf("</details>")).toBeLessThan(
-      data.indexOf('action="/delete"'),
+      data.indexOf('href="/account/delete"'),
     );
     expect(data).toContain(
       hosted ? "Delete my account" : "Delete this preview",

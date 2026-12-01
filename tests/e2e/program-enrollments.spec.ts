@@ -327,9 +327,15 @@ for (const [index, [background, goal]] of audiences.entries()) {
         ),
       ).toBe(false);
       await returning.goto(f.origin + "/account");
-      await returning.getByLabel("Delete my local preview").check();
       await returning
-        .getByRole("button", { name: "Delete this preview", exact: true })
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await returning.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await returning
+        .getByRole("button", {
+          name: "Permanently delete this preview",
+          exact: true,
+        })
         .click();
       await expect(
         returning.getByRole("button", { name: "Start my learning path" }),

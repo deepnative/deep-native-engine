@@ -198,8 +198,9 @@ test("[L213] email verification restores the exact saved member in another brows
     const deletionKept = (await fresh
       .locator(".account-delete .deletion-details")
       .boundingBox())!;
+    // #911: the control is a link to the separate confirmation page.
     const deleteCheck = (await fresh
-      .locator(".account-delete .check")
+      .locator('.account-delete > a[href="/account/delete"]')
       .boundingBox())!;
     expect(
       summary.y - (deleteHeading.y + deleteHeading.height),
@@ -219,10 +220,7 @@ test("[L213] email verification restores the exact saved member in another brows
       fresh.locator("#deletion-kept").getByRole("listitem"),
     ).toHaveCount(5);
     await fresh.getByText("What stays after deletion").click();
-    await expect(fresh.locator(".account-delete .delete-form")).toHaveCSS(
-      "border-top-style",
-      "none",
-    );
+    await expect(fresh.locator(".account-delete form")).toHaveCount(0);
     // ACCT-LAYOUT-01/02: phones read one column with one left edge; wide
     // screens use the page width, with the profile beside email and sign-out.
     const box = async (name: string) =>

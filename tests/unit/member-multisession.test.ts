@@ -201,7 +201,7 @@ it("MULTISESSION-03 deleting the account ends every browser", async () => {
   const first = await signUp();
   const second = await passwordSignIn();
   const third = await emailSignIn();
-  const deleted = await post("/delete", { confirm: "yes" }, second);
+  const deleted = await post("/delete", { confirm: "DELETE" }, second);
   expect(deleted.status).toBe(303);
   for (const token of [first, second, third])
     expect(await signedIn(token)).toBe(false);

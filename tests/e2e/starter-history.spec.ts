@@ -158,8 +158,13 @@ test("[L89] retained starter versions remain private, exact and text-free after 
       await outsider.close();
     }
     await page.goto("/account");
-    await page.getByLabel("Delete my local preview").check();
-    await page.getByRole("button", { name: "Delete this preview" }).click();
+    await page
+      .getByRole("link", { name: "Delete this preview", exact: true })
+      .click();
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page
+      .getByRole("button", { name: "Permanently delete this preview" })
+      .click();
     expect(
       (
         await pool.query("SELECT count(*) FROM exercises WHERE learner_id=$1", [

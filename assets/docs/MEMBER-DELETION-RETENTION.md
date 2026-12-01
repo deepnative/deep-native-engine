@@ -1,13 +1,13 @@
 # What stays when a member deletes their account
 
-Deleting an account (My account → Delete your account) deletes the member's principal row. Everything else goes through `ON DELETE CASCADE` foreign keys that lead back to it: the learner profile, workspace, saved work, evidence and its derived records, sharing choices, export links, sign-in records and the rest. Stored files are removed before the row goes (`src/deletion-recovery.ts`), and a durable marker resumes a deletion that stopped part-way.
+Deleting an account (My account → Delete my account, which opens a separate confirmation page where the member types DELETE and presses Permanently delete my account, #911) deletes the member's principal row. Everything else goes through `ON DELETE CASCADE` foreign keys that lead back to it: the learner profile, workspace, saved work, evidence and its derived records, sharing choices, export links, sign-in records and the rest. Stored files are removed before the row goes (`src/deletion-recovery.ts`), and a durable marker resumes a deletion that stopped part-way.
 
 This page lists every table whose rows **don't** go with the account, and every member link in those rows. `tests/integration/member-erasure-coverage.test.ts` reads both tables below and compares them with the database catalog after all migrations:
 
 - **ERASE-01/02:** a table that isn't removed through a cascade, or a column named `member_id`, `learner_id`, `owner_id`, `owner_principal_id`, `workspace_id` or `principal_id` without a cascading key, fails the test until it is listed here with a reason. An entry that no longer applies fails it too.
 - **ERASE-03/04:** after a seeded member is deleted, a scan of every text, ID and JSON column finds their account ID, workspace ID, email fingerprint, display name and private note only in the rows marked "Kept" below.
 
-The account page tells members the same thing in plain words before they delete (ERASE-06, browser scenario L318), and `/terms` shows the same list (RETAIN-01/02).
+The account page tells members the same thing in plain words before they delete (ERASE-06, browser scenario L318), and `/terms` shows the same list (RETAIN-01/02). The confirmation page (`/account/delete`, #911 DELCONF-01..06, browser scenario L362) lists what is deleted and what is kept, warns a member with unpaid invoices that they stay owing and are kept, and deletes nothing unless DELETE is typed exactly.
 
 ## Billing records: six years (#12 D08, owner decision 10 November 2026)
 

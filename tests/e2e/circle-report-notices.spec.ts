@@ -305,9 +305,15 @@ for (const [index, [background, goal, circle, title]] of audiences.entries()) {
         (await download("reporter-unavailable-snapshot")).decision,
       ).toBeNull();
       await page.goto(origin + "/account");
-      await page.getByLabel("Delete my local preview").check();
       await page
-        .getByRole("button", { name: "Delete this preview", exact: true })
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await page
+        .getByRole("button", {
+          name: "Permanently delete this preview",
+          exact: true,
+        })
         .click();
       await peer.goto(origin + "/circles");
       await peer
@@ -327,9 +333,15 @@ for (const [index, [background, goal, circle, title]] of audiences.entries()) {
         fullPage: true,
       });
       await peer.goto(origin + "/account");
-      await peer.getByLabel("Delete my local preview").check();
       await peer
-        .getByRole("button", { name: "Delete this preview", exact: true })
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await peer.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await peer
+        .getByRole("button", {
+          name: "Permanently delete this preview",
+          exact: true,
+        })
         .click();
       await expect(
         peer.getByRole("button", { name: "Start my learning path" }),

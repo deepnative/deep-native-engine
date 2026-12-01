@@ -165,8 +165,13 @@ for (const [index, [background, goal]] of (
         );
       }
       await peer.goto(`${origin}/account`);
-      await peer.getByLabel("Delete my local preview").check();
-      await peer.getByRole("button", { name: "Delete this preview" }).click();
+      await peer
+        .getByRole("link", { name: "Delete this preview", exact: true })
+        .click();
+      await peer.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await peer
+        .getByRole("button", { name: "Permanently delete this preview" })
+        .click();
       await expect(
         peer.getByRole("button", { name: "Start my learning path" }),
       ).toBeVisible();

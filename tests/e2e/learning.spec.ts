@@ -1095,7 +1095,7 @@ test("[L07] cross-origin and CSRF attacks cannot save or delete progress", async
   }
   const deleted = await page.request.post("/delete", {
     headers: { Origin: origin },
-    form: { confirm: "yes" },
+    form: { confirm: "DELETE" },
   });
   expect(deleted.status()).toBe(403);
   await page.reload();
@@ -1168,8 +1168,13 @@ test("[L09] deleting the preview removes owned records and invalidates the old c
   await page.getByRole("button", { name: "Save draft" }).click();
   const old = await session(context);
   await page.goto("/account");
-  await page.getByLabel("Delete my local preview").check();
-  await page.getByRole("button", { name: "Delete this preview" }).click();
+  await page
+    .getByRole("link", { name: "Delete this preview", exact: true })
+    .click();
+  await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+  await page
+    .getByRole("button", { name: "Permanently delete this preview" })
+    .click();
   expect(
     (await pool.query("SELECT count(*) FROM learners WHERE id=$1", [old.id]))
       .rows[0].count,

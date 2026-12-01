@@ -31,6 +31,24 @@ export function invoiceRetention(pool: Pool) {
       }
     },
     /**
+     * #911 DELCONF-02: how many of this account's real issued invoices are
+     * still owed (not voided, less paid than the total), or null when it
+     * can't be read. They stay owing and are kept after deletion.
+     */
+    async unpaidCount(ownerId: string): Promise<number | null> {
+      try {
+        const row = (
+          await pool.query<{ n: number }>(
+            "SELECT count(*)::integer AS n FROM simple_invoices WHERE owner_id=$1 AND NOT sample AND voided_at IS NULL AND total_cents-paid_cents>0",
+            [ownerId],
+          )
+        ).rows[0];
+        return row?.n ?? null;
+      } catch {
+        return null;
+      }
+    },
+    /**
      * RETEXP-01/03: removes up to `limit` issued invoices whose account is
      * gone and whose date has passed, with their payment records, leaving one
      * content-free removal record each. Returns null when the sweep failed.
