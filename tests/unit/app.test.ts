@@ -8488,3 +8488,108 @@ it("ADMINNAV-03 an administration page opened without a session points to Enter 
     .expect(403);
   expect(editor.text).toContain("Open staff sign-in");
 });
+// #860 option C (owner, 30 November 2026): with no experts yet, the hosted
+// site offers no reviewer, operator, moderator or editor flows.
+const HIDDEN_ON_HOSTED = [
+  "/staff/sign-in",
+  "/editor/library",
+  "/review/worklist",
+  "/REVIEW/worklist/",
+  "/moderate/proposals",
+  "/moderate/circle-reference",
+  "/operator/support",
+  "/operator/support-assignment",
+  "/operator/sample-assignments",
+  "/operator/sample-assignments/pending",
+  "/operator/workflow-reviews",
+  "/operator/circle-grants",
+  "/operator/review-time-grants",
+  "/operator/support-time-grants",
+  "/operator/support-time",
+  "/operator/assignment-id",
+];
+it("STAFFHIDE-01/02 the hosted site offers no reviewer, operator, moderator or editor flows; the local preview keeps them", async () => {
+  const hostedOrigin = "https://engine.example.test",
+    hostedHost = "engine.example.test",
+    member = "a".repeat(64),
+    staffToken = "b".repeat(64);
+  const admit = vi.fn(async () => ({
+    kind: "ready" as const,
+    role: "platform_admin" as const,
+    deadline: performance.now() + 60000,
+  }));
+  const options = {
+    secret: "hosted-flows-secret",
+    localStaffEntry: true,
+    staffEntry: { admit },
+    supportRequests: disabledSupportRequestStore(),
+  };
+  const hosted = await listenLoopback(
+    app(storage(), {
+      ...options,
+      origin: hostedOrigin,
+      hostedOrigin,
+    } as never),
+  );
+  const local = await listenLoopback(
+    app(storage(), { ...options, origin } as never),
+  );
+  managedServers.push(hosted, local);
+  const cookie = `${COOKIE}=${member}; dne_staff=${staffToken}`;
+  // STAFFHIDE-01: each flow answers not found, before anything is read.
+  for (const path of HIDDEN_ON_HOSTED) {
+    const res = await request(hosted)
+      .get(path)
+      .set("Host", hostedHost)
+      .set("Cookie", cookie)
+      .expect(404);
+    expect(res.text, path).toContain("<h1>Not offered on this site</h1>");
+  }
+  const posted = await request(hosted)
+    .post("/staff/sign-in")
+    .set("Host", hostedHost)
+    .set("Origin", hostedOrigin)
+    .type("form")
+    .send({ credential: staffToken })
+    .expect(404);
+  expect(posted.text).toContain("Not offered on this site");
+  expect(admit).not.toHaveBeenCalled();
+  // Administration's own pages stay.
+  await request(hosted)
+    .get("/operator/supporting-not-a-flow")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect((r) => expect(r.text).not.toContain("Not offered on this site"));
+  // STAFFHIDE-02: More links none of them on the hosted site.
+  const more = await request(hosted)
+    .get("/staff")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect(200);
+  for (const path of HIDDEN_ON_HOSTED)
+    expect(more.text, path).not.toContain(`href="${path}"`);
+  expect(more.text).toContain("<h1>More tools</h1>");
+  // The local preview keeps every flow and its sign-in.
+  for (const path of ["/staff/sign-in", "/editor/library", "/review/worklist"])
+    await request(local)
+      .get(path)
+      .set("Host", host)
+      .set("Cookie", cookie)
+      .expect((r) => expect(r.text).not.toContain("Not offered on this site"));
+  const localMore = await request(local)
+    .get("/staff")
+    .set("Host", host)
+    .set("Cookie", cookie)
+    .expect(200);
+  expect(localMore.text).toContain('href="/operator/support"');
+  expect(localMore.text).toContain('href="/staff/sign-in"');
+  // A refused staff page points administrators to Administration when hosted.
+  admit.mockResolvedValueOnce({ kind: "denied" } as never);
+  const refused = await request(hosted)
+    .get("/staff")
+    .set("Host", hostedHost)
+    .set("Cookie", cookie)
+    .expect(403);
+  expect(refused.text).toContain('href="/admin"');
+  expect(refused.text).not.toContain('href="/staff/sign-in"');
+});

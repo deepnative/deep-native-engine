@@ -1,4 +1,5 @@
-import { hostingText } from "./hosting-presentation.ts";
+import { hostedSite, hostingText } from "./hosting-presentation.ts";
+import { hiddenOnHostedSite } from "./hosted-staff-flows.ts";
 import type { Express, Request, Response } from "express";
 import type { ApplicationMode } from "./adapters.ts";
 import type { StaffRole } from "./authorization.ts";
@@ -223,7 +224,11 @@ function moreTools(tools: StaffTools) {
   return (
     groups
       .map(([title, choices]) => {
-        const available = choices.filter(([enabled]) => enabled);
+        // #860 STAFFHIDE-02: the hosted site links none of the hidden flows.
+        const available = choices.filter(
+          ([enabled, url]) =>
+            enabled && !(hostedSite() && hiddenOnHostedSite(url)),
+        );
         return available.length
           ? `<section class="admin-section"><h2>${title}</h2><ul class="more-tools">${available.map(([, url, label]) => `<li><a href="${escape(url)}">${escape(label)}</a></li>`).join("")}</ul></section>`
           : "";
@@ -363,17 +368,21 @@ export function mountStaffEntryRoutes(
   tools: StaffTools,
 ) {
   const fail = (res: Response, status: number) =>
-    res.status(status).send(
-      page(
-        "Staff access unavailable",
-        `<section class="reading"><h1>Staff access unavailable</h1><p>This request could not establish current ${hostingText("local staff", "staff")} access. Open a fresh sign-in form. Nothing was renewed or replayed.</p>${portalActions(
-          [
-            ["/staff/sign-in", "Open staff sign-in"],
-            ["/learn", "Your learning space"],
-          ],
-        )}</section>`,
-      ),
-    );
+    res
+      .status(status)
+      .send(
+        page(
+          "Staff access unavailable",
+          `<section class="reading"><h1>Staff access unavailable</h1><p>This request could not establish current ${hostingText("local staff", "staff")} access. Open a fresh sign-in form. Nothing was renewed or replayed.</p>${portalActions(
+            [
+              hostedSite()
+                ? ["/admin", "Administration"]
+                : ["/staff/sign-in", "Open staff sign-in"],
+              ["/learn", "Your learning space"],
+            ],
+          )}</section>`,
+        ),
+      );
   const cookies = (req: Request) => ({
     staff: staffCookie(req.headers.cookie),
     nonce: uniqueCookie(req.headers.cookie, ENTRY_COOKIE),
@@ -478,11 +487,14 @@ export function mountStaffEntryRoutes(
       const result = await store?.admit(credential);
       if (!result || result.kind !== "ready")
         return fail(res, result?.kind === "denied" ? 403 : 503);
+      // #860: the hosted site has no staff credential sign-in to offer.
       const session = `${signout(issueNonce(res))}<p>Staff signout affects this browser only. Your learning account and saved progress remain.</p>${portalActions(
-        [
-          ["/learn", "Your learning space"],
-          ["/staff/sign-in", "Use another staff credential"],
-        ],
+        hostedSite()
+          ? [["/learn", "Your learning space"]]
+          : [
+              ["/learn", "Your learning space"],
+              ["/staff/sign-in", "Use another staff credential"],
+            ],
       )}`;
       const body =
         result.role === "platform_admin"

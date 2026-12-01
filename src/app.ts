@@ -105,6 +105,7 @@ import {
   withAdministration,
 } from "./administration-presentation.ts";
 import { withCurrentPath } from "./navigation-presentation.ts";
+import { NOT_OFFERED_BODY, hiddenOnHostedSite } from "./hosted-staff-flows.ts";
 import {
   sharingHeaderSession,
   knownSignedIn,
@@ -632,13 +633,20 @@ export function app(
   app.use((_req, _res, next) =>
     withMemberContributions(options.memberContributions === true, next),
   );
-  app.use((_req, _res, next) =>
-    withHosting(
-      options.hostedOrigin === options.origin &&
-        options.origin.startsWith("https://"),
-      next,
-    ),
-  );
+  const hosted =
+    options.hostedOrigin === options.origin &&
+    options.origin.startsWith("https://");
+  app.use((_req, _res, next) => withHosting(hosted, next));
+  // #860 STAFFHIDE-01: these flows answer not found on the hosted site,
+  // before anything is read.
+  if (hosted)
+    app.use((req, res, next) =>
+      hiddenOnHostedSite(req.path)
+        ? void res
+            .status(404)
+            .send(page("Not offered on this site", NOT_OFFERED_BODY))
+        : next(),
+    );
   app.use(
     helmet({
       contentSecurityPolicy: {

@@ -24,18 +24,26 @@ After **Enter administration**, an administrator opens **Roles** from Administra
 
 Every grant, removal, assignment and clear is recorded in `account_role_events` with the administrator and time. That includes each assignment lost when a coach's role is removed. Administrators read these entries, with billing changes from `billing_change_events`, on Change history (`/operator/changes`). Entries are append-only, hold no email or reason, and stay when an account is deleted; a deleted member shows as "a deleted account". Writes require the current administrator session, the same origin and the CSRF token.
 
+## Reviewer, operator, moderator and editor on the hosted site (#860)
+
+Owner decision of 30 November 2026, option (C): users are internal and there are no experts yet ([#784](https://github.com/deepnative/deep-native-engine/issues/784)), so the hosted site offers none of these flows for now, and the Roles page still grants only Coach and Admin. On the hosted site the paste-a-credential staff sign-in (`/staff/sign-in`), every `/editor`, `/review` and `/moderate` page, and the administration pages that assign work to those roles or grant them time (support requests and their assignment, support test effort and assignment ID, sample assignments and feedback requests, workflow-review assignment, circle moderation grants, review- and support-minute permissions) answer **Not offered on this site** before anything is read, and More doesn't link them. A refused staff page points to Administration instead of staff sign-in. The local preview keeps every flow. The list is in `src/hosted-staff-flows.ts`.
+
+Not changed: the member pages that ask for this work (support requests, sample feedback, workflow reviews, proposals) still accept requests, and administrators still see them counted in Work waiting; nobody on the hosted site can act on them until these roles return.
+
 ## BDD mapping
 
-| Scenario                                                     | Executable evidence                                                                                                                           |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| ROLES-01 a student lands on Learning with student links      | `account-views` and `account-navigation` units, `account-roles` PostgreSQL test, L290                                                         |
-| ROLES-02 an owner lands on Administration with the switch    | `account-views` units (view choice, `/home`), app NAV-08, L290                                                                                |
-| ROLES-03 the coach view shows hours only and is remembered   | `coach-view` units, `account-roles` PostgreSQL summary, L290                                                                                  |
-| ROLES-04 a student is refused Coaching and other views       | `coach-view` and `account-views` units, `account-roles` PostgreSQL test, L290                                                                 |
-| ROLES-05 switching neither grants nor ends administration    | `account-views` units (no credential cookies), L290 `/operator` 403 then 200                                                                  |
-| ROLES-06 admin entry and the fence follow the stored role    | `administrator-entry-owner` unit, `account-roles` PostgreSQL test (removing the role denies entry and an open session)                        |
-| ROLES-07 forged switches are refused                         | `account-views` units (CSRF, origin, unknown view, extra fields, query, non-form body)                                                        |
-| ROLEADMIN-01..05 list, grant, remove, keep own admin, audit  | `account-role-admin` units, `role-admin` PostgreSQL test, L292                                                                                |
-| COACHLINK-01..04 assign one coach; each coach sees theirs    | `account-role-admin`, `administrator-entry-routes` and `coach-view` units, `role-admin` and `account-roles` PostgreSQL tests, L290, L292      |
-| DEFCOACH-01..05 default coaches; several coaches per learner | `account-role-admin` and `administrator-entry-routes` units, `role-admin`, `account-roles` and `simple-invoices` PostgreSQL tests, L290, L292 |
-| ROLE-LABEL-01..03 recognisable unlinked roles; empty coach   | `account-role-admin` and `coach-view` units, `role-admin` and `account-roles` PostgreSQL tests, L292                                          |
+| Scenario                                                       | Executable evidence                                                                                                                           |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| ROLES-01 a student lands on Learning with student links        | `account-views` and `account-navigation` units, `account-roles` PostgreSQL test, L290                                                         |
+| ROLES-02 an owner lands on Administration with the switch      | `account-views` units (view choice, `/home`), app NAV-08, L290                                                                                |
+| ROLES-03 the coach view shows hours only and is remembered     | `coach-view` units, `account-roles` PostgreSQL summary, L290                                                                                  |
+| ROLES-04 a student is refused Coaching and other views         | `coach-view` and `account-views` units, `account-roles` PostgreSQL test, L290                                                                 |
+| ROLES-05 switching neither grants nor ends administration      | `account-views` units (no credential cookies), L290 `/operator` 403 then 200                                                                  |
+| ROLES-06 admin entry and the fence follow the stored role      | `administrator-entry-owner` unit, `account-roles` PostgreSQL test (removing the role denies entry and an open session)                        |
+| ROLES-07 forged switches are refused                           | `account-views` units (CSRF, origin, unknown view, extra fields, query, non-form body)                                                        |
+| ROLEADMIN-01..05 list, grant, remove, keep own admin, audit    | `account-role-admin` units, `role-admin` PostgreSQL test, L292                                                                                |
+| COACHLINK-01..04 assign one coach; each coach sees theirs      | `account-role-admin`, `administrator-entry-routes` and `coach-view` units, `role-admin` and `account-roles` PostgreSQL tests, L290, L292      |
+| DEFCOACH-01..05 default coaches; several coaches per learner   | `account-role-admin` and `administrator-entry-routes` units, `role-admin`, `account-roles` and `simple-invoices` PostgreSQL tests, L290, L292 |
+| ROLE-LABEL-01..03 recognisable unlinked roles; empty coach     | `account-role-admin` and `coach-view` units, `role-admin` and `account-roles` PostgreSQL tests, L292                                          |
+| STAFFHIDE-01 the hosted site answers not found for those flows | `tests/unit/app.test.ts` (hosted and local app)                                                                                               |
+| STAFFHIDE-02 More links none of them on the hosted site        | `tests/unit/app.test.ts`                                                                                                                      |

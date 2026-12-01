@@ -1178,8 +1178,9 @@ it("READABLE-22 hosted staff sign-in and tools drop local wording, and the local
     }));
   };
   const online = await read(true);
-  expect(online.signIn.text).toContain("<h1>Sign in to staff tools</h1>");
-  expect(online.signIn.text).toContain("Trusted staff credential");
+  // #860: the hosted site offers no staff credential sign-in.
+  expect(online.signIn.status).toBe(404);
+  expect(online.signIn.text).toContain("<h1>Not offered on this site</h1>");
   expect(visibleText(online.signIn.text)).not.toMatch(/\blocal\b/i);
   expect(online.tools.text).toContain("<h1>Your staff tools</h1>");
   expect(online.tools.text).toContain("Current role: Operator.");
