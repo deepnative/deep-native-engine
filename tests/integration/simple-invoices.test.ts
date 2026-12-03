@@ -990,7 +990,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152,
+    148, 149, 150, 151, 152, 153,
   ]);
   const owner = await member();
   const profile = ready(
@@ -1007,7 +1007,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152,
+    148, 149, 150, 151, 152, 153,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1540,4 +1540,230 @@ it("INVAGE-01 Outstanding counts the real money its aging lines add up to; sampl
   );
   expect(s.outstandingCents).toBeGreaterThan(0);
   expect(s.sampleOutstandingCents).toBeGreaterThan(0);
+});
+// #858 (owner, 30 November and 3 December 2026): recover an invoice whose
+// email did not go through.
+it("RESEND-01/02/03/04 sends an unconfirmed invoice again to a corrected address, marks a stuck one sent and voids an unconfirmed one", async () => {
+  const revision = async (invoiceId: string) =>
+    ready(await invoices.invoice(admin, invoiceId, true)).revision;
+  const attempt = async (invoiceId: string, to?: string) => {
+    const operationId = randomUUID();
+    const claimed = await invoices.claimEmail(admin, {
+      invoiceId,
+      expectedRevision: await revision(invoiceId),
+      operationId,
+      ...(to === undefined ? {} : { to }),
+    });
+    return { claimed, operationId };
+  };
+  // RESEND-01: the first email's outcome is unknown.
+  const m = await accepted();
+  const first = await attempt(m.invoiceId);
+  expect(ready(first.claimed).to).toBe("invented-student@example.invalid");
+  ready(
+    await invoices.finishEmail(admin, m.invoiceId, first.operationId, false),
+  );
+  expect(ready(await invoices.invoice(admin, m.invoiceId, true)).delivery).toBe(
+    "unconfirmed",
+  );
+  // A first-send form, or an invalid address, changes nothing.
+  expect((await attempt(m.invoiceId)).claimed.kind).toBe("conflict");
+  expect((await attempt(m.invoiceId, "not an email")).claimed.kind).toBe(
+    "invalid",
+  );
+  const input = {
+    invoiceId: m.invoiceId,
+    expectedRevision: await revision(m.invoiceId),
+    operationId: randomUUID(),
+    to: "Corrected@Example.Invalid",
+  };
+  const again = ready(await invoices.claimEmail(admin, input));
+  expect([again.send, again.to]).toEqual([true, "corrected@example.invalid"]);
+  // A retried form doesn't send twice.
+  expect(ready(await invoices.claimEmail(admin, input)).send).toBe(false);
+  ready(
+    await invoices.finishEmail(admin, m.invoiceId, input.operationId, true),
+  );
+  const resent = ready(await invoices.invoice(admin, m.invoiceId, true));
+  expect(resent.delivery).toBe("sent");
+  expect(resent.deliveries!.map((d) => [d.email, d.again, d.outcome])).toEqual([
+    ["invented-student@example.invalid", false, "unconfirmed"],
+    ["corrected@example.invalid", true, "sent"],
+  ]);
+  // The issued document keeps its own recipient.
+  expect((resent.document as { recipientEmail?: string }).recipientEmail).toBe(
+    "invented-student@example.invalid",
+  );
+  // A sent invoice is not sent again here (reminders are #883).
+  expect(
+    (await attempt(m.invoiceId, "corrected@example.invalid")).claimed.kind,
+  ).toBe("conflict");
+
+  // RESEND-03: a send left Sending holds the invoice for 10 minutes.
+  const stuck = await accepted();
+  const pending = await attempt(stuck.invoiceId);
+  expect(ready(pending.claimed).send).toBe(true);
+  const hold = {
+    invoiceId: stuck.invoiceId,
+    expectedRevision: await revision(stuck.invoiceId),
+    operationId: randomUUID(),
+  };
+  expect((await invoices.markSent(admin, hold)).kind).toBe("conflict");
+  expect(
+    (await attempt(stuck.invoiceId, "x@example.invalid")).claimed.kind,
+  ).toBe("conflict");
+  expect(
+    (await invoices.voidInvoice(admin, { ...hold, reason: "Invented" })).kind,
+  ).toBe("conflict");
+  expect(
+    ready(await invoices.invoice(admin, stuck.invoiceId, true)).sendingStuck,
+  ).toBe(false);
+  await pool.query(
+    "UPDATE simple_invoice_deliveries SET started_at=started_at-interval '11 minutes' WHERE invoice_id=$1",
+    [stuck.invoiceId],
+  );
+  expect(
+    ready(await invoices.invoice(admin, stuck.invoiceId, true)).sendingStuck,
+  ).toBe(true);
+  // RESEND-02: the student confirmed it arrived.
+  ready(await invoices.markSent(admin, hold));
+  const marked = ready(await invoices.invoice(admin, stuck.invoiceId, true));
+  expect(marked.delivery).toBe("sent");
+  expect(marked.deliveries!.at(-1)).toMatchObject({
+    email: null,
+    outcome: "marked_sent",
+  });
+  // The interrupted request finishing late changes nothing.
+  expect(
+    (
+      await invoices.finishEmail(
+        admin,
+        stuck.invoiceId,
+        pending.operationId,
+        true,
+      )
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await pool.query(
+        "SELECT 1 FROM billing_change_events WHERE action='invoice_marked_sent' AND invoice_id=$1",
+        [stuck.invoiceId],
+      )
+    ).rowCount,
+  ).toBe(1);
+
+  // RESEND-04: an unconfirmed, unpaid invoice can be voided.
+  const lost = await accepted();
+  const lostSend = await attempt(lost.invoiceId);
+  ready(
+    await invoices.finishEmail(
+      admin,
+      lost.invoiceId,
+      lostSend.operationId,
+      false,
+    ),
+  );
+  ready(
+    await invoices.voidInvoice(admin, {
+      invoiceId: lost.invoiceId,
+      expectedRevision: await revision(lost.invoiceId),
+      operationId: randomUUID(),
+      reason: "Invented: sent to the wrong address",
+    }),
+  );
+  expect(
+    ready(await invoices.invoice(admin, lost.invoiceId, true)).voidReason,
+  ).toBe("Invented: sent to the wrong address");
+  // Only an administrator.
+  expect((await invoices.markSent(lost.token, hold)).kind).toBe("denied");
+});
+// #921 (owner, 3 December 2026): an administrator corrects a student's
+// billing details.
+it("ADMINBILL-01/02/03/04 an administrator corrects a student's billing details; issued invoices keep theirs and a restart keeps the history", async () => {
+  const m = await accepted();
+  ready(
+    await profiles.save(m.token, {
+      name: "Invented student",
+      email: "wrong@example.invalid",
+      company: "Invented Co",
+      revision: 0,
+    }),
+  );
+  const input = {
+    ownerId: m.id,
+    name: "Invented student",
+    email: "Right@Example.Invalid",
+    company: "Invented Co",
+    expectedRevision: 1,
+    operationId: randomUUID(),
+  };
+  // ADMINBILL-02: blank or invalid values change nothing.
+  for (const change of [{ company: " " }, { email: "not an email" }])
+    expect(
+      (
+        await invoices.setStudentBilling(admin, {
+          ...input,
+          ...change,
+          operationId: randomUUID(),
+        })
+      ).kind,
+    ).toBe("invalid");
+  // ADMINBILL-03: a member can't.
+  expect((await invoices.setStudentBilling(m.token, input)).kind).toBe(
+    "denied",
+  );
+  expect((await invoices.studentBilling(m.token, m.id)).kind).toBe("denied");
+  expect(ready(await profiles.read(m.token))!.email).toBe(
+    "wrong@example.invalid",
+  );
+  // ADMINBILL-01: the student's own My account reads the correction.
+  expect(ready(await invoices.setStudentBilling(admin, input))).toEqual({
+    name: "Invented student",
+    email: "right@example.invalid",
+    company: "Invented Co",
+    revision: 2,
+  });
+  expect(ready(await profiles.read(m.token))).toEqual({
+    name: "Invented student",
+    email: "right@example.invalid",
+    company: "Invented Co",
+    revision: 2,
+  });
+  expect(ready(await invoices.studentBilling(admin, m.id))!.revision).toBe(2);
+  // A stale form is refused.
+  expect(
+    (
+      await invoices.setStudentBilling(admin, {
+        ...input,
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
+  const history = await pool.query<{ reason: string }>(
+    "SELECT reason FROM billing_change_events WHERE action='billing_details_set' AND member_id=$1",
+    [m.id],
+  );
+  expect(history.rows).toEqual([{ reason: "invoice email" }]);
+  // ADMINBILL-04: the issued invoice keeps its recipient.
+  expect(
+    (
+      ready(await invoices.invoice(admin, m.invoiceId, true)).document as {
+        recipientEmail?: string;
+      }
+    ).recipientEmail,
+  ).toBe("invented-student@example.invalid");
+  // #858: Send again is prefilled with the corrected address.
+  expect(
+    ready(await invoices.invoice(admin, m.invoiceId, true)).billingEmail,
+  ).toBe("right@example.invalid");
+  // Migrations re-run at each start; the new kinds of entry survive it.
+  await migrate(pool);
+  expect(
+    (
+      await pool.query(
+        "SELECT 1 FROM billing_change_events WHERE action IN ('billing_details_set','invoice_marked_sent')",
+      )
+    ).rowCount,
+  ).toBeGreaterThanOrEqual(1);
 });

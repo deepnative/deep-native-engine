@@ -470,8 +470,8 @@ it("HOUR08 return permits only current unissued or safely voided unpaid snapshot
     null,
     { voidReason: null, paidCents: 0, delivery: "not_sent" },
     { voidReason: "Void", paidCents: 1, delivery: "not_sent" },
+    // #858: a send still in progress holds the month.
     { voidReason: "Void", paidCents: 0, delivery: "sending" },
-    { voidReason: "Void", paidCents: 0, delivery: "unconfirmed" },
   ])
     expect(
       (
@@ -482,6 +482,16 @@ it("HOUR08 return permits only current unissued or safely voided unpaid snapshot
         }).service.returnCoaching(token, action)
       ).kind,
     ).toBe("conflict");
+  // #858 RESEND-04: a voided Unconfirmed invoice's month can be returned.
+  expect(
+    (
+      await fixture({
+        admin: true,
+        entry: { ...submitted, state: "invoiced", invoiceId: id },
+        invoice: { voidReason: "Void", paidCents: 0, delivery: "unconfirmed" },
+      }).service.returnCoaching(token, action)
+    ).kind,
+  ).toBe("ready");
   const receipt = {
     digest: invoiceDigest({ action: "coaching-return", input: action }),
     result: { month, revision: 3 },

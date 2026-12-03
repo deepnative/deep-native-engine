@@ -3171,6 +3171,15 @@
       "expected": "The page says what a key can and can't do; an empty name creates nothing; the key is shown once and never again; no key, a wrong key or the key as a cookie opens nothing; the eight tools are all read-only and answer with the key owner's own account; an extra reference is refused and there is no administrator tool; the page shows the key was used; after revoking, the key answers 401; no sideways scroll",
       "issues": [915, 916],
       "critical": false
+    },
+    {
+      "id": "L364",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated configured (real) Deep Native invoicing in a fresh database, a test sender that fails for an address containing \"wrong\", a student with a mistyped invoice email and a rate; desktop/mobile Chromium",
+      "steps": "#858 RESEND-01/03, #921 ADMINBILL-01/04: the student requests the previous period; the administrator issues and sends it and the send fails; the administrator corrects the invoice email under Billing details on the student's page, reads Change history, and chooses Send again on the invoice",
+      "expected": "The failed send leaves the invoice Unconfirmed with Send again or Mark as sent; the corrected email shows on the student's page and My account, and Change history names the field but not the address; Send again is prefilled with the corrected address, warns of a second email and sends once; the invoice is Sent, the timeline lists both attempts with their addresses, and the issued document keeps its recipient; no sideways scroll",
+      "issues": [858, 921],
+      "critical": false
     }
   ],
   "fullMvp": [
