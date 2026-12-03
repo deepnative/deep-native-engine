@@ -30,6 +30,15 @@ const token = "d".repeat(64),
 
 const ready = (value: unknown) =>
   vi.fn(async (..._args: unknown[]) => ({ kind: "ready", value }) as never);
+/** As the assignment store answers: good until its session's deadline. */
+const live = (value: unknown) => ({
+  kind: "ready",
+  value,
+  observedAt: when,
+  deadline: Number.MAX_VALUE,
+});
+const lasting = (value: unknown) =>
+  vi.fn(async (..._args: unknown[]) => live(value) as never);
 const gives = (result: unknown) =>
   vi.fn(async (..._args: unknown[]) => result as never);
 const receipt = (over: Record<string, unknown> = {}) => ({
@@ -128,17 +137,17 @@ function stores() {
       resolve: gives({ kind: "applied", receipt: mutation }),
     },
     assignment: {
-      admin: ready(null),
-      inbox: ready({ items: [receipt()], nextCursor: null }),
-      history: ready({
+      admin: lasting(null),
+      inbox: lasting({ items: [receipt()], nextCursor: null }),
+      history: lasting({
         requestId,
         observedAt: when,
         withdrawn: false,
         items: [grant()],
         nextCursor: null,
       }),
-      take: ready({ requestId, grantId, disposition: "created" }),
-      revoke: ready({ requestId, grantId, disposition: "revoked" }),
+      take: lasting({ requestId, grantId, disposition: "created" }),
+      revoke: lasting({ requestId, grantId, disposition: "revoked" }),
     },
   };
 }
@@ -576,6 +585,7 @@ it("MCPSUP-03 an administrator's key takes a request in two calls and is told th
   const taken = await twice("admin_take_support_request", { requestId });
   expect(taken.preview).toEqual({
     requestId,
+    receivedAt: when.toISOString(),
     effect:
       "You will be able to read and answer this request, including the member's private text, until your administrator session ends. It is recorded in the request's assignment history.",
   });
@@ -779,22 +789,22 @@ it("MCPSUP-05 a grant is revoked in two calls from the request's assignment hist
       }),
     ),
   ).toContain("isn't in that request's assignment history");
-  fakes.assignment.history.mockResolvedValueOnce({
-    kind: "ready",
-    value: {
+  fakes.assignment.history.mockResolvedValueOnce(
+    live({
       requestId,
       observedAt: when,
       withdrawn: false,
       items: [grant({ state: "revoked", revokedAt: later })],
       nextCursor: null,
-    },
-  } as never);
+    }) as never,
+  );
   expect(text(await call("admin_revoke_support_assignment", scope))).toContain(
     "already revoked",
   );
+  // The store gives one answer for an unknown request and an ended session.
   fakes.assignment.history.mockResolvedValueOnce({ kind: "denied" } as never);
-  expect(text(await call("admin_revoke_support_assignment", scope))).toBe(
-    ADMIN_CHANGES_ENDED,
+  expect(text(await call("admin_revoke_support_assignment", scope))).toContain(
+    "there is no such support request",
   );
   for (const kind of ["denied", "conflict", "unavailable"]) {
     fakes.assignment.revoke.mockResolvedValueOnce({ kind } as never);
@@ -870,4 +880,147 @@ it("MCPSUP-01 MCPSUP-05 a store that can't answer is reported as unavailable or 
       kind,
     ).toBe(true);
   }
+});
+
+it("MCPSUP-03 MCPSUP-05 take and revoke look where the pages look: a request the inbox no longer offers is not previewed, a grant on a later page is found, and an answer that outlived the session is refused", async () => {
+  const { fakes, call, twice } = setup("admin-change");
+  const history = (over: Record<string, unknown>) =>
+    live({
+      requestId,
+      observedAt: when,
+      withdrawn: false,
+      items: [],
+      nextCursor: null,
+      ...over,
+    }) as never;
+  const take = () => call("admin_take_support_request", { requestId });
+  // Unknown, withdrawn or resolved: no code is given.
+  fakes.assignment.history.mockResolvedValueOnce({ kind: "denied" } as never);
+  expect(text(await take())).toContain("there is no such support request");
+  fakes.assignment.history.mockResolvedValueOnce({
+    kind: "unavailable",
+  } as never);
+  expect(text(await take())).toContain("can't be read right now");
+  fakes.assignment.history.mockResolvedValueOnce(history({ withdrawn: true }));
+  expect(text(await take())).toContain("can't be taken");
+  for (const over of [{ resolvedAt: later }, { withdrawnAt: later }]) {
+    fakes.assignment.inbox.mockResolvedValueOnce(
+      live({ items: [receipt(over)], nextCursor: null }) as never,
+    );
+    expect(text(await take())).toContain("can't be taken");
+  }
+  // On the inbox's second page: found, with its date.
+  fakes.assignment.inbox
+    .mockResolvedValueOnce(
+      live({
+        items: [receipt({ requestId: "other" })],
+        nextCursor: "page-2",
+      }) as never,
+    )
+    .mockResolvedValueOnce(
+      live({ items: [receipt()], nextCursor: null }) as never,
+    );
+  expect(body(await take()).willChange).toMatchObject({
+    receivedAt: when.toISOString(),
+  });
+  expect(fakes.assignment.inbox).toHaveBeenLastCalledWith(adminToken, "page-2");
+  // Past the inbox's pages, or the inbox unread: previewed without a date.
+  fakes.assignment.inbox.mockResolvedValueOnce({
+    kind: "unavailable",
+  } as never);
+  expect(body(await take()).willChange).toEqual({
+    requestId,
+    effect: expect.any(String),
+  });
+  fakes.assignment.inbox.mockResolvedValue(
+    live({ items: [], nextCursor: "more" }) as never,
+  );
+  fakes.assignment.inbox.mockClear();
+  expect(body(await take()).willChange).not.toHaveProperty("receivedAt");
+  expect(fakes.assignment.inbox).toHaveBeenCalledTimes(25);
+  // A grant on the history's second page is revoked as the page would.
+  fakes.assignment.history
+    .mockResolvedValueOnce(
+      history({ items: [grant({ grantId: "older" })], nextCursor: "next" }),
+    )
+    .mockResolvedValueOnce(history({ items: [grant()] }));
+  await twice("admin_revoke_support_assignment", scope);
+  expect(fakes.assignment.history).toHaveBeenLastCalledWith(
+    adminToken,
+    requestId,
+    "next",
+  );
+  // Never found, however many pages.
+  fakes.assignment.history.mockResolvedValue(
+    history({ items: [], nextCursor: "more" }),
+  );
+  fakes.assignment.history.mockClear();
+  expect(text(await call("admin_revoke_support_assignment", scope))).toContain(
+    "isn't in that request's assignment history",
+  );
+  expect(fakes.assignment.history).toHaveBeenCalledTimes(25);
+  // The store refuses the revoke itself.
+  fakes.assignment.history.mockResolvedValue(history({ items: [grant()] }));
+  fakes.assignment.revoke.mockResolvedValueOnce({ kind: "denied" } as never);
+  const first = await call("admin_revoke_support_assignment", scope);
+  expect(
+    text(
+      await call("admin_revoke_support_assignment", {
+        ...scope,
+        confirmationCode: body(first).confirmationCode,
+      }),
+    ),
+  ).toContain("there is no such support request");
+  // An answer read under a session that has since run out is not returned.
+  const expired = {
+    ...live({ items: [receipt()], nextCursor: null }),
+    deadline: 0,
+  };
+  fakes.assignment.inbox.mockResolvedValue(expired as never);
+  expect(text(await call("admin_list_support_inbox"))).toContain(
+    "no longer allowed",
+  );
+  fakes.assignment.history.mockResolvedValue({
+    ...(history({ items: [grant()] }) as object),
+    deadline: Number.NaN,
+  } as never);
+  expect(
+    text(await call("admin_get_support_assignment_history", { requestId })),
+  ).toContain("there is no such support request");
+  // The page's fifth action has no tool, so it isn't offered as one.
+  fakes.requests.operatorWorklist.mockResolvedValueOnce({
+    kind: "ready",
+    value: {
+      items: [
+        operator({
+          operatorContext: {
+            ...operator().operatorContext,
+            allowedActions: ["coverage-review", "reply"],
+          },
+        }),
+      ],
+      nextCursor: null,
+    },
+  } as never);
+  expect(
+    body(await call("admin_list_my_support_requests")).requests,
+  ).toMatchObject([{ allowedActions: ["reply"] }]);
+  // A request sent, withdrawn and sent again under the same key.
+  const student = setup("change");
+  student.fakes.requests.create.mockResolvedValueOnce({
+    kind: "withdrawn",
+  } as never);
+  const asked = await student.call("send_support_request", {
+    subject: "a",
+    body: "b",
+  });
+  expect(
+    text(
+      await student.call("send_support_request", {
+        subject: "a",
+        body: "b",
+        confirmationCode: body(asked).confirmationCode,
+      }),
+    ),
+  ).toContain("already sent and then withdrawn");
 });

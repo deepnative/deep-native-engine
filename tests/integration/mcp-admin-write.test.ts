@@ -63,7 +63,7 @@ const pool = testPool(),
   host = "127.0.0.1:3000",
   sent: { to: string; link: string; pdf: string }[] = [];
 let sendFails = false;
-const application = app(members, {
+const settings: Parameters<typeof app>[1] = {
   origin,
   secret,
   mode: "test" as const,
@@ -98,7 +98,8 @@ const application = app(members, {
   privateSupportIntake: true,
   agentKeys: keys,
   agentChanges: changes,
-});
+};
+const application = app(members, settings);
 let week: string, today: string;
 const ready = <T>(result: InvoiceResult<T>): T => {
   if (result.kind !== "ready")
@@ -1619,8 +1620,27 @@ it("MCPSUP-03 MCPSUP-04 an administrator's agent reads the inbox, takes a reques
   });
   expect(says(guess)).toContain("no current grant");
   expect(says(guess)).not.toContain("Invented");
+  // No such request: no code is given, and nothing is recorded.
+  expect(
+    says(
+      await tool(key, "admin_take_support_request", {
+        requestId: randomUUID(),
+      }),
+    ),
+  ).toContain("there is no such support request");
   const taken = await twice(key, "admin_take_support_request", { requestId });
+  expect(taken.preview.receivedAt).toBe(
+    created.receipt.receivedAt.toISOString(),
+  );
   const scope = { requestId, grantId: taken.done.grantId as string };
+  const reads = async () =>
+    (
+      await pool.query(
+        "SELECT count(*)::int n FROM support_request_events WHERE request_id=$1 AND action='detail-read'",
+        [requestId],
+      )
+    ).rows[0].n as number;
+  expect(await reads()).toBe(0);
   expect(
     (await tool(key, "admin_list_my_support_requests")).structuredContent,
   ).toMatchObject({
@@ -1637,6 +1657,18 @@ it("MCPSUP-03 MCPSUP-04 an administrator's agent reads the inbox, takes a reques
   ).toMatchObject({
     request: { body: "Invented member request text", messages: [] },
   });
+  // Opening the request is recorded as a read, as its page is.
+  expect(await reads()).toBe(1);
+  // The form's limit on a message, before the request is opened again.
+  expect(
+    (
+      await tool(key, "admin_reply_to_support_request", {
+        ...scope,
+        body: "r".repeat(2001),
+      })
+    ).isError,
+  ).toBe(true);
+  expect(await reads()).toBe(1);
   expect(
     (
       await twice(key, "admin_add_support_note", {
@@ -1732,9 +1764,46 @@ it("MCPSUP-05 MCPSUP-06 a revoked grant, an allowance without changes and an end
   expect(
     says(await tool(key, "admin_revoke_support_assignment", scope)),
   ).toContain("already revoked");
+  expect(
+    says(
+      await tool(key, "admin_revoke_support_assignment", {
+        requestId: randomUUID(),
+        grantId: scope.grantId,
+      }),
+    ),
+  ).toContain("there is no such support request");
   // MCPSUP-06: allowed again without the box, the desk is read and no more.
   expect((await allow(owner, credential, id)).status).toBe(303);
   expect((await tool(key, "admin_list_support_inbox")).isError).toBeUndefined();
+  // AC2: where the browser has no assignment pages, the agent has no desk.
+  for (const off of [
+    { localSupportAssignment: false },
+    { localStaffEntry: false },
+    { mode: "live" as const },
+  ]) {
+    const without = app(members, { ...settings, ...off });
+    const asked = (name: string) =>
+      withLoopback(without, (s) =>
+        request(s)
+          .post("/mcp")
+          .set("Host", host)
+          .set("Authorization", `Bearer ${key}`)
+          .send({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: {} },
+          }),
+      );
+    expect(
+      (await asked("admin_list_support_inbox")).body.result.content[0].text,
+      JSON.stringify(off),
+    ).toContain("isn't set up");
+    expect(
+      (await asked("admin_list_my_support_requests")).body.result.content[0]
+        .text,
+    ).toContain("isn't set up");
+  }
   expect(
     (await call(key, "admin_take_support_request", { requestId })).body.error
       .code,

@@ -32,6 +32,9 @@ export type WriteKit = Pick<typeof Reads, "refused"> &
     /** What a key that may no longer make administrator changes is told. */
     ended?: string;
   };
+type Assignment = NonNullable<SupportStores["assignment"]>;
+/** Enough pages to find one request or grant; the pages hold 20 each. */
+const PAGES = 25;
 export interface SupportStores {
   requests?: Pick<
     SupportRequestStore,
@@ -84,6 +87,21 @@ const NO_GRANT =
   "That request can't be read or changed. Either administrator tools are no longer allowed for this key, or you hold no current grant for that request (see admin_list_my_support_requests, or take it with admin_take_support_request).";
 const WITHDRAWN =
   "Nothing can be read or changed: the member withdrew that request, which removed its text.";
+const DESK_ENDED =
+  "That can't be read: administrator tools are no longer allowed for this key.";
+const NO_REQUEST =
+  "That can't be read or changed: there is no such support request, its member's account is closing, or administrator tools are no longer allowed for this key.";
+/** The assignment pages refuse an answer that outlived the session it was read under. */
+const live = <T extends { kind: string }>(result: T): T | { kind: "denied" } =>
+  result.kind === "ready" &&
+  !(
+    Number.isFinite((result as unknown as { deadline: number }).deadline) &&
+    performance.now() < (result as unknown as { deadline: number }).deadline
+  )
+    ? { kind: "denied" }
+    : result;
+/** The four forms a granted request's page has a tool for. */
+const ACTIONS = ["acknowledge", "note", "reply", "resolve"];
 const CANT_TAKE =
   "Nothing was changed: that request can't be taken. It may be withdrawn or resolved, or its member's account may be closing.";
 
@@ -142,7 +160,9 @@ const granted = (r: SupportOperatorSummary) => ({
   ...own(r),
   grantId: r.grantId,
   grantExpiresAt: at(r.operatorContext.grantExpiresAt),
-  allowedActions: r.operatorContext.allowedActions,
+  allowedActions: r.operatorContext.allowedActions.filter((action) =>
+    ACTIONS.includes(action),
+  ),
 });
 /** The three lines every desk preview opens with. */
 const named = (r: SupportOperatorDetail) => ({
@@ -277,7 +297,7 @@ export function studentSupportWrites({
         return result.kind === "withdrawn"
           ? {
               kind: "explained",
-              text: "Nothing was sent: this account is closing, so it can't send a support request.",
+              text: "Nothing was sent: that request was already sent and then withdrawn.",
             }
           : result;
       },
@@ -326,6 +346,19 @@ export function studentSupportWrites({
   ];
 }
 
+/** One request's line in the inbox, looking through its pages. */
+async function inInbox(assignment: Assignment, token: string, id: string) {
+  let cursor: string | undefined;
+  for (let page = 0; page < PAGES; page++) {
+    const read = live(await assignment.inbox(token, cursor));
+    if (read.kind !== "ready") return undefined;
+    const found = read.value.items.find((item) => item.requestId === id);
+    if (found || !read.value.nextCursor) return found;
+    cursor = read.value.nextCursor;
+  }
+  return undefined;
+}
+
 /** A desk read that was refused. */
 function deskUnread(kind: string, refused: ReadKit["refused"]): ToolResult {
   if (kind === "denied") return says(NO_GRANT);
@@ -351,10 +384,13 @@ export function adminSupportReads({
       async run(stores, token, args) {
         if (!exactly(args, { cursor: "string" })) return refused("invalid");
         if (!stores.support?.assignment) return refused("not-set-up");
-        const result = await stores.support.assignment.inbox(
-          token,
-          args.cursor as string | undefined,
+        const result = live(
+          await stores.support.assignment.inbox(
+            token,
+            args.cursor as string | undefined,
+          ),
         );
+        if (result.kind === "denied") return says(DESK_ENDED);
         if (result.kind !== "ready") return deskUnread(result.kind, refused);
         return data({
           requests: result.value.items.map(state),
@@ -441,11 +477,14 @@ export function adminSupportReads({
         )
           return refused("invalid");
         if (!stores.support?.assignment) return refused("not-set-up");
-        const result = await stores.support.assignment.history(
-          token,
-          args.requestId,
-          args.cursor as string | undefined,
+        const result = live(
+          await stores.support.assignment.history(
+            token,
+            args.requestId,
+            args.cursor as string | undefined,
+          ),
         );
+        if (result.kind === "denied") return says(NO_REQUEST);
         if (result.kind !== "ready") return deskUnread(result.kind, refused);
         return data({
           requestId: result.value.requestId,
@@ -489,7 +528,7 @@ function act(
   return write<Acting>({
     name,
     title,
-    description: `Administrator: ${description} Needs a current grant for the request. ${TWO_CALLS}`,
+    description: `Administrator: ${description} Needs a current grant for the request. The first call opens the request, which is recorded in its history as a read, as opening its page is. ${TWO_CALLS}`,
     inputSchema: schema(
       {
         requestId: DESK_REQUEST,
@@ -526,7 +565,11 @@ function act(
       if (read.kind !== "ready") return deskUnread(read.kind, refused);
       if (!read.value.operatorContext.allowedActions.includes(action))
         return says(
-          `Nothing was changed: "${title}" isn't offered for that request now. Its page allows: ${read.value.operatorContext.allowedActions.join(", ") || "nothing"}.`,
+          `Nothing was changed: "${title}" isn't offered for that request now. Its page allows: ${
+            read.value.operatorContext.allowedActions
+              .filter((allowed) => ACTIONS.includes(allowed))
+              .join(", ") || "nothing"
+          }.`,
         );
       return {
         summary: {
@@ -561,9 +604,11 @@ function act(
 }
 
 /** What an allowance with changes lets an administrator's key do at the desk. */
-export function adminSupportWrites(kit: WriteKit): Write<unknown>[] {
+export function adminSupportWrites(
+  kit: WriteKit & { ended: string },
+): Write<unknown>[] {
   const { refused, CODE, TWO_CALLS, changing } = kit,
-    ended = says(kit.ended!);
+    ended = says(kit.ended);
   return [
     write<{ requestId: string; key: string }>({
       name: "admin_take_support_request",
@@ -576,12 +621,22 @@ export function adminSupportWrites(kit: WriteKit): Write<unknown>[] {
       async prepare(stores, token, args) {
         if (!id(args.requestId)) return refused("invalid");
         if (!stores.support?.assignment) return refused("not-set-up");
-        const allowed = await stores.support.assignment.admin(token);
+        const assignment = stores.support.assignment;
+        const allowed = await assignment.admin(token);
         if (allowed.kind !== "ready")
           return allowed.kind === "denied" ? ended : refused("unavailable");
+        // The request must exist and not be withdrawn, as the inbox's form.
+        const known = live(await assignment.history(token, args.requestId));
+        if (known.kind === "denied") return says(NO_REQUEST);
+        if (known.kind !== "ready") return refused("unavailable");
+        if (known.value.withdrawn) return says(CANT_TAKE);
+        // Its dates, where the inbox still lists it.
+        const listed = await inInbox(assignment, token, args.requestId);
+        if (listed?.resolvedAt || listed?.withdrawnAt) return says(CANT_TAKE);
         return {
           summary: {
             requestId: args.requestId,
+            ...(listed ? { receivedAt: at(listed.receivedAt) } : {}),
             effect:
               "You will be able to read and answer this request, including the member's private text, until your administrator session ends. It is recorded in the request's assignment history.",
           },
@@ -665,17 +720,21 @@ export function adminSupportWrites(kit: WriteKit): Write<unknown>[] {
       async prepare(stores, token, args) {
         if (!id(args.requestId) || !id(args.grantId)) return refused("invalid");
         if (!stores.support?.assignment) return refused("not-set-up");
-        const read = await stores.support.assignment.history(
-          token,
-          args.requestId,
-        );
-        if (read.kind !== "ready")
-          return read.kind === "denied"
-            ? ended
-            : refused(read.kind === "invalid" ? "invalid" : "unavailable");
-        const grant = read.value.items.find(
-          (item) => item.grantId === args.grantId,
-        );
+        const assignment = stores.support.assignment;
+        let grant, cursor: string | undefined;
+        for (let page = 0; page < PAGES && !grant; page++) {
+          const read = live(
+            await assignment.history(token, args.requestId, cursor),
+          );
+          if (read.kind === "denied") return says(NO_REQUEST);
+          if (read.kind !== "ready")
+            return refused(read.kind === "invalid" ? "invalid" : "unavailable");
+          grant = read.value.items.find(
+            (item) => item.grantId === args.grantId,
+          );
+          if (!read.value.nextCursor) break;
+          cursor = read.value.nextCursor;
+        }
         if (!grant)
           return says(
             "Nothing was changed: that grant isn't in that request's assignment history. Read it with admin_get_support_assignment_history.",
@@ -706,7 +765,9 @@ export function adminSupportWrites(kit: WriteKit): Write<unknown>[] {
               kind: "ready",
               value: { requestId: bound.requestId, grantId: bound.grantId },
             }
-          : result;
+          : result.kind === "denied"
+            ? { kind: "explained", text: `Nothing was changed. ${NO_REQUEST}` }
+            : result;
       },
     }),
   ];
