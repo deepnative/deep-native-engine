@@ -12,7 +12,22 @@ const TITLE = "Agent access";
 const time = (at: Date) =>
   `<time datetime="${at.toISOString()}">${readableTime(at)}</time>`;
 
-function entry(item: AgentKeyEntry, csrf: string) {
+/** #920: allow or end administrator tools for one working key. */
+function administratorControl(
+  item: AgentKeyEntry,
+  csrf: string,
+  administration: Date | null,
+) {
+  if (!item.current) return "";
+  const action = `${AGENT_KEYS_PATH}/${escape(item.id)}/administrator`;
+  if (item.administratorUntil)
+    return `<p>Administrator tools are allowed until ${time(item.administratorUntil)}, or until you end administration.</p><form method="post" action="${action}/end">${hidden(csrf)}<button type="submit" class="secondary">End administrator tools for ${escape(item.name)}</button></form>`;
+  return administration
+    ? `<form method="post" action="${action}">${hidden(csrf)}<button type="submit" class="secondary">Allow administrator tools for ${escape(item.name)} until ${time(administration)}</button></form>`
+    : "";
+}
+
+function entry(item: AgentKeyEntry, csrf: string, administration: Date | null) {
   const state = item.current
     ? `Works until ${time(item.expiresAt)}.`
     : item.revokedAt
@@ -24,7 +39,7 @@ function entry(item: AgentKeyEntry, csrf: string) {
   const revoke = item.current
     ? `<form method="post" action="${AGENT_KEYS_PATH}/${escape(item.id)}/revoke">${hidden(csrf)}<button type="submit" class="secondary">Revoke ${escape(item.name)}</button></form>`
     : "";
-  return `<li><strong>${escape(item.name)}</strong><p>Created ${time(item.createdAt)}. ${state} ${used}</p>${revoke}</li>`;
+  return `<li><strong>${escape(item.name)}</strong><p>Created ${time(item.createdAt)}. ${state} ${used}</p>${administratorControl(item, csrf, administration)}${revoke}</li>`;
 }
 
 /** Shown once, in the answer to the form that created the key. */
@@ -39,9 +54,15 @@ export function agentKeysPage(
   origin: string,
   fresh?: { key: string; name: string },
   problem?: "invalid" | "limit",
+  /** #920: when this browser's administrator session ends, if it has one. */
+  administration: Date | null = null,
 ) {
   const current = entries.filter((item) => item.current);
   const ended = entries.filter((item) => !item.current);
+  // #920: an administrator is told what an allowed key reads further down.
+  const administratorTools =
+    administration !== null ||
+    current.some((item) => item.administratorUntil !== null);
   const notice =
     problem === "invalid"
       ? `<p class="notice" role="alert">No key was created. Give it a name of 1 to ${AGENT_KEY_NAME_LENGTH} characters on one line.</p>`
@@ -54,23 +75,35 @@ export function agentKeysPage(
       : `<p>You have ${AGENT_KEY_LIMIT} working keys. Revoke one to create another.</p>`;
   return page(
     TITLE,
-    `<section class="reading"><p class="eyebrow">My account</p><h1>${TITLE}</h1><p class="lead">An agent key lets an AI agent you run, such as Claude or Codex, read your own account here through MCP: your billing details, coaching hours, invoices, courses and saved records.</p><p>A key can't change anything, can't open anyone else's records and is never an administrator. What the agent reads goes to the AI service you use it with. A key works for ${AGENT_KEY_DAYS} days, stops when you revoke it or delete your account, and needs you to be signed in on at least one browser.</p></section>${fresh ? created(fresh.key, fresh.name, origin) : ""}
+    `<section class="reading"><p class="eyebrow">My account</p><h1>${TITLE}</h1><p class="lead">An agent key lets an AI agent you run, such as Claude or Codex, read your own account here through MCP: your billing details, coaching hours, invoices, courses and saved records.</p><p>${administratorTools ? "A key can't change anything." : "A key can't change anything, can't open anyone else's records and is never an administrator."} What the agent reads goes to the AI service you use it with. A key works for ${AGENT_KEY_DAYS} days, stops when you revoke it or delete your account, and needs you to be signed in on at least one browser.</p></section>${fresh ? created(fresh.key, fresh.name, origin) : ""}${
+      administration
+        ? `<section class="reading" aria-labelledby="agent-keys-administrator"><h2 id="agent-keys-administrator">Administrator tools</h2><p>You have administration open in this browser until ${time(administration)}. Until then you can allow one of your working keys to read what the administration pages show: Students, a student's coaching page, Invoices, Roles and Change history. It can't change anything.</p><p>An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use it with. The <a href="/terms">Terms and privacy</a> page tells students this. Allowing stops when you end it here, when you end administration, when your administrator session runs out or when you sign out. It is recorded in Change history.</p></section>`
+        : ""
+    }
 <section class="reading" aria-labelledby="agent-keys-current"><h2 id="agent-keys-current">Working keys</h2>${
       current.length
-        ? `<ul>${current.map((item) => entry(item, csrf)).join("")}</ul>`
+        ? `<ul>${current.map((item) => entry(item, csrf, administration)).join("")}</ul>`
         : '<p role="status">You have no working keys.</p>'
     }</section>
 <section class="reading" aria-labelledby="agent-keys-new"><h2 id="agent-keys-new">Create a key</h2>${notice}${form}</section>${
       ended.length
-        ? `<section class="reading" aria-labelledby="agent-keys-ended"><h2 id="agent-keys-ended">Ended</h2><ul>${ended.map((item) => entry(item, csrf)).join("")}</ul></section>`
+        ? `<section class="reading" aria-labelledby="agent-keys-ended"><h2 id="agent-keys-ended">Ended</h2><ul>${ended.map((item) => entry(item, csrf, null)).join("")}</ul></section>`
         : ""
     }<section class="reading"><p><a href="/account">My account</a></p></section>`,
   );
 }
 
 export function agentKeysRefusal(
-  status: "invalid" | "unavailable",
+  status: "invalid" | "unavailable" | "no-administration",
 ): [number, string] {
+  if (status === "no-administration")
+    return [
+      403,
+      page(
+        TITLE,
+        `<section class="reading"><h1>Enter administration first</h1><p>Nothing changed. A key can be allowed to use administrator tools only from a browser that has administration open for your own account. Enter administration, then come back to this page.</p><p><a href="/admin">Administration</a> · <a href="${AGENT_KEYS_PATH}">${TITLE}</a></p></section>`,
+      ),
+    ];
   return status === "invalid"
     ? [
         400,
