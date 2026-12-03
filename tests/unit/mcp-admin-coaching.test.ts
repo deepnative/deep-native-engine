@@ -663,6 +663,29 @@ it("MCPCOACH-04 MCPCOACH-05 invoices are issued from a request and from a draft,
     { ...student },
   ]);
 
+  // As the page: no issue form for a zero total or another billing mode.
+  for (const snapshot of [
+    { ...entry().snapshot, subtotalCents: 0 },
+    { ...entry().snapshot, sample: true },
+  ]) {
+    fakes.invoices.coachingOverview.mockResolvedValueOnce({
+      kind: "ready",
+      value: overview({ entry: entry({ snapshot }) }),
+    } as never);
+    expect(
+      text(await call("admin_issue_hours_invoice", { ...student, period })),
+    ).toContain("can't be invoiced as it stands");
+  }
+  // Requested hours are not a draft.
+  expect(
+    text(
+      await call("admin_issue_invoice_from_draft", {
+        ...student,
+        period,
+        reason: "x",
+      }),
+    ),
+  ).toContain("aren't a saved draft");
   // A draft is issued at the current rate, with a reason.
   fakes.invoices.coachingOverview.mockResolvedValue({
     kind: "ready",
@@ -692,6 +715,14 @@ it("MCPCOACH-04 MCPCOACH-05 invoices are issued from a request and from a draft,
       reason: "They asked by phone",
     },
   );
+  // A draft was never requested: nothing to issue as a request or return.
+  for (const [name, args] of [
+    ["admin_issue_hours_invoice", {}],
+    ["admin_return_hours", { reason: "x" }],
+  ] as const)
+    expect(text(await call(name, { ...student, period, ...args }))).toContain(
+      "hasn't requested an invoice",
+    );
   await refusedAll(call, "admin_issue_invoice_from_draft", [
     { ...student, period },
     { ...student, period, reason: "x", paymentTerms: 3 },
@@ -814,6 +845,7 @@ it("MCPCOACH-05 terms are saved as a new version, an agreed change is recorded a
   const invoice = await twice("admin_issue_terms_invoice", student);
   expect(invoice.preview).toEqual({
     ...who,
+    billedTo: "Invented Payer",
     termsVersion: 2,
     priceCents: 150000,
     taxCents: 19500,
@@ -831,6 +863,18 @@ it("MCPCOACH-05 terms are saved as a new version, an agreed change is recorded a
     { ...student, taxCents: 5 },
     { ...student, paymentTerms: "later" },
   ]);
+  // No billing details saved: nobody to invoice.
+  fakes.invoices.studentBilling.mockResolvedValueOnce({
+    kind: "ready",
+    value: null,
+  } as never);
+  expect(text(await call("admin_issue_terms_invoice", student))).toContain(
+    "no billing details",
+  );
+  fakes.invoices.studentBilling.mockResolvedValueOnce({
+    kind: "denied",
+  } as never);
+  expect((await call("admin_issue_terms_invoice", student)).isError).toBe(true);
   // No terms yet: first version from 0, and no invoice.
   fakes.coachingTerms.forStudent.mockResolvedValue({
     kind: "ready",
@@ -921,4 +965,121 @@ it("MCPCOACH-06 a site without these stores, a student who is gone and an ended 
   });
   expect(text(second)).toBe(ADMIN_CHANGES_ENDED);
   expect(fakes.invoices.setBillingItem).not.toHaveBeenCalled();
+});
+
+it("MCPCOACH-06 every tool that names a student stops at a page it can't read, and passes on what the store refuses", async () => {
+  const { call, fakes, changes } = setup();
+  const terms = {
+    priceCents: 1000,
+    startsOn: period,
+    endsOn: period,
+    renewsOn: period,
+    reviewMinutes: 0,
+    coachingSessions: 0,
+    aiRequests: 0,
+  };
+  const calls: [string, Record<string, unknown>][] = [
+    ["admin_set_hourly_rate", { rateCents: 1, effectiveMonth: "2026-12" }],
+    ["admin_set_billing_period", { length: "month" }],
+    ["admin_set_billing_item", { item: "Mentoring" }],
+    [
+      "admin_set_student_billing_details",
+      { name: "A", company: "B", email: "a@example.invalid" },
+    ],
+    ["admin_set_period_open", { periodStart: period, state: "closed" }],
+    ["admin_change_hours", { period, minutes: 1, reason: "x" }],
+    ["admin_return_hours", { period, reason: "x" }],
+    ["admin_issue_hours_invoice", { period }],
+    ["admin_issue_invoice_from_draft", { period, reason: "x" }],
+    ["admin_save_coaching_terms", terms],
+    ["admin_record_agreed_change", { kind: "other", agreed: "a", reason: "b" }],
+    ["admin_issue_terms_invoice", {}],
+  ];
+  expect(calls.map(([name]) => name)).toEqual(ADMIN_COACHING_TOOL_NAMES);
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "not-found",
+  } as never);
+  for (const [name, args] of calls)
+    expect((await call(name, { ...student, ...args })).isError, name).toBe(
+      true,
+    );
+  expect(changes.beginAdministrator).not.toHaveBeenCalled();
+
+  // A student with no rate yet and a page with no period: said as nothing.
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "ready",
+    value: overview({ rate: null, period: null }),
+  } as never);
+  expect(
+    body(
+      await call("admin_set_hourly_rate", {
+        ...student,
+        rateCents: 9000,
+        effectiveMonth: "2026-12",
+      }),
+    ).willChange,
+  ).toMatchObject({ currentRateCents: null, currentRateFrom: null });
+  expect(
+    body(
+      await call("admin_change_hours", {
+        ...student,
+        period,
+        minutes: 1,
+        reason: "x",
+      }),
+    ).willChange,
+  ).toMatchObject({ period: null });
+
+  // The store refuses the second call: nothing is reported as changed.
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "ready",
+    value: overview({ entry: entry({ state: "draft", snapshot: null }) }),
+  } as never);
+  const refusedBy = async (
+    name: string,
+    args: Record<string, unknown>,
+    store: { mockResolvedValueOnce(value: never): unknown },
+  ) => {
+    const first = await call(name, args);
+    store.mockResolvedValueOnce({ kind: "conflict" } as never);
+    const second = await call(name, {
+      ...args,
+      confirmationCode: body(first).confirmationCode,
+    });
+    expect(second.isError, name).toBe(true);
+    expect(changes.finish).toHaveBeenLastCalledWith("row", "refused");
+  };
+  await refusedBy(
+    "admin_issue_invoice_from_draft",
+    { ...student, period, reason: "x" },
+    fakes.invoices.issueCoachingFromDraft,
+  );
+  await refusedBy(
+    "admin_set_period_open",
+    { periodStart: "2026-11-29", state: "open" },
+    fakes.invoices.setPeriodOpen,
+  );
+  await refusedBy(
+    "admin_save_coaching_terms",
+    { ...student, ...terms },
+    fakes.coachingTerms.save,
+  );
+  // A typed tax on a draft, where the site works it out.
+  expect(
+    text(
+      await call("admin_issue_invoice_from_draft", {
+        ...student,
+        period,
+        reason: "x",
+        taxCents: 1,
+      }),
+    ),
+  ).toContain("leave `taxCents` out");
+  // The invoices are set up but the package store is not.
+  const partial = setup({ invoices: stores().invoices } as Fakes);
+  expect(
+    text(
+      await partial.call("admin_save_coaching_terms", { ...student, ...terms }),
+    ),
+  ).toContain("isn't set up");
 });

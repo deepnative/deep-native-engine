@@ -124,6 +124,8 @@ const who = (v: Overview) => ({
 });
 const dates = (v: Overview) =>
   v.period ? { start: v.period.start, end: v.period.end } : null;
+const NOT_REQUESTED =
+  "Nothing was changed: the student hasn't requested an invoice for those hours.";
 const NO_HOURS =
   "Nothing was changed: that student has no hours saved for that period.";
 
@@ -205,7 +207,8 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
         },
         effectiveMonth: {
           type: "string",
-          description: "The first month it applies to, YYYY-MM.",
+          description:
+            "The first month it applies to, YYYY-MM. A period uses the rate in effect in the month of its first day, so to cover a period already under way give that period's month.",
         },
         ...CODE,
       },
@@ -630,6 +633,7 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       const { v } = read,
         reason = (args.reason as string).trim();
       if (!v.entry) return says(NO_HOURS);
+      if (v.entry.state !== "submitted") return says(NOT_REQUESTED);
       return {
         summary: {
           ...who(v),
@@ -680,9 +684,15 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       const { v } = read,
         requested = v.entry?.snapshot;
       if (!v.entry) return says(NO_HOURS);
-      if (!requested)
+      if (v.entry.state !== "submitted" || !requested)
         return says(
-          "Nothing was changed: the student hasn't requested an invoice for those hours. To issue from their saved draft, use admin_issue_invoice_from_draft.",
+          `${NOT_REQUESTED} To issue from their saved draft, use admin_issue_invoice_from_draft.`,
+        );
+      // As the page: a zero total, or a request made in the other billing
+      // mode, has no issue form.
+      if (requested.subtotalCents <= 0 || requested.sample !== v.sample)
+        return says(
+          "Nothing was changed: that request can't be invoiced as it stands (a zero total, or it was requested in a different billing mode). Return it with admin_return_hours.",
         );
       const chosen = issueChoice(stores, args);
       if (!("choice" in chosen)) return chosen;
@@ -744,6 +754,10 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       if (!("v" in read)) return read;
       const { v } = read;
       if (!v.entry) return says(NO_HOURS);
+      if (v.entry.state !== "draft")
+        return says(
+          "Nothing was changed: those hours aren't a saved draft. For requested hours use admin_issue_hours_invoice.",
+        );
       const subtotalCents = v.rate
         ? coachingSubtotal(v.entry.minutes, v.rate.cents)
         : null;
@@ -964,11 +978,20 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
         return says(
           "Nothing was changed: that student has no coaching terms to invoice. Save them with admin_save_coaching_terms.",
         );
+      // The invoice goes to the saved billing details; without them the
+      // package page offers no invoice.
+      const to = await stores.invoices!.studentBilling(token, read.v.ownerId);
+      if (to.kind !== "ready") return unread(to.kind, true);
+      if (!to.value)
+        return says(
+          "Nothing was changed: that student has no billing details to invoice. Save them with admin_set_student_billing_details.",
+        );
       const chosen = issueChoice(stores, args);
       if (!("choice" in chosen)) return chosen;
       return {
         summary: {
           ...who(read.v),
+          billedTo: to.value.name,
           termsVersion: terms.version,
           priceCents: terms.priceCents,
           ...stated(stores, terms.priceCents, chosen.choice),

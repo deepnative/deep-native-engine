@@ -1028,3 +1028,413 @@ it("MCPADMW-03 MCPADMW-06 a student is archived, unarchived and renamed, and the
   ]);
   expect(ADMIN_CHANGES_ENDED).toContain("Agent access");
 });
+
+// #935 MCPCOACH-01..06: coaching administration through the same key, on
+// the real stores.
+const coachingPage = async (credential: string, id: string, period?: string) =>
+  ready(await invoices.coachingOverview(credential, period, id));
+/** A student with a rate who saved 210 minutes for the last period. */
+async function studentWithHours(credential: string, name: string) {
+  const m = await member(name);
+  const rate = ready(
+    await invoices.setCoachingRate(credential, {
+      ownerId: m.id,
+      effectiveMonth: week.slice(0, 7),
+      cents: 12000,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  const saved = ready(
+    await invoices.saveCoaching(m.token, {
+      month: week,
+      minutes: 210,
+      expectedRevision: 0,
+      operationId: randomUUID(),
+      name: "Invented student",
+      email: "student@example.invalid",
+      company: "Invented Co",
+    }),
+  );
+  return { ...m, rateId: rate.rateId, revision: saved.revision };
+}
+
+it("MCPCOACH-01 MCPCOACH-02 an agent sets a student's rate, billing item and billing details in two calls each; a stale preview changes nothing", async () => {
+  const owner = await administrator("Invented Owner Abi"),
+    credential = await enter(owner.token),
+    made = await createKey(owner.token, "Laptop", true),
+    m = await member("Invented Student Bo"),
+    student = { studentReference: m.id };
+  // Allowed without the box: the periods are read, nothing is changed.
+  expect((await allow(owner, credential, made.id)).status).toBe(303);
+  expect(
+    (await tool(made.key, "admin_list_billing_periods")).structuredContent,
+  ).toMatchObject({ periods: expect.any(Array) });
+  expect(
+    (
+      await call(made.key, "admin_set_hourly_rate", {
+        ...student,
+        rateCents: 12000,
+        effectiveMonth: week.slice(0, 7),
+      })
+    ).body.error.code,
+  ).toBe(-32602);
+  expect((await allow(owner, credential, made.id, "yes")).status).toBe(303);
+  const { key } = made;
+
+  const rate = await twice(key, "admin_set_hourly_rate", {
+    ...student,
+    rateCents: 12000,
+    effectiveMonth: week.slice(0, 7),
+  });
+  expect(rate.preview).toMatchObject({
+    student: "Invented Student Bo",
+    currentRateCents: null,
+    newRateCents: 12000,
+  });
+  await twice(key, "admin_set_billing_item", { ...student, item: "Mentoring" });
+  await twice(key, "admin_set_student_billing_details", {
+    ...student,
+    name: "Invented Payer",
+    company: "Invented Co",
+    email: "payer@example.invalid",
+  });
+  const now = await coachingPage(credential, m.id, week);
+  expect(now.rate?.cents).toBe(12000);
+  expect(now.billingItem.item).toBe("Mentoring");
+  expect(ready(await invoices.studentBilling(credential, m.id))).toMatchObject({
+    name: "Invented Payer",
+    company: "Invented Co",
+    email: "payer@example.invalid",
+  });
+  // Out of bounds: refused before anything is read or kept.
+  expect(
+    (
+      await tool(key, "admin_set_billing_item", {
+        ...student,
+        item: "x".repeat(101),
+      })
+    ).isError,
+  ).toBe(true);
+  // The item changes in the browser between the two calls: the store
+  // refuses the revision the preview read.
+  const stale = await tool(key, "admin_set_billing_item", {
+    ...student,
+    item: "Coaching hours",
+  });
+  ready(
+    await invoices.setBillingItem(credential, {
+      ownerId: m.id,
+      item: "Changed in the browser",
+      expectedRevision: now.billingItem.revision,
+      operationId: randomUUID(),
+    }),
+  );
+  expect(
+    (
+      await tool(key, "admin_set_billing_item", {
+        ...student,
+        item: "Coaching hours",
+        confirmationCode: stale.structuredContent!.confirmationCode,
+      })
+    ).isError,
+  ).toBe(true);
+  expect((await coachingPage(credential, m.id)).billingItem.item).toBe(
+    "Changed in the browser",
+  );
+  expect(await listed(credential)).toEqual([
+    "admin_set_hourly_rate:changed",
+    "admin_set_billing_item:changed",
+    "admin_set_student_billing_details:changed",
+    "admin_set_billing_item:refused",
+  ]);
+  // Change history keeps its usual lines beside the agent-key ones.
+  const history = (await page("/operator/changes", owner.token, credential))
+    .text;
+  expect(history).toContain("used one of their agent keys: Set a student");
+});
+
+it("MCPCOACH-03 an agent opens and closes a company-wide period and one of a student's own, only from the listed periods", async () => {
+  const { credential, key } = await agent("Invented Owner Cy"),
+    m = await member("Invented Student Di");
+  const company = async () =>
+    (await tool(key, "admin_list_billing_periods")).structuredContent!
+      .periods as { start: string; open: boolean; started: boolean }[];
+  const coming = (await company()).find((p) => !p.started && !p.open)!;
+  const opened = await twice(key, "admin_set_period_open", {
+    periodStart: coming.start,
+    state: "open",
+  });
+  expect(opened.preview).toMatchObject({
+    companyWide: true,
+    currently: "closed",
+    change: "open",
+  });
+  expect((await company()).find((p) => p.start === coming.start)!.open).toBe(
+    true,
+  );
+  await twice(key, "admin_set_period_open", {
+    periodStart: coming.start,
+    state: "closed",
+  });
+  expect((await company()).find((p) => p.start === coming.start)!.open).toBe(
+    false,
+  );
+  // A day that starts no period, and a student on the company-wide periods.
+  expect(
+    (
+      await tool(key, "admin_set_period_open", {
+        periodStart: "2026-01-06",
+        state: "open",
+      })
+    ).content[0]!.text,
+  ).toContain("isn't one of");
+  expect(
+    (
+      await tool(key, "admin_set_period_open", {
+        studentReference: m.id,
+        periodStart: coming.start,
+        state: "open",
+      })
+    ).content[0]!.text,
+  ).toContain("company-wide periods");
+
+  // The student gets their own ten-day periods, starting in two days.
+  const startsOn = new Date(Date.now() + 2 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const own = await twice(key, "admin_set_billing_period", {
+    studentReference: m.id,
+    length: "custom",
+    days: 10,
+    startsOn,
+  });
+  expect(own.preview).toMatchObject({ newLength: "custom", days: 10 });
+  const periods = (await coachingPage(credential, m.id)).ownPeriods!;
+  const first = periods.find((p) => p.start === startsOn)!;
+  await twice(key, "admin_set_period_open", {
+    studentReference: m.id,
+    periodStart: startsOn,
+    state: first.open ? "closed" : "open",
+  });
+  expect(
+    (await coachingPage(credential, m.id)).ownPeriods!.find(
+      (p) => p.start === startsOn,
+    )!.open,
+  ).toBe(!first.open);
+});
+
+it("MCPCOACH-04 an agent changes hours, returns a request and issues invoices from a request and from a draft, as the student's page does", async () => {
+  const { credential, key } = await agent("Invented Owner Eve"),
+    drafted = await studentWithHours(credential, "Invented Student Flo"),
+    asked = await studentWithHours(credential, "Invented Student Gus");
+  // Saved hours are changed with a reason, then invoiced from the draft.
+  const changed = await twice(key, "admin_change_hours", {
+    studentReference: drafted.id,
+    period: week,
+    minutes: 180,
+    reason: "Agreed by email",
+  });
+  expect(changed.preview).toMatchObject({
+    currentMinutes: 210,
+    newMinutes: 180,
+  });
+  expect(
+    (await coachingPage(credential, drafted.id, week)).entry!.minutes,
+  ).toBe(180);
+  const draft = {
+    studentReference: drafted.id,
+    period: week,
+    reason: "They asked by phone",
+  };
+  // This site takes a typed tax.
+  expect(
+    (await tool(key, "admin_issue_invoice_from_draft", draft)).content[0]!.text,
+  ).toContain("give `taxCents`");
+  const fromDraft = await twice(key, "admin_issue_invoice_from_draft", {
+    ...draft,
+    taxCents: 500,
+    paymentTerms: "net_30",
+  });
+  expect(fromDraft.preview).toMatchObject({
+    minutes: 180,
+    rateCents: 12000,
+    subtotalCents: 36000,
+    taxCents: 500,
+    totalCents: 36500,
+    paymentTerms: "net_30",
+    sample: true,
+  });
+  const first = ready(
+    await invoices.invoice(
+      credential,
+      fromDraft.done.invoiceId as string,
+      true,
+    ),
+  );
+  expect(first.totalCents).toBe(36500);
+  expect(first.ownerId).toBe(drafted.id);
+
+  // A request is returned with a reason, requested again, then invoiced.
+  const submit = async (revision: number) =>
+    ready(
+      await invoices.submitCoaching(asked.token, {
+        month: week,
+        rateId: asked.rateId,
+        sample: true,
+        expectedRevision: revision,
+        operationId: randomUUID(),
+      }),
+    );
+  await submit(asked.revision);
+  const request = { studentReference: asked.id, period: week };
+  await twice(key, "admin_return_hours", {
+    ...request,
+    reason: "Please check the dates",
+  });
+  const returned = (await coachingPage(credential, asked.id, week)).entry!;
+  // Back with the student as a draft, with the reason to read.
+  expect(returned).toMatchObject({
+    state: "draft",
+    returnReason: "Please check the dates",
+  });
+  // Not requested now: the request tool says which tool fits.
+  expect(
+    (await tool(key, "admin_issue_hours_invoice", { ...request, taxCents: 0 }))
+      .isError,
+  ).toBe(true);
+  const again = ready(
+    await invoices.saveCoaching(asked.token, {
+      month: week,
+      minutes: 210,
+      expectedRevision: returned.revision,
+      operationId: randomUUID(),
+      name: "Invented student",
+      email: "student@example.invalid",
+      company: "Invented Co",
+    }),
+  );
+  await submit(again.revision);
+  const invoiced = await twice(key, "admin_issue_hours_invoice", {
+    ...request,
+    taxCents: 0,
+    item: "Mentoring",
+    description: "Sessions as agreed",
+  });
+  expect(invoiced.preview).toMatchObject({
+    minutes: 210,
+    subtotalCents: 42000,
+    totalCents: 42000,
+    line: "Mentoring · Sessions as agreed",
+  });
+  const second = ready(
+    await invoices.invoice(credential, invoiced.done.invoiceId as string, true),
+  );
+  expect(second.totalCents).toBe(42000);
+  expect(JSON.stringify(second.document)).toContain("Sessions as agreed");
+  // The refused preview was never a change, so it is not in Change history.
+  expect((await listed(credential)).slice(-2)).toEqual([
+    "admin_return_hours:changed",
+    "admin_issue_hours_invoice:changed",
+  ]);
+});
+
+it("MCPCOACH-05 MCPCOACH-06 an agent saves coaching terms, records an agreed change and issues the terms invoice; ending administration stops a previewed one", async () => {
+  const { owner, credential, key } = await agent("Invented Owner Hal"),
+    m = await member("Invented Student Ida"),
+    student = { studentReference: m.id },
+    terms = {
+      ...student,
+      priceCents: 180000,
+      startsOn: today,
+      endsOn: today,
+      renewsOn: today,
+      reviewMinutes: 120,
+      coachingSessions: 6,
+      aiRequests: 200,
+    };
+  expect(
+    (await tool(key, "admin_issue_terms_invoice", { ...student, taxCents: 0 }))
+      .content[0]!.text,
+  ).toContain("no coaching terms");
+  const saved = await twice(key, "admin_save_coaching_terms", terms);
+  expect(saved.preview).toMatchObject({ currentVersion: null });
+  expect(saved.done).toMatchObject({ version: 1 });
+  const store = coachingTermsStore(pool);
+  expect(
+    ready((await store.forStudent(credential, m.id)) as never),
+  ).toMatchObject({ version: 1, priceCents: 180000, sessionMinutes: 60 });
+  // Out of bounds, by the package form's own parser.
+  expect(
+    (
+      await tool(key, "admin_save_coaching_terms", {
+        ...terms,
+        sessionMinutes: 5,
+      })
+    ).isError,
+  ).toBe(true);
+  await twice(key, "admin_record_agreed_change", {
+    ...student,
+    kind: "other",
+    agreed: "One extra session in January",
+    reason: "A session was cut short",
+  });
+  expect(
+    (
+      await pool.query(
+        "SELECT kind,agreed FROM coaching_agreed_changes WHERE owner_id=$1",
+        [m.id],
+      )
+    ).rows,
+  ).toEqual([{ kind: "other", agreed: "One extra session in January" }]);
+  // Nobody to invoice until billing details are saved.
+  expect(
+    (await tool(key, "admin_issue_terms_invoice", { ...student, taxCents: 0 }))
+      .content[0]!.text,
+  ).toContain("no billing details");
+  await twice(key, "admin_set_student_billing_details", {
+    ...student,
+    name: "Invented Payer",
+    company: "Invented Co",
+    email: "payer@example.invalid",
+  });
+  const invoice = await twice(key, "admin_issue_terms_invoice", {
+    ...student,
+    taxCents: 0,
+  });
+  expect(invoice.preview).toMatchObject({
+    termsVersion: 1,
+    priceCents: 180000,
+    totalCents: 180000,
+  });
+  expect(
+    ready(
+      await invoices.invoice(
+        credential,
+        invoice.done.invoiceId as string,
+        true,
+      ),
+    ).totalCents,
+  ).toBe(180000);
+
+  // Previewed, then administration ends: the second call changes nothing.
+  const next = { ...terms, priceCents: 190000 };
+  const held = await tool(key, "admin_save_coaching_terms", next);
+  expect((await entry.end(owner.token)).kind).toBe("ready");
+  expect(
+    (
+      await call(key, "admin_save_coaching_terms", {
+        ...next,
+        confirmationCode: held.structuredContent!.confirmationCode,
+      })
+    ).body.error.code,
+  ).toBe(-32602);
+  expect(
+    (
+      await pool.query(
+        "SELECT max(version) AS version FROM coaching_terms WHERE owner_id=$1",
+        [m.id],
+      )
+    ).rows[0].version,
+  ).toBe(1);
+});
