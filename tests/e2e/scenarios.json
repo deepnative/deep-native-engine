@@ -3180,6 +3180,15 @@
       "expected": "The failed send leaves the invoice Unconfirmed with Send again or Mark as sent; the corrected email shows on the student's page and My account, and Change history names the field but not the address; Send again is prefilled with the corrected address, warns of a second email and sends once; the invoice is Sent, the timeline lists both attempts with their addresses, and the issued document keeps its recipient; no sideways scroll",
       "issues": [858, 921],
       "critical": false
+    },
+    {
+      "id": "L365",
+      "actor": "Current platform administrator and a student",
+      "preconditions": "Isolated sample invoice mode, one invented student registered through the ordinary start form; desktop/mobile Chromium",
+      "steps": "#922 ADMINNAME-01/02: the administrator opens the student's page, tries to save an empty display name, saves a new one, opens Students and Change history; the student opens My account",
+      "expected": "An empty name can't be submitted and nothing changes; the new name heads the student's page and shows in the Students list and on the student's My account; Change history says who renamed the student from which name; no sideways scroll",
+      "issues": [922],
+      "critical": false
     }
   ],
   "fullMvp": [

@@ -28,6 +28,8 @@ function fixture(
     found?: boolean;
     status?: Partial<StudentAccountStatus>;
     fail?: boolean;
+    /** #922: the student's current display name. */
+    name?: string | null;
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _values?: unknown[]) => {
@@ -42,7 +44,9 @@ function fixture(
           : [{ id: student }]
         : sql.includes('AS "lastAdministrator"')
           ? [{ ...plain, ...o.status }]
-          : [];
+          : sql.startsWith("SELECT display_name")
+            ? [{ name: o.name === undefined ? "wk.ch" : o.name }]
+            : [];
     return { rows, rowCount: rows.length };
   });
   const pool = {
@@ -190,4 +194,84 @@ it("ARCH881-04 status reads the student for the page; bad input, no administrato
   expect(archivedStudent("l.id")).toBe(
     "EXISTS(SELECT 1 FROM student_archives sa WHERE sa.owner_id=l.id)",
   );
+});
+
+// #922 ADMINNAME-01..03: an administrator renames a student.
+it("ADMINNAME-01 renames the student by the profile rule and keeps the previous name in the entry", async () => {
+  const f = fixture();
+  expect(
+    await f.accounts.rename(staff, {
+      ownerId: student,
+      displayName: "  Wei Chen ",
+    }),
+  ).toEqual({ kind: "ready", value: { changed: true } });
+  expect(written(f)).toEqual([
+    "UPDATE learners SET display_name=$2 WHERE id=$1",
+    "INSERT INTO student_account_events(actor_id,action,member_id,reason) VALUES($1,$2,$3,$4)",
+  ]);
+  expect(f.query.mock.calls.at(-3)![1]).toEqual([student, "Wei Chen"]);
+  expect(f.query.mock.calls.at(-2)![1]).toEqual([
+    "staff",
+    "renamed",
+    student,
+    "wk.ch",
+  ]);
+  // A student with no name yet: the entry has no previous name.
+  const unnamed = fixture({ name: null });
+  await unnamed.accounts.rename(staff, { ownerId: student, displayName: "A" });
+  expect(unnamed.query.mock.calls.at(-2)![1]).toEqual([
+    "staff",
+    "renamed",
+    student,
+    null,
+  ]);
+  // The same name again changes nothing.
+  const same = fixture({ name: "Wei Chen" });
+  expect(
+    await same.accounts.rename(staff, {
+      ownerId: student,
+      displayName: "Wei Chen",
+    }),
+  ).toEqual({ kind: "ready", value: { changed: false } });
+  expect(written(same)).toEqual([]);
+});
+it("ADMINNAME-02/03 refuses an invalid name, a missing student and anyone but a current administrator", async () => {
+  for (const displayName of [
+    "",
+    "   ",
+    "x".repeat(81),
+    "Wei\u0007Chen",
+    "Wei Chen\n",
+    7,
+  ]) {
+    const f = fixture();
+    expect(
+      await f.accounts.rename(staff, {
+        ownerId: student,
+        displayName: displayName as string,
+      }),
+    ).toEqual({ kind: "invalid" });
+    expect(f.query).not.toHaveBeenCalled();
+  }
+  expect(
+    await fixture().accounts.rename(
+      staff,
+      null as unknown as { ownerId: string; displayName: string },
+    ),
+  ).toEqual({ kind: "invalid" });
+  expect(
+    await fixture().accounts.rename(staff, { ownerId: "x", displayName: "A" }),
+  ).toEqual({ kind: "invalid" });
+  expect(
+    await fixture({ actor: false }).accounts.rename(staff, {
+      ownerId: student,
+      displayName: "A",
+    }),
+  ).toEqual({ kind: "denied" });
+  expect(
+    await fixture({ found: false }).accounts.rename(staff, {
+      ownerId: student,
+      displayName: "A",
+    }),
+  ).toEqual({ kind: "not-found" });
 });
