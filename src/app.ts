@@ -731,6 +731,9 @@ export function app(
           studentAccounts: options.studentAccounts,
           roles: options.roleAdmin,
           invoiceSender: options.invoiceSender,
+          // #935: the package page's stores.
+          coachingTerms: options.coachingTerms,
+          agreedChanges: options.agreedChanges,
         },
         // #920: read only by a key its owner allowed from administration.
         admin: {

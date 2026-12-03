@@ -222,6 +222,7 @@ it("MCPADM-02 with an allowance the administrator read tools are listed after th
   expect(ADMIN_TOOL_NAMES).toEqual([
     "admin_list_students",
     "admin_get_student_coaching",
+    "admin_list_billing_periods",
     "admin_list_invoices",
     "admin_get_invoice",
     "admin_get_invoice_pdf",

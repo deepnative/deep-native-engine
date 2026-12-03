@@ -1,5 +1,17 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { AccountRoleAdmin } from "./account-role-admin.ts";
+import {
+  ADMIN_CHANGES_ENDED,
+  REASON,
+  STUDENT,
+  line,
+  unread,
+} from "./mcp-admin-change-values.ts";
+import {
+  COACHING_TOOLS,
+  type AdminCoachingStores,
+  type CoachingInvoiceMethods,
+} from "./mcp-admin-coaching-tools.ts";
 import type { McpServer, ToolResult } from "./mcp-protocol.ts";
 import { exactly, refused } from "./mcp-tools.ts";
 import {
@@ -37,9 +49,11 @@ import type { StudentAccounts } from "./student-accounts.ts";
  * Every tool takes two calls. No tool deletes a student, gives or removes
  * the Admin role, enters or ends administration, or allows a key.
  */
-export interface AdminChangeStores {
+export { ADMIN_CHANGES_ENDED };
+export interface AdminChangeStores extends AdminCoachingStores {
   invoices?: Pick<
     SimpleInvoiceStore,
+    | CoachingInvoiceMethods
     | "invoice"
     | "adminOverview"
     | "coachingOverview"
@@ -73,11 +87,6 @@ export interface AdminChangeStores {
   pdf?: typeof invoicePdf;
 }
 
-export const ADMIN_CHANGES_ENDED =
-  "Nothing was changed: administrator changes aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.";
-const GONE =
-  "Nothing was changed. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
-
 // Known only to this running server, so a reference can't be worked out
 // from a guessed address. References last until the server restarts.
 const HOLDER_SECRET = randomBytes(32);
@@ -97,30 +106,9 @@ const tool = <B>(definition: Tool<B>) => definition as unknown as Tool<unknown>;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const cents = (value: unknown) =>
   Number.isSafeInteger(value) && Number(value) > 0;
-const line = (value: unknown, most: number) =>
-  typeof value === "string" && value.trim().length >= 1 && value.length <= most;
-
-/** A read that was refused, in the words the read tools use. */
-function unread(kind: string, namedStudent = false): ToolResult {
-  if (kind === "denied") return says(namedStudent ? GONE : ADMIN_CHANGES_ENDED);
-  return refused(
-    kind === "invalid" || kind === "not-found" || kind === "conflict"
-      ? kind
-      : "unavailable",
-  );
-}
 const INVOICE = {
   type: "string",
   description: "The invoice's id, from admin_list_invoices.",
-};
-const STUDENT = {
-  type: "string",
-  description: "The student's reference, from admin_list_students.",
-};
-const REASON = {
-  type: "string",
-  description:
-    "Why, in up to 500 characters. Change history keeps it; the student does not see it.",
 };
 
 async function invoice(
@@ -1171,6 +1159,8 @@ const TOOLS: Tool<unknown>[] = [
         coaches: bound.coaches.length,
       }),
   }),
+  // #935: the student's coaching page, its package page and Billing periods.
+  ...COACHING_TOOLS,
 ];
 
 export const ADMIN_WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -1191,7 +1181,7 @@ export function withAdministratorChanges(
 ): McpServer {
   return {
     info: server.info,
-    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices, course proposals, archiving and renaming students, the Coach role and students' coaches. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
+    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices, course proposals, archiving and renaming students, the Coach role and students' coaches, and coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
     tools: [
       ...server.tools,
       ...TOOLS.map(

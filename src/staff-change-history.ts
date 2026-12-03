@@ -1,4 +1,4 @@
-import { ADMIN_WRITE_TOOL_TITLES } from "./mcp-admin-write-tools.ts";
+import { ADMIN_CHANGE_TITLES } from "./mcp-admin-tool-titles.ts";
 import type { PoolClient } from "pg";
 import { escape } from "./views.ts";
 
@@ -265,7 +265,7 @@ export function changeText(entry: ChangeEntry) {
   // #932: the change itself is listed by its own entry; this one says an
   // agent key was used for it. No key name: this entry outlives the account.
   if (entry.source === "agentchange")
-    return `${actorText(entry)} used one of their agent keys: ${escape(ADMIN_WRITE_TOOL_TITLES[entry.action] ?? entry.action)}. ${AGENT_OUTCOMES[entry.reason ?? ""] ?? AGENT_OUTCOMES.started}.`;
+    return `${actorText(entry)} used one of their agent keys: ${escape(ADMIN_CHANGE_TITLES[entry.action] ?? entry.action)}. ${AGENT_OUTCOMES[entry.reason ?? ""] ?? AGENT_OUTCOMES.started}.`;
   // #873 HISTORY-01: a student cancelling their own plan acted themselves.
   if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
     return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;

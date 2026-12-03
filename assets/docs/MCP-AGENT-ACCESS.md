@@ -1,6 +1,6 @@
 # Agent access (MCP)
 
-A student can let an AI agent they run, such as Claude or Codex, read their own account through the [Model Context Protocol](https://modelcontextprotocol.io), and, if they choose, change it: billing details, coaching hours, invoice requests, course proposals and course enrolment. An administrator can also let their own agent read what the administration pages show, and, if they choose, make the changes the Invoices, Students and Roles pages make, for as long as their administrator session lasts. These are slices of [#915](https://github.com/deepnative/deep-native-engine/issues/915): agent keys and read-only student tools ([#916](https://github.com/deepnative/deep-native-engine/issues/916)), time-limited administrator read tools ([#920](https://github.com/deepnative/deep-native-engine/issues/920)), student write tools ([#929](https://github.com/deepnative/deep-native-engine/issues/929)) and the first administrator write tools ([#932](https://github.com/deepnative/deep-native-engine/issues/932)). Coaching administration (rates, billing periods, terms, hours and issuing invoices) can't be done through MCP yet.
+A student can let an AI agent they run, such as Claude or Codex, read their own account through the [Model Context Protocol](https://modelcontextprotocol.io), and, if they choose, change it: billing details, coaching hours, invoice requests, course proposals and course enrolment. An administrator can also let their own agent read what the administration pages show, and, if they choose, make the changes the Invoices, Students and Roles pages make, for as long as their administrator session lasts. These are slices of [#915](https://github.com/deepnative/deep-native-engine/issues/915): agent keys and read-only student tools ([#916](https://github.com/deepnative/deep-native-engine/issues/916)), time-limited administrator read tools ([#920](https://github.com/deepnative/deep-native-engine/issues/920)), student write tools ([#929](https://github.com/deepnative/deep-native-engine/issues/929)) and administrator write tools for Invoices, Students and Roles ([#932](https://github.com/deepnative/deep-native-engine/issues/932)) and for coaching administration ([#935](https://github.com/deepnative/deep-native-engine/issues/935)).
 
 It is off unless the site is started with `DNE_MCP=enabled`. The hosted site does not set it; switching it on there is a separate owner decision (#915, decision 7).
 
@@ -78,6 +78,7 @@ An agent using an allowed key can read every student's records, and what it read
 | ---------------------------- | --------------------------------------------------------------------------------- |
 | `admin_list_students`        | Students: one page of 25, with rates, recent hours and hours awaiting review      |
 | `admin_get_student_coaching` | One student's coaching page: hours, rate, saved periods, terms and agreed changes |
+| `admin_list_billing_periods` | Billing periods: the company-wide periods, each open or closed                    |
 | `admin_list_invoices`        | Invoices: 100 a page for everyone or one student, with the page's totals          |
 | `admin_get_invoice`          | One invoice with its payment record                                               |
 | `admin_get_invoice_pdf`      | The PDF the invoice page downloads                                                |
@@ -90,29 +91,43 @@ These are listed only while the key is allowed. Otherwise their names are unknow
 
 A key allowed with **Also let this key make administrator changes** ticked also has these tools, until the allowance ends. Each does what the named form does, as you, and is refused where the form would be refused. To take the ability away without ending the allowance, allow the key again without the box.
 
-| Tool                           | The form it stands in for                             |
-| ------------------------------ | ----------------------------------------------------- |
-| `admin_record_payment`         | Invoice → Record a payment                            |
-| `admin_record_refund`          | Invoice → Record a refund                             |
-| `admin_reverse_payment`        | Invoice → Reverse a payment recorded by mistake       |
-| `admin_void_invoice`           | Invoice → Void                                        |
-| `admin_send_invoice_email`     | Invoice → Send, or Send again to an address you name  |
-| `admin_mark_invoice_sent`      | Invoice → Mark as sent                                |
-| `admin_propose_course_billing` | Invoices → propose course billing to a student        |
-| `admin_end_course_plan`        | Invoices → withdraw a proposal or cancel an agreement |
-| `admin_generate_due_invoices`  | Invoices → Generate due invoices                      |
-| `admin_archive_student`        | Student → Archive                                     |
-| `admin_unarchive_student`      | Student → Unarchive                                   |
-| `admin_rename_student`         | Student → display name                                |
-| `admin_give_coach_role`        | Roles → Give a role (Coach only)                      |
-| `admin_remove_coach_role`      | Roles → Remove (Coach only)                           |
-| `admin_set_student_coaches`    | Student → Coaches                                     |
+| Tool                                | The form it stands in for                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `admin_record_payment`              | Invoice → Record a payment                                                                           |
+| `admin_record_refund`               | Invoice → Record a refund                                                                            |
+| `admin_reverse_payment`             | Invoice → Reverse a payment recorded by mistake                                                      |
+| `admin_void_invoice`                | Invoice → Void                                                                                       |
+| `admin_send_invoice_email`          | Invoice → Send, or Send again to an address you name                                                 |
+| `admin_mark_invoice_sent`           | Invoice → Mark as sent                                                                               |
+| `admin_propose_course_billing`      | Invoices → propose course billing to a student                                                       |
+| `admin_end_course_plan`             | Invoices → withdraw a proposal or cancel an agreement                                                |
+| `admin_generate_due_invoices`       | Invoices → Generate due invoices                                                                     |
+| `admin_archive_student`             | Student → Archive                                                                                    |
+| `admin_unarchive_student`           | Student → Unarchive                                                                                  |
+| `admin_rename_student`              | Student → display name                                                                               |
+| `admin_give_coach_role`             | Roles → Give a role (Coach only)                                                                     |
+| `admin_remove_coach_role`           | Roles → Remove (Coach only)                                                                          |
+| `admin_set_student_coaches`         | Student → Coaches                                                                                    |
+| `admin_set_hourly_rate`             | Student → Hourly rate                                                                                |
+| `admin_set_billing_period`          | Student → Billing period                                                                             |
+| `admin_set_billing_item`            | Student → Billing item                                                                               |
+| `admin_set_student_billing_details` | Student → Billing details                                                                            |
+| `admin_set_period_open`             | Student → open or close one of their own periods; Billing periods → open or close a company-wide one |
+| `admin_change_hours`                | Student → change saved hours, or enter them for a period with none                                   |
+| `admin_return_hours`                | Student → return requested hours                                                                     |
+| `admin_issue_hours_invoice`         | Student → Issue the reviewed invoice                                                                 |
+| `admin_issue_invoice_from_draft`    | Student → issue the invoice from a saved draft                                                       |
+| `admin_save_coaching_terms`         | Package → save a new terms version                                                                   |
+| `admin_record_agreed_change`        | Package → record an agreed change                                                                    |
+| `admin_issue_terms_invoice`         | Package → one invoice for the current terms version                                                  |
 
 **Every one takes two calls**, as described above for a student's key: the first changes nothing and answers with the invoice, student or role concerned, what would change and a code; the second, with the same arguments and the code, does it.
 
 **Two records.** Each change is written to your own Agent access record and to Change history before it is tried, and only while the allowance, made with changes, is still live. So ending administrator tools, ending administration, signing out, revoking the key or losing the Admin role stops a change that was already previewed. A change that went through then has two lines in Change history: the usual one (payment recorded, invoice voided and so on, with its reason) and one saying you used an agent key, which action and how it ended. A refused one has only the second. A change that had already started when you ended the allowance is finished, not cut off part-way; nothing new starts. A code given before you ended administrator tools is not accepted after you allow the key again. That line doesn't name the key, because Change history is kept after an account is deleted.
 
 **What an agent can't do.** No tool deletes a student, gives or removes the Admin role, enters or ends administration, allows a key or changes what a key may do. Those stay in the browser. An invoice email goes to the invoice's own billing recipient; only an invoice whose delivery is unconfirmed can be sent to another address, as on the page. Recording a payment or refund moves no money.
+
+**Issuing invoices.** An issue tool's first call states what would be invoiced: for hours, the hours, rate, subtotal, tax and total; for coaching terms, the version, its dates, price, tax and total, who is billed, and any earlier version with overlapping dates that is already invoiced. An invoice from a draft is not issued if the rate or the hours changed after that first call. Where the site works out the tax, a typed tax is refused; where it doesn't, `taxCents` is required. Issuing never emails the invoice: that is `admin_send_invoice_email`, its own two calls.
 
 ## How it is kept safe
 
@@ -133,4 +148,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## Not yet
 
-Coaching administration (rates, billing periods and items, terms, agreed changes, changing or returning hours, issuing invoices), support requests and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Support requests, the support desk, notebooks, profile and sign-in settings, and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

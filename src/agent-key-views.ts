@@ -6,12 +6,12 @@ import {
   type AgentChangeEntry,
   type AgentKeyEntry,
 } from "./agent-keys.ts";
-import { ADMIN_WRITE_TOOL_TITLES } from "./mcp-admin-write-tools.ts";
+import { ADMIN_CHANGE_TITLES } from "./mcp-admin-tool-titles.ts";
 import { WRITE_TOOL_TITLES } from "./mcp-write-tools.ts";
 
 const TOOL_TITLES: Record<string, string> = {
   ...WRITE_TOOL_TITLES,
-  ...ADMIN_WRITE_TOOL_TITLES,
+  ...ADMIN_CHANGE_TITLES,
 };
 import { readableTime } from "./display-time.ts";
 import { escape, hidden, page } from "./views.ts";
@@ -32,7 +32,7 @@ function administratorControl(
   if (item.administratorUntil)
     return `<p>Administrator tools are allowed until ${time(item.administratorUntil)}, or until you end administration. ${item.administratorChanges ? "This key can also make administrator changes." : "It reads only."}</p><form method="post" action="${action}/end">${hidden(csrf)}<button type="submit" class="secondary">End administrator tools for ${escape(item.name)}</button></form>`;
   return administration
-    ? `<form method="post" action="${action}">${hidden(csrf)}${item.canChange ? '<label class="check"><input type="checkbox" name="changes" value="yes"><span>Also let this key make administrator changes: record payments and refunds, void and email invoices, propose and end course billing, archive and rename students, give the Coach role and set coaches.</span></label>' : ""}<button type="submit" class="secondary">Allow administrator tools for ${escape(item.name)} until ${time(administration)}</button></form>`
+    ? `<form method="post" action="${action}">${hidden(csrf)}${item.canChange ? '<label class="check"><input type="checkbox" name="changes" value="yes"><span>Also let this key make administrator changes: record payments and refunds, void and email invoices, propose and end course billing, archive and rename students, give the Coach role and set coaches, and do coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices.</span></label>' : ""}<button type="submit" class="secondary">Allow administrator tools for ${escape(item.name)} until ${time(administration)}</button></form>`
     : "";
 }
 
