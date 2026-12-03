@@ -24,6 +24,7 @@ import {
 } from "../../src/simple-invoice-store.ts";
 import { STAFF_COOKIE } from "../../src/staff-entry-selection.ts";
 import { hash, migrate, store } from "../../src/store.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { testPool } from "../support/database.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { binaryBody, pdfText } from "../support/pdf-text.ts";
@@ -232,6 +233,7 @@ async function invoicedStudent(credential: string, name: string) {
 
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   ({ week } = (
     await pool.query<{ week: string }>(
       "SELECT to_char(('2026-11-01'::date+14*((toronto_today()-'2026-11-01'::date)/14))-14,'YYYY-MM-DD') AS week",
