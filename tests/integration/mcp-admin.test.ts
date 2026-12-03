@@ -436,14 +436,14 @@ it("MCPADM-02 an allowed key reads what the administration pages show, and Chang
   const mine = changes.entries.find(
     (e) => e.source === "agent" && e.action === "allowed",
   )!;
-  expect(mine.reason).toMatch(
-    /^Laptop, until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/,
-  );
+  expect(mine.reason).toMatch(/^until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
   // The Change history page says the same in words.
   const history = await page("/operator/changes", owner.token, credential);
   expect(history.text).toContain(
-    "Invented Owner Oki allowed an agent key to use administrator tools: Laptop, until",
+    "Invented Owner Oki allowed one of their agent keys to use administrator tools, until",
   );
+  // The entry outlives the account, so it never holds the key's name.
+  expect(JSON.stringify(changes)).not.toContain("Laptop");
   // Nothing the key can call changes anything.
   expect((await tool(key, "record_payment")).error?.code).toBe(-32602);
 });
@@ -530,10 +530,17 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
   // Change history has the endings made from the page.
   const history = await page("/operator/changes", owner.token, credential);
   expect(history.text).toContain(
-    "Invented Owner Ode ended administrator tools for an agent key: Laptop.",
+    "Invented Owner Ode ended administrator tools for one of their agent keys.",
   );
 
   // Revoking the key ends everything it could do.
+  const endedBefore = Number(
+    (
+      await pool.query(
+        "SELECT count(*) AS n FROM agent_key_administration_events WHERE action='ended'",
+      )
+    ).rows[0].n,
+  );
   const spare = await createKey(owner.token, "Spare");
   expect(
     (
@@ -550,11 +557,15 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
   ).toBe(303);
   expect((await mcp(spare.key, "tools/list", {})).status).toBe(401);
   expect(await allowances(spare.id)).toEqual([{ live: false }]);
-  expect(
-    (await page("/operator/changes", owner.token, credential)).text,
-  ).toContain(
-    "Invented Owner Ode ended administrator tools for an agent key: Spare.",
-  );
+  const endings = async () =>
+    Number(
+      (
+        await pool.query(
+          "SELECT count(*) AS n FROM agent_key_administration_events WHERE action='ended'",
+        )
+      ).rows[0].n,
+    );
+  expect(await endings()).toBe(endedBefore + 1);
 
   // Signing out ends the key, and the administrator session with it.
   expect(await signOutMember(pool, owner.token, true)).toBe("signed_out");

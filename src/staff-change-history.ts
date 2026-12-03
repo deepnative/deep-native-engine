@@ -129,7 +129,7 @@ WITH events AS (
   UNION ALL
   -- #920: an agent key allowed to use administrator tools, or that ended.
   SELECT 'agent',id,occurred_at,actor_id,action,NULL,NULL,NULL,NULL,NULL,
-    key_name||COALESCE(to_char(until AT TIME ZONE 'UTC',', "until" YYYY-MM-DD HH24:MI "UTC"'),''),NULL,NULL
+    to_char(until AT TIME ZONE 'UTC','"until" YYYY-MM-DD HH24:MI "UTC"'),NULL,NULL
     FROM agent_key_administration_events
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
@@ -234,9 +234,12 @@ export function changeText(entry: ChangeEntry) {
   // #892 LAUNCH-14: no staff member acted; the launch release did it once.
   if (entry.source === "launch")
     return `Launch cleanup (#892): ${escape(String(entry.reason))}.`;
-  // #920: the reason column holds the key's name and how long it could last.
+  // #920: the reason column holds how long an allowance could last. The
+  // key's name is not kept, because this entry outlives the account.
   if (entry.source === "agent")
-    return `${actorText(entry)} ${entry.action === "ended" ? "ended administrator tools for an agent key" : "allowed an agent key to use administrator tools"}: ${escape(String(entry.reason))}.`;
+    return entry.action === "ended"
+      ? `${actorText(entry)} ended administrator tools for one of their agent keys.`
+      : `${actorText(entry)} allowed one of their agent keys to use administrator tools, ${escape(String(entry.reason))}.`;
   // #873 HISTORY-01: a student cancelling their own plan acted themselves.
   if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
     return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;

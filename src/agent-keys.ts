@@ -179,7 +179,7 @@ const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expi
  JOIN authorized_staff_profiles f ON f.principal_id=s.id AND f.role='platform_admin'
  WHERE s.token_hash=$1 AND a.member_id=$2 AND a.member_token_hash=$3
    AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()`;
-const WORKING = `SELECT k.name FROM agent_keys k WHERE k.id=$1 AND k.principal_id=$2
+const WORKING = `SELECT 1 FROM agent_keys k WHERE k.id=$1 AND k.principal_id=$2
    AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp() FOR UPDATE`;
 const ALLOW = `INSERT INTO agent_key_administration(key_id,staff_id) VALUES($1,$2)
  ON CONFLICT(key_id) DO UPDATE SET staff_id=excluded.staff_id,
@@ -187,9 +187,10 @@ const ALLOW = `INSERT INTO agent_key_administration(key_id,staff_id) VALUES($1,$
 const END = `UPDATE agent_key_administration g SET ended_at=clock_timestamp()
  FROM agent_keys k WHERE g.key_id=$1 AND k.id=g.key_id AND k.principal_id=$2
    AND g.ended_at IS NULL
- RETURNING g.staff_id AS "staffId",k.name,k.key_hash AS "keyHash"`;
-const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,key_name,until)
- VALUES($1,$2,$3,$4)`;
+ RETURNING g.staff_id AS "staffId",k.key_hash AS "keyHash"`;
+// Kept after the account is deleted, so it never holds the key's name.
+const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,until)
+ VALUES($1,$2,$3)`;
 
 class Denied extends Error {}
 
@@ -280,17 +281,10 @@ export function agentKeyStore(
           staffCredential,
         );
         if (!session) return { kind: "no-administration" as const };
-        const key = (
-          await client.query<{ name: string }>(WORKING, [id, memberId])
-        ).rows[0];
+        const key = (await client.query(WORKING, [id, memberId])).rows[0];
         if (!key) return { kind: "not-found" as const };
         await client.query(ALLOW, [id, session.staffId]);
-        await client.query(EVENT, [
-          session.staffId,
-          "allowed",
-          key.name,
-          session.until,
-        ]);
+        await client.query(EVENT, [session.staffId, "allowed", session.until]);
         return { kind: "ready" as const };
       });
     },
@@ -300,13 +294,12 @@ export function agentKeyStore(
         const ended = (
           await client.query<{
             staffId: string;
-            name: string;
             keyHash: string;
           }>(END, [id, memberId])
         ).rows[0];
         // Already ended, or someone else's key: nothing changes.
         if (ended) {
-          await client.query(EVENT, [ended.staffId, "ended", ended.name, null]);
+          await client.query(EVENT, [ended.staffId, "ended", null]);
           forget(cookieHash(administratorToken(ended.keyHash)));
         }
         return { kind: "ready" as const };
@@ -345,18 +338,9 @@ export function agentKeyStore(
         if (revoked) {
           // #920: a revoked key's allowance is ended and recorded with it.
           const ended = (
-            await client.query<{ staffId: string; name: string }>(END, [
-              id,
-              memberId,
-            ])
+            await client.query<{ staffId: string }>(END, [id, memberId])
           ).rows[0];
-          if (ended)
-            await client.query(EVENT, [
-              ended.staffId,
-              "ended",
-              ended.name,
-              null,
-            ]);
+          if (ended) await client.query(EVENT, [ended.staffId, "ended", null]);
           forget(cookieHash(storeToken(revoked.key_hash)));
           forget(cookieHash(administratorToken(revoked.key_hash)));
         }

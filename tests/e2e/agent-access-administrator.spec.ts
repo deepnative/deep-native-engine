@@ -161,11 +161,11 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
     const write = await (await mcp(key, call("record_payment"))).json();
     expect(write.error.code).toBe(-32602);
 
-    // AC5: Change history names the key and who allowed it.
+    // AC5: Change history says who allowed a key and until when.
     await page.goto(`${origin}/operator/changes`);
     await expect(
       page.getByText(
-        "Invented key owner allowed an agent key to use administrator tools: Invented laptop, until",
+        "Invented key owner allowed one of their agent keys to use administrator tools, until",
       ),
     ).toBeVisible();
 

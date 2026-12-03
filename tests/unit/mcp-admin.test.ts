@@ -480,7 +480,7 @@ it("MCPADM-02 MCPADM-04 allowing needs this browser's own administrator session 
   const { pool, query } = fakePool((sql) => {
     if (sql.includes("FROM administrator_sessions a"))
       return { rows: session ? [session] : [] };
-    if (sql.startsWith("SELECT k.name FROM agent_keys k"))
+    if (sql.startsWith("SELECT 1 FROM agent_keys k"))
       return { rows: key ? [key] : [] };
     return memberRow(sql);
   });
@@ -526,11 +526,11 @@ it("MCPADM-02 MCPADM-04 allowing needs this browser's own administrator session 
     sql.includes("INSERT INTO agent_key_administration("),
   )!;
   expect(allowed[1]).toEqual([keyId, staffId]);
-  // AC5: Change history gets the key's name and the latest end.
+  // AC5: Change history gets the latest end, and never the key's name.
   const logged = query.mock.calls.find(([sql]) =>
     sql.includes("INSERT INTO agent_key_administration_events"),
   )!;
-  expect(logged[1]).toEqual([staffId, "allowed", "Laptop", until]);
+  expect(logged[1]).toEqual([staffId, "allowed", until]);
   expect(sqls.at(-1)).toBe("COMMIT");
 });
 
@@ -540,7 +540,7 @@ it("MCPADM-03 End now ends only the member's own allowance, records it, and is f
   const { pool, query } = fakePool((sql) => {
     if (sql.startsWith("UPDATE agent_key_administration g SET ended_at"))
       return {
-        rows: live ? [{ staffId, name: "Laptop", keyHash }] : [],
+        rows: live ? [{ staffId, keyHash }] : [],
       };
     if (sql.startsWith("UPDATE agent_keys k SET last_used_at"))
       return {
@@ -567,7 +567,7 @@ it("MCPADM-03 End now ends only the member's own allowance, records it, and is f
     query.mock.calls.find(([sql]) =>
       sql.includes("INSERT INTO agent_key_administration_events"),
     )![1],
-  ).toEqual([staffId, "ended", "Laptop", null]);
+  ).toEqual([staffId, "ended", null]);
   // The stores no longer find the administrator by the key's value.
   expect(hash(opened.administratorToken)).toBe(
     cookieHash(opened.administratorToken),
@@ -934,7 +934,7 @@ it("MCPADM-03 revoking a key with administrator tools allowed ends and records t
     if (sql.startsWith("UPDATE agent_keys SET revoked_at"))
       return { rows: [{ key_hash: "f".repeat(64) }] };
     if (sql.startsWith("UPDATE agent_key_administration g SET ended_at"))
-      return { rows: [{ staffId, name: "Laptop", keyHash: "f".repeat(64) }] };
+      return { rows: [{ staffId, keyHash: "f".repeat(64) }] };
     return memberRow(sql);
   });
   expect(await agentKeyStore(pool, secret).revoke(member, keyId)).toEqual({
@@ -944,7 +944,7 @@ it("MCPADM-03 revoking a key with administrator tools allowed ends and records t
     query.mock.calls.find(([sql]) =>
       sql.includes("INSERT INTO agent_key_administration_events"),
     )![1],
-  ).toEqual([staffId, "ended", "Laptop", null]);
+  ).toEqual([staffId, "ended", null]);
 });
 
 it("AC5 Change history says when a key was allowed administrator tools and when that was ended", () => {
@@ -961,13 +961,13 @@ it("AC5 Change history says when a key was allowed administrator tools and when 
     role: null,
     month: null,
     amountCents: null,
-    reason: "Lap<top>, until 2026-12-03 20:00 UTC",
+    reason: "until 2026-12-03 20:00 <UTC>",
   };
   expect(changeText(base)).toBe(
-    "Invented Owner allowed an agent key to use administrator tools: Lap&lt;top&gt;, until 2026-12-03 20:00 UTC.",
+    "Invented Owner allowed one of their agent keys to use administrator tools, until 2026-12-03 20:00 &lt;UTC&gt;.",
   );
-  expect(changeText({ ...base, action: "ended", reason: "Laptop" })).toBe(
-    "Invented Owner ended administrator tools for an agent key: Laptop.",
+  expect(changeText({ ...base, action: "ended", reason: null })).toBe(
+    "Invented Owner ended administrator tools for one of their agent keys.",
   );
   expect(changeText({ ...base, actorFound: false })).toContain(
     "A former administrator allowed",

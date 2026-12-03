@@ -47,7 +47,7 @@ A key is a student key until you allow it. To let your own agent read the admini
 2. Choose **Enter administration**, then open **Agent access** (Administration links to it).
 3. Press **Allow administrator tools for** the key. The page says when that ends.
 
-Allowing lasts only as long as the administrator session in that browser: at most eight hours from when you entered. It stops at once when you press **End administrator tools**, choose **End administration**, sign out, revoke the key or lose the Admin role. Entering administration again does not bring it back; you allow the key again. Each allow, and each ending from the page, is recorded in Change history with the key's name.
+Allowing lasts only as long as the administrator session in that browser: at most eight hours from when you entered. It stops at once when you press **End administrator tools**, choose **End administration**, sign out, revoke the key or lose the Admin role. Entering administration again does not bring it back; you allow the key again. Each allow, and each ending from the page, is recorded in Change history with who did it and the latest time it could last. The key's name is not recorded, because Change history is kept after an account is deleted.
 
 An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key, makes the allowance longer or ends it; only the page does.
 

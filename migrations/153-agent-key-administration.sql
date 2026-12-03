@@ -14,13 +14,13 @@ CREATE TABLE IF NOT EXISTS agent_key_administration (
  ended_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS agent_key_administration_staff ON agent_key_administration(staff_id);
--- Change history: who allowed or ended it, the key's name, and the latest
--- time the allowance could last. No key, fingerprint or credential.
+-- Change history: who allowed or ended it and the latest time the allowance
+-- could last. These rows are kept after the account is deleted, so they hold
+-- no key, fingerprint, credential or name the member typed.
 CREATE TABLE IF NOT EXISTS agent_key_administration_events (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  actor_id uuid NOT NULL,
  action text NOT NULL CHECK(action IN ('allowed','ended')),
- key_name text NOT NULL CHECK(length(key_name) BETWEEN 1 AND 60),
  until timestamptz,
  occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  CHECK((action='allowed')=(until IS NOT NULL))
