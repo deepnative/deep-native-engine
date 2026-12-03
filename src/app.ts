@@ -18,6 +18,7 @@ import { mountCoachView } from "./coach-view-routes.ts";
 import type { MemberSharing } from "./member-sharing.ts";
 import { mountMemberSharing } from "./member-sharing-routes.ts";
 import { mountMemberRecordAccess } from "./member-record-access-routes.ts";
+import type { AgentChanges } from "./agent-changes.ts";
 import type { AgentKeys } from "./agent-keys.ts";
 import { mountAgentKeys } from "./agent-key-routes.ts";
 import { mountMcp } from "./mcp-routes.ts";
@@ -491,6 +492,8 @@ export function app(
     memberRecordAccess?: MemberRecordAccess;
     /** #916: agent keys and the MCP endpoint; absent unless configured. */
     agentKeys?: AgentKeys;
+    /** #929: the record of changes made with agent keys. */
+    agentChanges?: AgentChanges;
     roleAdmin?: AccountRoleAdmin;
     administratorDiagnostics?: AdministratorDiagnostics;
     localStaffEntry?: boolean;
@@ -703,6 +706,7 @@ export function app(
   if (options.agentKeys)
     mountMcp(app, {
       keys: options.agentKeys,
+      changes: options.agentChanges,
       // Runtime fills the actual bound origin after listen.
       get origin() {
         return options.origin;
@@ -715,6 +719,12 @@ export function app(
         agreedChanges: options.agreedChanges,
         programs: options.programs,
         memberExport,
+        // #929: called only for a key its owner made able to make changes.
+        changes: {
+          billingProfiles: options.billingProfiles,
+          invoices: options.simpleInvoices,
+          programs: options.programs,
+        },
         // #920: read only by a key its owner allowed from administration.
         admin: {
           administration: options.administratorEntry,

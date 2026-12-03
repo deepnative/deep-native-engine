@@ -1,9 +1,12 @@
 import {
+  AGENT_CHANGES_LISTED,
   AGENT_KEY_DAYS,
   AGENT_KEY_LIMIT,
   AGENT_KEY_NAME_LENGTH,
+  type AgentChangeEntry,
   type AgentKeyEntry,
 } from "./agent-keys.ts";
+import { WRITE_TOOL_TITLES } from "./mcp-write-tools.ts";
 import { readableTime } from "./display-time.ts";
 import { escape, hidden, page } from "./views.ts";
 
@@ -39,12 +42,32 @@ function entry(item: AgentKeyEntry, csrf: string, administration: Date | null) {
   const revoke = item.current
     ? `<form method="post" action="${AGENT_KEYS_PATH}/${escape(item.id)}/revoke">${hidden(csrf)}<button type="submit" class="secondary">Revoke ${escape(item.name)}</button></form>`
     : "";
-  return `<li><strong>${escape(item.name)}</strong><p>Created ${time(item.createdAt)}. ${state} ${used}</p>${administratorControl(item, csrf, administration)}${revoke}</li>`;
+  // #929: which keys can make changes is said for every key.
+  const may = item.canChange ? "Can make changes." : "Read only.";
+  return `<li><strong>${escape(item.name)}</strong><p>${may} Created ${time(item.createdAt)}. ${state} ${used}</p>${administratorControl(item, csrf, administration)}${revoke}</li>`;
 }
 
 /** Shown once, in the answer to the form that created the key. */
-function created(key: string, name: string, origin: string) {
-  return `<section class="reading" aria-labelledby="agent-key-created"><h2 id="agent-key-created">Copy your new key now</h2><p role="status">Key “${escape(name)}” created. This is the only time it is shown. If you lose it, revoke it and create another.</p><p><code>${escape(key)}</code></p><p>In your agent's MCP settings, add a remote (HTTP) server with this address and header:</p><p>Address: <code>${escape(origin)}/mcp</code><br>Header: <code>Authorization: Bearer ${escape(key)}</code></p><p>Anyone with this key can read your account until you revoke it. Don't paste it into chats, email or shared files.</p></section>`;
+function created(
+  key: string,
+  name: string,
+  origin: string,
+  canChange: boolean,
+) {
+  return `<section class="reading" aria-labelledby="agent-key-created"><h2 id="agent-key-created">Copy your new key now</h2><p role="status">Key “${escape(name)}” created. This is the only time it is shown. If you lose it, revoke it and create another.</p><p><code>${escape(key)}</code></p><p>In your agent's MCP settings, add a remote (HTTP) server with this address and header:</p><p>Address: <code>${escape(origin)}/mcp</code><br>Header: <code>Authorization: Bearer ${escape(key)}</code></p><p>Anyone with this key can read ${canChange ? "and change " : ""}your account until you revoke it. Don't paste it into chats, email or shared files.</p></section>`;
+}
+
+const OUTCOMES = {
+  changed: "Done",
+  refused: "Refused; nothing changed",
+  uncertain: "Outcome uncertain",
+  started: "Outcome not recorded",
+};
+/** #929 MCPWRITE-02: the member's agents' latest changes, newest first. */
+function changesSection(changes: AgentChangeEntry[]) {
+  return changes.length
+    ? `<section class="reading" aria-labelledby="agent-keys-changes"><h2 id="agent-keys-changes">Changes your agents made</h2><p>The latest ${AGENT_CHANGES_LISTED}, newest first. Each is a change an agent asked for with one of your keys.</p><ul>${changes.map((item) => `<li>${time(item.occurredAt)}: ${escape(WRITE_TOOL_TITLES[item.tool] ?? item.tool)}, with key “${escape(item.keyName)}”. ${OUTCOMES[item.outcome]}.</li>`).join("")}</ul></section>`
+    : "";
 }
 
 /** #916 MCP-07: the member's own agent keys; every change is a form here. */
@@ -52,10 +75,12 @@ export function agentKeysPage(
   entries: AgentKeyEntry[],
   csrf: string,
   origin: string,
-  fresh?: { key: string; name: string },
+  fresh?: { key: string; name: string; entry?: AgentKeyEntry },
   problem?: "invalid" | "limit",
   /** #920: when this browser's administrator session ends, if it has one. */
   administration: Date | null = null,
+  /** #929: the latest changes made with this member's keys. */
+  changes: AgentChangeEntry[] = [],
 ) {
   const current = entries.filter((item) => item.current);
   const ended = entries.filter((item) => !item.current);
@@ -71,11 +96,11 @@ export function agentKeysPage(
         : "";
   const form =
     current.length < AGENT_KEY_LIMIT
-      ? `<form method="post" action="${AGENT_KEYS_PATH}">${hidden(csrf)}<label for="agent-key-name">Name, so you can tell your keys apart</label><input id="agent-key-name" name="name" maxlength="${AGENT_KEY_NAME_LENGTH}" required autocomplete="off" placeholder="For example: Laptop"><button type="submit">Create a key for ${AGENT_KEY_DAYS} days</button></form>`
+      ? `<form method="post" action="${AGENT_KEYS_PATH}">${hidden(csrf)}<label for="agent-key-name">Name, so you can tell your keys apart</label><input id="agent-key-name" name="name" maxlength="${AGENT_KEY_NAME_LENGTH}" required autocomplete="off" placeholder="For example: Laptop"><label class="check"><input type="checkbox" name="changes" value="yes"><span>This key can also make changes: save your billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, and enrol in or withdraw from the course.</span></label><button type="submit">Create a key for ${AGENT_KEY_DAYS} days</button></form>`
       : `<p>You have ${AGENT_KEY_LIMIT} working keys. Revoke one to create another.</p>`;
   return page(
     TITLE,
-    `<section class="reading"><p class="eyebrow">My account</p><h1>${TITLE}</h1><p class="lead">An agent key lets an AI agent you run, such as Claude or Codex, read your own account here through MCP: your billing details, coaching hours, invoices, courses and saved records.</p><p>${administratorTools ? "A key can't change anything." : "A key can't change anything, can't open anyone else's records and is never an administrator."} What the agent reads goes to the AI service you use it with. A key works for ${AGENT_KEY_DAYS} days, stops when you revoke it or delete your account, and needs you to be signed in on at least one browser.</p></section>${fresh ? created(fresh.key, fresh.name, origin) : ""}${
+    `<section class="reading"><p class="eyebrow">My account</p><h1>${TITLE}</h1><p class="lead">An agent key lets an AI agent you run, such as Claude or Codex, read your own account here through MCP: your billing details, coaching hours, invoices, courses and saved records.</p><p>${administratorTools ? "A key only reads unless you tick the box below when you create it." : "A key only reads unless you tick the box below when you create it. It can't open anyone else's records and is never an administrator."} A key that can make changes can't delete your account, change how you sign in or create another key${administratorTools ? ", and the administrator tools never change anything" : ""}. What the agent reads goes to the AI service you use it with. A key works for ${AGENT_KEY_DAYS} days, stops when you revoke it or delete your account, and needs you to be signed in on at least one browser.</p></section>${fresh ? created(fresh.key, fresh.name, origin, fresh.entry?.canChange === true) : ""}${
       administration
         ? `<section class="reading" aria-labelledby="agent-keys-administrator"><h2 id="agent-keys-administrator">Administrator tools</h2><p>You have administration open in this browser until ${time(administration)}. Until then you can allow one of your working keys to read what the administration pages show: Students, a student's coaching page, Invoices, Roles and Change history. It can't change anything.</p><p>An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use it with. The <a href="/terms">Terms and privacy</a> page tells students this. Allowing stops when you end it here, when you end administration, when your administrator session runs out or when you sign out. It is recorded in Change history.</p></section>`
         : ""
@@ -89,7 +114,7 @@ export function agentKeysPage(
       ended.length
         ? `<section class="reading" aria-labelledby="agent-keys-ended"><h2 id="agent-keys-ended">Ended</h2><ul>${ended.map((item) => entry(item, csrf, null)).join("")}</ul></section>`
         : ""
-    }<section class="reading"><p><a href="/account">My account</a></p></section>`,
+    }${changesSection(changes)}<section class="reading"><p><a href="/account">My account</a></p></section>`,
   );
 }
 

@@ -69,7 +69,9 @@ test("[L363] MCP-01..08 a student creates an agent key, an agent reads only that
     await expect(
       page.getByRole("heading", { level: 1, name: "Agent access" }),
     ).toBeVisible();
-    await expect(page.getByText("A key can't change anything")).toBeVisible();
+    await expect(
+      page.getByText("A key only reads unless you tick the box"),
+    ).toBeVisible();
     await expect(page.getByText("You have no working keys.")).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
 

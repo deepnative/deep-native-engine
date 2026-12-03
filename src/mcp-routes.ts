@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import express, { type ErrorRequestHandler, type Express } from "express";
+import type { AgentChanges } from "./agent-changes.ts";
 import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
+import { confirmations } from "./mcp-confirmations.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
 import { agentServer } from "./mcp-admin-tools.ts";
 import type { McpStores } from "./mcp-tools.ts";
@@ -10,6 +12,8 @@ export const MCP_PATH = "/mcp";
 export const MCP_BODY_LIMIT = "64kb";
 /** Calls one key may make in a minute. */
 export const MCP_CALLS_PER_MINUTE = 120;
+/** #929: changes one key may make in a minute. */
+export const MCP_CHANGES_PER_MINUTE = 30;
 /** #920: refused keys one address may present in a minute. */
 export const MCP_REFUSALS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
@@ -93,8 +97,15 @@ export function mountMcp(
     stores: McpStores;
     callsPerMinute?: number;
     refusalsPerMinute?: number;
+    /** #929: the record of changes; without it no key can change anything. */
+    changes?: AgentChanges;
+    changesPerMinute?: number;
   },
 ) {
+  const held = confirmations(),
+    slowedChange = callLimiter(
+      options.changesPerMinute ?? MCP_CHANGES_PER_MINUTE,
+    );
   const admitted = callLimiter(options.callsPerMinute ?? MCP_CALLS_PER_MINUTE);
   const refusals = refusalLimiter(
     options.refusalsPerMinute ?? MCP_REFUSALS_PER_MINUTE,
@@ -154,6 +165,8 @@ export function mountMcp(
     }
     res.locals.mcpToken = opened.token;
     res.locals.mcpAdministrator = opened.administratorToken;
+    // #929: only a key its owner made able to make changes gets write tools.
+    res.locals.mcpChanges = opened.canChange ? opened.keyId : undefined;
     next();
   });
   app.post(MCP_PATH, express.raw({ type: () => true, limit: MCP_BODY_LIMIT }));
@@ -178,6 +191,14 @@ export function mountMcp(
         options.stores.admin ?? {},
         res.locals.mcpToken as string,
         res.locals.mcpAdministrator as string | undefined,
+        options.changes && res.locals.mcpChanges
+          ? {
+              keyId: res.locals.mcpChanges as string,
+              log: options.changes,
+              confirmations: held,
+              slowed: slowedChange,
+            }
+          : undefined,
       ),
     );
     if (reply.body) res.status(reply.status).json(reply.body);

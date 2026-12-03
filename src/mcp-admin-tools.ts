@@ -2,6 +2,7 @@ import type { AccountRoleAdmin } from "./account-role-admin.ts";
 import type { AdministratorEntry } from "./administrator-entry.ts";
 import type { CoachingAgreedChangesStore } from "./coaching-agreed-changes.ts";
 import type { CoachingTermsStore } from "./coaching-terms.ts";
+import { withChanges, type ChangeContext } from "./mcp-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
 import {
   coachingView,
@@ -372,12 +373,17 @@ export function agentServer(
   admin: AdminMcpStores,
   token: string,
   administratorToken: string | undefined,
+  /** #929: present only for a key its owner made able to make changes. */
+  changes?: ChangeContext,
 ): McpServer {
-  const student = studentServer(stores, token);
+  const reads = studentServer(stores, token),
+    student = changes
+      ? withChanges(reads, stores.changes ?? {}, token, changes)
+      : reads;
   if (!administratorToken) return student;
   return {
     info: student.info,
-    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records; they cannot change anything either.`,
+    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records; the admin_ tools cannot change anything.`,
     tools: [
       ...student.tools,
       ...TOOLS.map(

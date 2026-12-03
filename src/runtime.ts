@@ -12,6 +12,7 @@ import { administratorEntry } from "./administrator-entry.ts";
 import { coachViewStore } from "./coach-view.ts";
 import { memberSharingStore } from "./member-sharing.ts";
 import { memberRecordAccessStore } from "./member-record-access.ts";
+import { agentChangeLog } from "./agent-changes.ts";
 import { agentKeyStore } from "./agent-keys.ts";
 import { accountRoleAdmin } from "./account-role-admin.ts";
 import { administratorDiagnostics } from "./administrator-diagnostics.ts";
@@ -237,6 +238,7 @@ export async function start(env: NodeJS.ProcessEnv) {
       memberSharing: memberSharingStore(pool),
       memberRecordAccess: memberRecordAccessStore(pool),
       agentKeys: settings.mcp ? agentKeyStore(pool) : undefined,
+      agentChanges: settings.mcp ? agentChangeLog(pool) : undefined,
       roleAdmin: accountRoleAdmin(pool),
       administratorDiagnostics: administratorDiagnostics(pool),
       workflowReviewStaff: workflowReviewStaffStore(
