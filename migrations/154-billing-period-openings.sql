@@ -24,5 +24,5 @@ ALTER TABLE billing_change_events ADD CONSTRAINT billing_change_events_action_ch
   'invoice_emailed','invoice_email_unconfirmed','invoice_email_simulated','terms_saved','agreed_early_release','agreed_refund','agreed_other','monthly_plan_cancelled','one_time_plan_cancelled',
   'plan_withdrawn','agreement_cancelled','payment_reversed','billing_item_set',
   'period_opened','period_closed','student_period_opened','student_period_closed'));
-INSERT INTO schema_migrations(version) VALUES(153) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(154) ON CONFLICT DO NOTHING;
 COMMIT;

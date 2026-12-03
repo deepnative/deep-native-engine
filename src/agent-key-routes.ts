@@ -5,6 +5,15 @@ import {
   agentKeysPage,
   agentKeysRefusal,
 } from "./agent-key-views.ts";
+import { staffCookie, staffCredential } from "./staff-entry-selection.ts";
+
+/** #920: this browser's administrator credential, or nothing. */
+function administrator(req: Request) {
+  const cookie = staffCookie(req.headers.cookie);
+  return cookie.kind === "value" && staffCredential(cookie.value)
+    ? cookie.value
+    : undefined;
+}
 
 /** Only the named form fields, as strings, and no query. */
 function fields(req: Request, allowed: string[]) {
@@ -38,12 +47,13 @@ export function mountAgentKeys(
   if (!keys) return;
   const token = (res: Response) => res.locals.token as string;
   const show = async (
+    req: Request,
     res: Response,
     status = 200,
     fresh?: { key: string; name: string; entry: AgentKeyEntry },
     problem?: "invalid" | "limit",
   ) => {
-    const listed = await keys.list(token(res));
+    const listed = await keys.list(token(res), administrator(req));
     // A key that was just created is shown even if the list can't be read:
     // this answer is the only place it ever appears.
     const entries =
@@ -61,6 +71,7 @@ export function mountAgentKeys(
           site.origin,
           fresh,
           problem,
+          listed.kind === "ready" ? listed.administration : null,
         ),
       );
   };
@@ -68,7 +79,7 @@ export function mountAgentKeys(
     res.set("Cache-Control", "no-store");
     if (Object.keys(req.query).length)
       return send(res, agentKeysRefusal("invalid"));
-    return show(res);
+    return show(req, res);
   });
   app.post(AGENT_KEYS_PATH, async (req, res) => {
     res.set("Cache-Control", "no-store");
@@ -77,9 +88,10 @@ export function mountAgentKeys(
     if (result.kind === "denied") return res.redirect(303, "/");
     if (result.kind === "unavailable")
       return send(res, agentKeysRefusal("unavailable"));
-    if (result.kind !== "ready") return show(res, 422, undefined, result.kind);
+    if (result.kind !== "ready")
+      return show(req, res, 422, undefined, result.kind);
     // The key is in this one answer only; a reload shows the list without it.
-    return show(res, 200, {
+    return show(req, res, 200, {
       key: result.key,
       name: result.entry.name,
       entry: result.entry,
@@ -89,6 +101,32 @@ export function mountAgentKeys(
     res.set("Cache-Control", "no-store");
     if (!fields(req, [])) return send(res, agentKeysRefusal("invalid"));
     const result = await keys.revoke(token(res), req.params.id);
+    if (result.kind === "ready") return res.redirect(303, AGENT_KEYS_PATH);
+    if (result.kind === "denied") return res.redirect(303, "/");
+    return send(res, agentKeysRefusal(result.kind));
+  });
+  // #920 MCPADM-02/04: only this browser, with administration open for the
+  // member's own account, can allow a key. The store decides; the cookie is
+  // only passed on.
+  app.post(`${AGENT_KEYS_PATH}/:id/administrator`, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!fields(req, [])) return send(res, agentKeysRefusal("invalid"));
+    const result = await keys.allowAdministrator(
+      token(res),
+      administrator(req) ?? "",
+      req.params.id,
+    );
+    if (result.kind === "ready") return res.redirect(303, AGENT_KEYS_PATH);
+    if (result.kind === "denied") return res.redirect(303, "/");
+    return send(
+      res,
+      agentKeysRefusal(result.kind === "not-found" ? "invalid" : result.kind),
+    );
+  });
+  app.post(`${AGENT_KEYS_PATH}/:id/administrator/end`, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!fields(req, [])) return send(res, agentKeysRefusal("invalid"));
+    const result = await keys.endAdministrator(token(res), req.params.id);
     if (result.kind === "ready") return res.redirect(303, AGENT_KEYS_PATH);
     if (result.kind === "denied") return res.redirect(303, "/");
     return send(res, agentKeysRefusal(result.kind));

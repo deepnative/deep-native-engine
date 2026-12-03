@@ -303,7 +303,8 @@ export async function migrate(pool: Pool) {
       "150-coaching-billing-item.sql",
       "151-yearly-invoice-numbers.sql",
       "152-agent-keys.sql",
-      "153-billing-period-openings.sql",
+      "153-agent-key-administration.sql",
+      "154-billing-period-openings.sql",
     ].map((name) =>
       readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
     ),

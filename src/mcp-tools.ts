@@ -2,6 +2,7 @@ import type { BillingProfileStore } from "./billing-profile.ts";
 import type { CoachingAgreedChangesStore } from "./coaching-agreed-changes.ts";
 import type { CoachingTermsStore } from "./coaching-terms.ts";
 import type { MemberExportStore } from "./member-export.ts";
+import type { AdminMcpStores } from "./mcp-admin-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
 import { publicProgramReceipt, type ProgramStore } from "./program-values.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
@@ -30,6 +31,8 @@ export interface McpStores {
   memberExport: MemberExportStore;
   /** Tests replace the PDF builder; the service uses the invoice page's. */
   pdf?: typeof invoicePdf;
+  /** #920: what an allowed key reads as its owner's administrator session. */
+  admin?: AdminMcpStores;
 }
 
 const REFUSALS = {
@@ -42,15 +45,15 @@ const REFUSALS = {
   "not-set-up": "This isn't set up on this site.",
 };
 type Refusal = keyof typeof REFUSALS;
-const refused = (kind: Refusal): ToolResult => ({
+export const refused = (kind: Refusal): ToolResult => ({
   isError: true,
   content: [{ type: "text", text: REFUSALS[kind] }],
 });
-const data = (value: Record<string, unknown>): ToolResult => ({
+export const data = (value: Record<string, unknown>): ToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
   structuredContent: value,
 });
-const READ_ONLY = {
+export const READ_ONLY = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
@@ -61,7 +64,7 @@ const NO_ARGUMENTS = {
   properties: {},
   additionalProperties: false as const,
 };
-const INVOICE_ID = {
+export const INVOICE_ID = {
   type: "object" as const,
   properties: {
     invoiceId: {
@@ -74,19 +77,19 @@ const INVOICE_ID = {
 };
 
 /** Only the named arguments, each of the type its schema says. */
-function exactly(
+export function exactly(
   args: Record<string, unknown>,
-  types: Record<string, "string" | "integer">,
+  types: Record<string, "string" | "integer" | "boolean">,
 ) {
   return Object.entries(args).every(([key, value]) =>
     types[key] === "integer"
       ? Number.isSafeInteger(value)
-      : types[key] === "string" && typeof value === "string",
+      : types[key] !== undefined && typeof value === types[key],
   );
 }
 
 /** A student's invoice as their Invoices page states it. */
-function invoiceSummary(invoice: StoredInvoice) {
+export function invoiceSummary(invoice: StoredInvoice) {
   const { document } = invoice,
     dueCents = invoice.totalCents - invoice.paidCents;
   return {
@@ -105,6 +108,46 @@ function invoiceSummary(invoice: StoredInvoice) {
   };
 }
 
+type Read<T> = { kind: "ready"; value: T } | { kind: string };
+export type CoachingOverview = Extract<
+  Awaited<ReturnType<SimpleInvoiceStore["coachingOverview"]>>,
+  { kind: "ready" }
+>["value"];
+/** One student's coaching page: the period, saved periods, terms, changes. */
+export function coachingView(
+  v: CoachingOverview,
+  terms: Read<unknown> | undefined,
+  agreed: Read<unknown[]> | undefined,
+) {
+  return {
+    period: v.period,
+    periodKey: v.month,
+    // #923: whether the student can still add or change hours in it.
+    periodOpen: v.open,
+    entry: v.entry,
+    rate: v.rate,
+    billingItem: v.billingItem,
+    archived: v.archived,
+    savedPeriods: v.months,
+    administratorChanges: v.overrides.map(
+      ({ previousMinutes, minutes, reason, state, changedAt }) => ({
+        previousMinutes,
+        minutes,
+        reason,
+        state,
+        changedAt,
+      }),
+    ),
+    issuedFromDraft: v.adminIssue,
+    currentPeriod: v.current,
+    periods: v.periods,
+    years: v.years,
+    sample: v.sample,
+    terms: terms && "value" in terms ? terms.value : null,
+    agreedChanges: agreed && "value" in agreed ? agreed.value : [],
+  };
+}
+
 interface Tool extends ToolDescription {
   run(
     stores: McpStores,
@@ -113,7 +156,7 @@ interface Tool extends ToolDescription {
   ): Promise<ToolResult>;
 }
 
-const TOOLS: Tool[] = [
+export const STUDENT_TOOLS: Tool[] = [
   {
     name: "whoami",
     title: "My account",
@@ -183,36 +226,13 @@ const TOOLS: Tool[] = [
         args.year as number | undefined,
       );
       if (result.kind !== "ready") return refused(result.kind);
-      const terms = await stores.coachingTerms?.own(token),
-        agreed = await stores.agreedChanges?.own(token),
-        v = result.value;
-      return data({
-        period: v.period,
-        periodKey: v.month,
-        // #923: whether the student can still add or change hours in it.
-        periodOpen: v.open,
-        entry: v.entry,
-        rate: v.rate,
-        billingItem: v.billingItem,
-        archived: v.archived,
-        savedPeriods: v.months,
-        administratorChanges: v.overrides.map(
-          ({ previousMinutes, minutes, reason, state, changedAt }) => ({
-            previousMinutes,
-            minutes,
-            reason,
-            state,
-            changedAt,
-          }),
+      return data(
+        coachingView(
+          result.value,
+          await stores.coachingTerms?.own(token),
+          await stores.agreedChanges?.own(token),
         ),
-        issuedFromDraft: v.adminIssue,
-        currentPeriod: v.current,
-        periods: v.periods,
-        years: v.years,
-        sample: v.sample,
-        terms: terms?.kind === "ready" ? terms.value : null,
-        agreedChanges: agreed?.kind === "ready" ? agreed.value : [],
-      });
+      );
     },
   },
   {
@@ -352,7 +372,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-export const MCP_TOOL_NAMES = TOOLS.map((tool) => tool.name);
+export const MCP_TOOL_NAMES = STUDENT_TOOLS.map((tool) => tool.name);
 
 /** The server one request talks to: these stores, as this key's owner. */
 export function studentServer(stores: McpStores, token: string): McpServer {
@@ -364,7 +384,7 @@ export function studentServer(stores: McpStores, token: string): McpServer {
     },
     instructions:
       "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses and saved records. They cannot change anything. Amounts are Canadian dollars in cents.",
-    tools: TOOLS.map(
+    tools: STUDENT_TOOLS.map(
       ({ name, title, description, inputSchema, annotations }) => ({
         name,
         title,
@@ -374,7 +394,7 @@ export function studentServer(stores: McpStores, token: string): McpServer {
       }),
     ),
     call(name, args) {
-      const tool = TOOLS.find((candidate) => candidate.name === name);
+      const tool = STUDENT_TOOLS.find((candidate) => candidate.name === name);
       return tool ? tool.run(stores, token, args) : null;
     },
   };
