@@ -49,6 +49,9 @@ import {
   periodContaining,
   periodsInYear,
   periodYears,
+  periodOpen,
+  periodsAfter,
+  PERIODS_AHEAD,
   coachingLineDetail,
   termsLineDetail,
   type BillingSchedule,
@@ -56,6 +59,7 @@ import {
   type CoachingRate,
   type CoachingMonth,
   type CoachingSnapshot,
+  type PeriodOpening,
 } from "./coaching-values.ts";
 
 export type InvoiceFailure = {
@@ -114,8 +118,11 @@ const UNPAID_SQL = "i.voided_at IS NULL AND i.total_cents-i.paid_cents>0",
     "i.voided_at IS NULL AND i.delivery IN ('not_sent','sending','unconfirmed')",
   PAID_SQL = "i.voided_at IS NULL AND i.total_cents-i.paid_cents<=0",
   VOID_SQL = "i.voided_at IS NOT NULL";
+// #924 (owner, 3 December 2026): a voided invoice is kept but listed only
+// under Void, never under All.
+const ALL_SQL = "i.voided_at IS NULL";
 const VIEW_SQL: Record<InvoiceView, string> = {
-  all: "true",
+  all: ALL_SQL,
   unpaid: UNPAID_SQL,
   overdue: overdueSql("i."),
   "not-sent": NOT_SENT_SQL,
@@ -691,6 +698,24 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
     const stored = await storedSchedules(tx, ownerId);
     return stored.length ? stored : [await defaultPeriods(tx, ownerId)];
   }
+  /** #923: the company-wide openings and this student's own. */
+  async function periodOpenings(tx: PracticeTransaction, ownerId: string) {
+    return (
+      await tx.query<PeriodOpening>(
+        `SELECT to_char(period_start,'YYYY-MM-DD') AS start,owner_id IS NOT NULL AS own,open
+         FROM coaching_period_openings WHERE owner_id=$1 OR owner_id IS NULL`,
+        [ownerId],
+      )
+    ).rows;
+  }
+  /** #923: a student may add or change hours in this saved or new period. */
+  async function studentMayChange(
+    tx: PracticeTransaction,
+    ownerId: string,
+    p: { key: string; start: string; end: string },
+  ) {
+    return periodOpen(await periodOpenings(tx, ownerId), p);
+  }
   /**
    * PERIOD832-02/05: the period a key names for hours not saved yet, or null
    * when it has not started, is not one of the student's periods, or is a
@@ -1027,12 +1052,29 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           today = clock.month,
           schedules = await billingSchedules(tx, memberId),
           current = periodContaining(schedules, clock.date),
+          // #923: a student is offered only started periods an
+          // administrator opened; the administrator sees every one.
+          student = ownerId === undefined,
+          openings = await periodOpenings(tx, memberId),
+          offered = (periods: CoachingPeriod[]) =>
+            student ? periods.filter((p) => periodOpen(openings, p)) : periods,
+          groups = periodYears(schedules, clock.date)
+            .reverse()
+            .map((y) => ({
+              year: y,
+              periods: offered(periodsInYear(schedules, y, clock.date)),
+            }))
+            .filter((g) => g.periods.length),
           chosenYear =
             year === undefined
               ? undefined
-              : periodsInYear(schedules, year, clock.date)[0]?.key;
+              : offered(periodsInYear(schedules, year, clock.date))[0]?.key;
         if (year !== undefined && !chosenYear) return fail("invalid");
-        const selected = month ?? chosenYear ?? current?.key ?? today,
+        const selected =
+            month ??
+            chosenYear ??
+            (student ? groups[0]?.periods[0]?.key : current?.key) ??
+            today,
           shownYear = Number(
             (selected.length === 10 ? selected : `${selected}-01`).slice(0, 4),
           );
@@ -1046,17 +1088,22 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         // Saved hours keep their own dates; otherwise the key must name a
         // period the student could report now. Only the unasked opening view
         // may have none, before a first period starts.
-        const period: CoachingPeriod | null = entry
-          ? {
-              key: selected,
-              start: entry.periodStart,
-              end: entry.periodEnd,
-              days:
-                (Date.parse(entry.periodEnd) - Date.parse(entry.periodStart)) /
-                  86400000 +
-                1,
-            }
-          : openPeriod(schedules, selected, clock);
+        const started: CoachingPeriod | null = entry
+            ? {
+                key: selected,
+                start: entry.periodStart,
+                end: entry.periodEnd,
+                days:
+                  (Date.parse(entry.periodEnd) -
+                    Date.parse(entry.periodStart)) /
+                    86400000 +
+                  1,
+              }
+            : openPeriod(schedules, selected, clock),
+          // #923 PERIODOPEN-01/03: a student sees a closed period only when
+          // they saved hours in it; then it is read only.
+          open = started !== null && periodOpen(openings, started),
+          period = entry || !student || open ? started : null;
         if (!period && month !== undefined) return fail("invalid");
         // HOURTABLE-01: each saved month with its amount and invoice state.
         const months = (
@@ -1143,18 +1190,32 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             /** #904: the item on the student's coaching invoice lines. */
             billingItem: await billingItemOf(tx, memberId),
             /** #902 WEEK-02: started periods of the shown year, newest first. */
-            periods: periodsInYear(schedules, shownYear, clock.date),
+            periods: offered(periodsInYear(schedules, shownYear, clock.date)),
+            /** #923: the student may add or change hours in this period. */
+            open,
             /** The current period, if one has started. */
             current,
             /** Years with started periods, oldest first. */
             years: periodYears(schedules, clock.date),
             /** #909 PICKROW-01: every year's started periods, newest year first. */
-            periodGroups: periodYears(schedules, clock.date)
-              .reverse()
-              .map((y) => ({
-                year: y,
-                periods: periodsInYear(schedules, y, clock.date),
-              })),
+            periodGroups: groups,
+            /**
+             * #923 PERIODOPEN-04: for the administrator, a student on their
+             * own billing period's recent and coming periods, newest first,
+             * each open or closed for that student. Null on the default periods.
+             */
+            ownPeriods:
+              student || schedules[0]?.version === 0
+                ? null
+                : [
+                    ...periodsAfter(schedules, clock.date, PERIODS_AHEAD)
+                      .reverse()
+                      .map((p) => ({ ...p, started: false })),
+                    ...groups
+                      .flatMap((g) => g.periods)
+                      .slice(0, 20)
+                      .map((p) => ({ ...p, started: true })),
+                  ].map((p) => ({ ...p, open: periodOpen(openings, p) })),
             year: shownYear,
             billing: {
               /** Settings that take effect, oldest first. */
@@ -1291,6 +1352,14 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               1440
         )
           return fail("invalid");
+        // #923 PERIODOPEN-01/03: only in a period an administrator opened.
+        if (
+          !(await studentMayChange(tx, actor, {
+            key: input.month,
+            ...period,
+          }))
+        )
+          return fail(entry ? "conflict" : "invalid");
         if (
           (entry?.revision ?? 0) !== input.expectedRevision ||
           (entry && entry.state !== "draft")
@@ -1373,6 +1442,15 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             )
           ).rows[0];
         if (!entry) return fail("not-found");
+        // #923 PERIODOPEN-03: a closed period's draft stays as it is.
+        if (
+          !(await studentMayChange(tx, actor, {
+            key: input.month,
+            start: entry.periodStart,
+            end: entry.periodEnd,
+          }))
+        )
+          return fail("conflict");
         if (!rate) return fail("unavailable");
         // #903 REQBILL-03 (supersedes #842 NOEMAIL-02): a student requests an
         // invoice only to a company and an invoice email.
@@ -1445,7 +1523,13 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         if (!entry) return fail("not-found");
         if (
           entry.state !== "submitted" ||
-          entry.revision !== input.expectedRevision
+          entry.revision !== input.expectedRevision ||
+          // #923 PERIODOPEN-03: a closed period's request stays as it is.
+          !(await studentMayChange(tx, actor, {
+            key: input.month,
+            start: entry.periodStart,
+            end: entry.periodEnd,
+          }))
         )
           return fail("conflict");
         const revision = entry.revision + 1;
@@ -1602,6 +1686,121 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           item,
           revision,
         });
+      });
+    },
+    /**
+     * #923 (owner, 3 December 2026): the company-wide two-week periods, the
+     * coming ones first and then every started one, newest first, each open
+     * or closed for students.
+     */
+    async billingPeriods(token: string) {
+      return run(token, true, async (tx) => {
+        const clock = await coachingClock(tx),
+          schedules = [defaultSchedule()],
+          openings = (
+            await tx.query<PeriodOpening>(
+              `SELECT to_char(period_start,'YYYY-MM-DD') AS start,false AS own,open
+               FROM coaching_period_openings WHERE owner_id IS NULL`,
+            )
+          ).rows,
+          coming = periodsAfter(schedules, clock.date, PERIODS_AHEAD)
+            .reverse()
+            .map((p) => ({ ...p, started: false })),
+          started = periodYears(schedules, clock.date)
+            .reverse()
+            .flatMap((y) => periodsInYear(schedules, y, clock.date))
+            .map((p) => ({ ...p, started: true }));
+        return {
+          kind: "ready" as const,
+          value: {
+            date: clock.date,
+            current: periodContaining(schedules, clock.date)?.key ?? null,
+            periods: [...coming, ...started].map((p) => ({
+              ...p,
+              open: periodOpen(openings, p),
+            })),
+          },
+        };
+      });
+    },
+    /**
+     * #923 PERIODOPEN-02..05: an administrator opens or closes one period:
+     * a company-wide one, or one of a student's own (`ownerId`) when they
+     * have their own billing period. A period that has not started can be
+     * opened ahead; students are offered it from its first day. Each change
+     * is listed in Change history.
+     */
+    async setPeriodOpen(
+      token: string,
+      input: {
+        ownerId?: string;
+        start: string;
+        open: boolean;
+        operationId: string;
+      },
+    ): Promise<InvoiceResult<{ start: string; open: boolean }>> {
+      if (
+        !input ||
+        (input.ownerId !== undefined && !invoiceUuid(input.ownerId)) ||
+        !coachingDate(input.start) ||
+        typeof input.open !== "boolean" ||
+        !invoiceUuid(input.operationId)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const ownerId = input.ownerId;
+        if (ownerId !== undefined) await owner(tx, ownerId, true);
+        const digest = invoiceDigest({ action: "period-open", input }),
+          previous = await replay<{ start: string; open: boolean }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        if (ownerId !== undefined && (await archived(tx, ownerId)))
+          return fail("conflict");
+        // A student on the default periods follows the company-wide page.
+        const schedules =
+          ownerId === undefined
+            ? [defaultSchedule()]
+            : await storedSchedules(tx, ownerId);
+        const clock = await coachingClock(tx),
+          period = periodContaining(schedules, input.start);
+        if (
+          !schedules.length ||
+          period?.start !== input.start ||
+          (period.start > clock.date &&
+            !periodsAfter(schedules, clock.date, PERIODS_AHEAD).some(
+              (p) => p.start === input.start,
+            ))
+        )
+          return fail("invalid");
+        const openings =
+            ownerId === undefined
+              ? (
+                  await tx.query<PeriodOpening>(
+                    `SELECT to_char(period_start,'YYYY-MM-DD') AS start,false AS own,open
+                     FROM coaching_period_openings WHERE owner_id IS NULL`,
+                  )
+                ).rows
+              : await periodOpenings(tx, ownerId),
+          result = { start: input.start, open: input.open };
+        // Opening an open period, or closing a closed one, changes nothing.
+        if (periodOpen(openings, period) !== input.open) {
+          await tx.query(
+            `INSERT INTO coaching_period_openings(owner_id,period_start,open,actor_id) VALUES($1,$2,$3,$4)
+             ON CONFLICT(owner_id,period_start) DO UPDATE SET open=EXCLUDED.open,actor_id=EXCLUDED.actor_id,updated_at=clock_timestamp()`,
+            [ownerId ?? null, input.start, input.open, actor],
+          );
+          await logChange(
+            tx,
+            actor,
+            `${ownerId === undefined ? "" : "student_"}period_${input.open ? "opened" : "closed"}`,
+            { memberId: ownerId ?? null, month: input.start },
+          );
+        }
+        return remember(tx, actor, input.operationId, digest, result);
       });
     },
     /**
@@ -2282,7 +2481,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             `SELECT
                COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND NOT i.sample),0)::float8 AS "outstandingCents",
                COALESCE(sum(i.total_cents-i.paid_cents) FILTER (WHERE ${UNPAID_SQL} AND i.sample),0)::float8 AS "sampleOutstandingCents",
-               count(*)::integer AS "all",
+               count(*) FILTER (WHERE ${ALL_SQL})::integer AS "all",
                count(*) FILTER (WHERE ${UNPAID_SQL})::integer AS unpaid,
                count(*) FILTER (WHERE ${NOT_SENT_SQL})::integer AS "notSent",
                count(*) FILTER (WHERE ${PAID_SQL})::integer AS paid,

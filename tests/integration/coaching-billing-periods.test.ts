@@ -19,6 +19,10 @@ import { memberExportStore } from "../../src/member-export.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import {
+  openForStudent,
+  openStartedPeriods,
+} from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #832 slice B (owner, 12 November 2026): an administrator sets each
@@ -91,8 +95,10 @@ const setRate = async (
       operationId: randomUUID(),
     }),
   ).rateId;
-const save = (token: string, key: string, minutes: number, revision = 0) =>
-  invoices.saveCoaching(token, {
+// #923: each of these students' periods is opened for them before they save.
+async function save(token: string, key: string, minutes: number, revision = 0) {
+  await openForStudent(pool, token, key);
+  return invoices.saveCoaching(token, {
     month: key,
     minutes,
     expectedRevision: revision,
@@ -102,6 +108,7 @@ const save = (token: string, key: string, minutes: number, revision = 0) =>
     // #903 REQBILL-03: a request needs a company name and invoice email.
     company: "Invented Co",
   });
+}
 const submit = (token: string, key: string, rateId: string, revision = 1) =>
   invoices.submitCoaching(token, {
     month: key,
@@ -123,6 +130,16 @@ async function student() {
   const m = await member();
   ready(await setPeriod(m.id, { unit: "days", days: 14 }, 0, day(-20)));
   const rateId = await setRate(m.id, 12000, day(-400).slice(0, 7));
+  // #923: an administrator opens both of their started periods.
+  for (const start of [day(-20), day(-6)])
+    ready(
+      await invoices.setPeriodOpen(admin, {
+        ownerId: m.id,
+        start,
+        open: true,
+        operationId: randomUUID(),
+      }),
+    );
   return { ...m, rateId, ended: day(-20), current: day(-6) };
 }
 const rows = async (id: string) =>
@@ -157,6 +174,7 @@ const get = (path: string, token: string) =>
   );
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = await staff();
   today = (
     await pool.query<{ today: string }>(
@@ -192,8 +210,9 @@ it("PERIOD832-01 an administrator sets 1 week, 2 weeks, 1 month or 1 to 31 days 
   ] as const) {
     const other = await member();
     ready(await setPeriod(other.id, length, 0, day(-31)));
+    // #923: read as the administrator; it isn't opened for the student.
     expect(
-      ready(await invoices.coachingOverview(other.token, day(-31))).period,
+      ready(await invoices.coachingOverview(admin, day(-31), other.id)).period,
     ).toMatchObject({ start: day(-31), end });
   }
   // The database refuses lengths outside the owner's choices.
@@ -438,6 +457,8 @@ it("PERIOD832-05 calendar-month records stay intact and readable, and a first pe
     "INSERT INTO coaching_months(owner_id,month,minutes,name,email,company,state,revision,period_start,period_end) VALUES($1,$2,90,'Invented student','student@example.invalid','Invented Co','draft',1,$3,$4)",
     [m.id, month, first, last],
   );
+  // #923: an administrator opened that month for them.
+  await openForStudent(pool, m.token, month);
   ready(await submit(m.token, month, rateId));
   expect(await rows(m.id)).toEqual([
     { month, start: first, end: last, minutes: 90, state: "submitted" },
@@ -524,6 +545,7 @@ it("PERIOD832-06 the rate in effect on the period's first day applies", async ()
   for (const start of starts) {
     const expected =
       start.slice(0, 7) >= starts[3]!.slice(0, 7) ? 15000 : 10000;
+    await openForStudent(pool, m.token, start);
     const own = ready(await invoices.coachingOverview(m.token, start));
     expect(own.rate).toMatchObject({ cents: expected });
     ready(await save(m.token, start, 60));

@@ -13,6 +13,7 @@ import { readChangeHistory } from "../../src/staff-change-history.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #832 slice A (owner, 12 November 2026): an administrator can change hours a
@@ -137,6 +138,7 @@ const get = (path: string, token: string) =>
   );
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = await staff();
   month = (
     await pool.query<{ month: string }>(

@@ -28,9 +28,14 @@ export type BillingChangeAction =
   | "plan_withdrawn"
   | "agreement_cancelled"
   | "payment_reversed"
-  | "billing_item_set";
+  | "billing_item_set"
+  | "period_opened"
+  | "period_closed"
+  | "student_period_opened"
+  | "student_period_closed";
 export type BillingChange = {
-  memberId: string;
+  /** Null for a company-wide change, such as opening a billing period. */
+  memberId: string | null;
   month?: string;
   amountCents?: number;
   /** #873 HISTORY-02: the invoice; its number is copied onto the entry. */
@@ -253,6 +258,11 @@ export function changeText(entry: ChangeEntry) {
     "billing:hours_returned": `returned the coaching hours for ${person} for ${month}`,
     // #904 ITEM-04: the new item is kept in the reason column.
     "billing:billing_item_set": `set the billing item for ${person} to “${escape(String(entry.reason))}”`,
+    // #923: a company-wide two-week period, or one student's own period.
+    "billing:period_opened": `opened the billing period starting ${escape(String(entry.month))} for students`,
+    "billing:period_closed": `closed the billing period starting ${escape(String(entry.month))} for students`,
+    "billing:student_period_opened": `opened the billing period starting ${escape(String(entry.month))} for ${person}`,
+    "billing:student_period_closed": `closed the billing period starting ${escape(String(entry.month))} for ${person}`,
     "billing:billing_period_set": `set the coaching billing period for ${person}${entry.month ? `, starting ${escape(entry.month)}` : ""}`,
     "billing:hours_overridden": `changed the coaching hours ${person} reported for ${month}`,
     "billing:hours_entered": `entered the coaching hours for ${person} for ${month}`,
@@ -313,5 +323,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates and billing items, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates and billing items, opening and closing billing periods, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

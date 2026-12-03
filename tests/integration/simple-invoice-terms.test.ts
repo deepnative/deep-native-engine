@@ -10,6 +10,7 @@ import { billingProfileStore } from "../../src/billing-profile.ts";
 import { DEEP_NATIVE_INVOICE_ISSUER } from "../../src/invoice-issuer.ts";
 import { addDays } from "../../src/coaching-values.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 
 // #856: new invoices carry payment terms, a due date, a Toronto issue date and
@@ -120,6 +121,7 @@ const numbered = (prefix: string, n: number) =>
   `${prefix}-${String(n).padStart(4, "0")}`;
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

@@ -2812,3 +2812,16 @@ it("NOEMAILUI-05/06 with no sender an unsent invoice shows its due date and Over
     '<div class="invoice-status"><span class="badge badge-overdue">Overdue</span> 12 days overdue</div>',
   );
 });
+it("VOIDHIDE-01 #924 All with only voided invoices says they are under Void", async () => {
+  const f = fixture();
+  f.service.adminOverview.mockResolvedValue(listed([], { ...zero, void: 2 }));
+  const none = mainHtml((await f.get("/operator/invoices")).text);
+  expect(none).toContain('aria-current="page">All (0)</a>');
+  expect(none).toContain(">Void (2)</a>");
+  expect(none).toContain(
+    '</nav><p role="status">No invoices other than voided ones. Voided invoices are under Void.</p><details',
+  );
+  expect(
+    mainHtml((await f.get("/operator/invoices?status=void")).text),
+  ).toContain('<p role="status">No voided invoices.</p>');
+});

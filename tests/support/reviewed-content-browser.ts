@@ -1,4 +1,5 @@
 import { chooseLearningGoal } from "./choose-learning-goal.ts";
+import { openStartedPeriods } from "./billing-periods.ts";
 import {
   expect,
   devices,
@@ -30,6 +31,9 @@ export async function reviewedContentFixture(
     workflowRoot?: string;
     // #190: marked invented text makes the local AI step time out or garble.
     aiFaults?: boolean;
+    // #923: keep billing periods as at release (only 1-14 Nov 2026 open)
+    // instead of opening every started one for coaching journeys.
+    periodsAtRelease?: boolean;
   } = {},
 ) {
   const original = process.env.DNE_TEST_DATABASE_URL;
@@ -116,6 +120,10 @@ export async function reviewedContentFixture(
         : {}),
     };
     running = await start(env);
+    // #923: coaching journeys written before #923 save hours in any started
+    // company-wide period, as if an administrator had opened each one.
+    if (options.sampleInvoices && !options.periodsAtRelease)
+      await openStartedPeriods(pool);
     const origin = running.origin;
     await info.attach("reviewed-content-fixture", {
       body: JSON.stringify({ database: name, origin }),

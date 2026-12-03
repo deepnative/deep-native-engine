@@ -18,6 +18,7 @@ import { COOKIE, csrf } from "../../src/session.ts";
 import { memberSlotHolds } from "../../src/slot-holds.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #823 owner decision 11 Nov 2026: an administrator sets each student's session
@@ -244,12 +245,12 @@ const say = (owner: { token: string }, id: string, sequence: number) =>
 
 beforeAll(async () => {
   await migrate(pool);
-  await migrate(pool);
 });
 beforeEach(async () => {
   await pool.query(
     "TRUNCATE adapter_jobs, principals, cohorts, content_versions CASCADE",
   );
+  await openStartedPeriods(pool);
   admin = await staff("platform_admin");
 });
 afterAll(() => pool.end());
