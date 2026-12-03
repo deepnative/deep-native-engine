@@ -21,6 +21,7 @@ import {
 import { migrate, store } from "../../src/store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { signOutMember } from "../../src/member-email-access.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { binaryBody, pdfText } from "../support/pdf-text.ts";
@@ -163,6 +164,7 @@ const tool = async (
 
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

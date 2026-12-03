@@ -11,6 +11,7 @@ import { addDays, rangeLabel } from "../../src/coaching-values.ts";
 import { COOKIE } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #902 (owner, 1 December 2026, updated the same day): a student no
@@ -64,6 +65,7 @@ const save = (token: string, key: string, minutes = 60, revision = 0) =>
   });
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,
@@ -268,7 +270,11 @@ it("WEEK-03/05 an administrator's setting applies from its first day; hours subm
   );
   const theirs = ready(await invoices.coachingOverview(kept.token));
   expect(theirs.billing).toMatchObject({ defaulted: false, version: 1 });
-  expect(theirs.period).toMatchObject({ days: 10 });
+  // #923: their own periods are opened on their page; none is yet.
+  expect(theirs.period).toBeNull();
+  expect(
+    ready(await invoices.coachingOverview(admin, undefined, kept.id)).period,
+  ).toMatchObject({ days: 10 });
 });
 
 it("WEEK-04 a period crossing a month end is billed at the rate in effect on its first day", async () => {

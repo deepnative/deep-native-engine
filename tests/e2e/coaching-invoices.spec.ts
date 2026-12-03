@@ -1,3 +1,4 @@
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { chooseLearningGoal } from "../support/choose-learning-goal.ts";
 import {
   test,
@@ -58,6 +59,8 @@ async function fixture(
   ).rows[0]!.oid;
   const pool = new Pool({ connectionString: url.href });
   await migrate(pool);
+  // #923: the coaching periods these journeys save hours in are open.
+  await openStartedPeriods(pool);
   const state = { lost: false, commits: 0 },
     messages: string[] = [];
   const fault = {

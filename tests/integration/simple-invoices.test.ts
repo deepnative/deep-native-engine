@@ -15,6 +15,7 @@ import {
 } from "../../src/simple-invoice-store.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { addDays } from "../../src/coaching-values.ts";
 import type { Pool, PoolClient } from "pg";
@@ -118,6 +119,7 @@ beforeAll(async () => {
   await migrate(pool);
   // The foundation import must start fresh whichever lane file ran before.
   await pool.query("TRUNCATE principals,cohorts,content_versions CASCADE");
+  await openStartedPeriods(pool);
   await seedDraftPack(pool);
   admin = await staff("platform_admin");
   const editor = await staff("editor"),
@@ -990,7 +992,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152, 153, 154, 155,
+    148, 149, 150, 151, 152, 153, 154, 155, 156,
   ]);
   const owner = await member();
   const profile = ready(
@@ -1007,7 +1009,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152, 153, 154, 155,
+    148, 149, 150, 151, 152, 153, 154, 155, 156,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");

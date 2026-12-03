@@ -122,6 +122,8 @@ export function coachingView(
   return {
     period: v.period,
     periodKey: v.month,
+    // #923: whether the student can still add or change hours in it.
+    periodOpen: v.open,
     entry: v.entry,
     rate: v.rate,
     billingItem: v.billingItem,

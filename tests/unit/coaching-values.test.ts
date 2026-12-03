@@ -24,6 +24,10 @@ import {
   rangeLabel,
   scheduleLabel,
   type BillingSchedule,
+  companyPeriod,
+  periodOpen,
+  periodsAfter,
+  PERIODS_AHEAD,
 } from "../../src/coaching-values.ts";
 it("HOUR03 accepts real UTC calendar months and respects month/leap-year duration limits", () => {
   for (const value of [
@@ -354,4 +358,52 @@ it("WEEK-01 labels a period like 30 Nov – 13 Dec 2026", () => {
     "28 Dec 2026 – 3 Jan 2027",
   );
   expect(rangeLabel("2026-11-30", "2026-11-30")).toBe("30 Nov 2026");
+});
+
+// #923 (owner, 3 December 2026): students enter hours only in periods an
+// administrator opened; a student's own opening comes first.
+it("PERIODOPEN-01/04 a period is open only by its own or, for a company-wide period, the company opening", () => {
+  const p = (start: string, end: string) => ({ key: start, start, end });
+  expect(companyPeriod(p("2026-11-15", "2026-11-28"))).toBe(true);
+  expect(companyPeriod(p("2026-11-08", "2026-11-14"))).toBe(false);
+  expect(companyPeriod(p("2026-11-16", "2026-11-29"))).toBe(false);
+  expect(companyPeriod(p("2026-10-18", "2026-10-31"))).toBe(false);
+  expect(
+    companyPeriod({ key: "2026-11", start: "2026-11-01", end: "2026-11-30" }),
+  ).toBe(false);
+  const company = [{ start: "2026-11-15", own: false, open: true }];
+  expect(periodOpen(company, p("2026-11-15", "2026-11-28"))).toBe(true);
+  expect(periodOpen(company, p("2026-11-01", "2026-11-14"))).toBe(false);
+  // A one-week period on the same first day isn't the company-wide one.
+  expect(periodOpen(company, p("2026-11-15", "2026-11-21"))).toBe(false);
+  // The student's own row wins either way; a calendar month by its first day.
+  expect(
+    periodOpen(
+      [...company, { start: "2026-11-15", own: true, open: false }],
+      p("2026-11-15", "2026-11-28"),
+    ),
+  ).toBe(false);
+  expect(
+    periodOpen([{ start: "2026-10-01", own: true, open: true }], {
+      key: "2026-10",
+      start: "2026-10-01",
+      end: "2026-10-31",
+    }),
+  ).toBe(true);
+  expect(
+    periodOpen(
+      [{ start: "2026-11-15", own: false, open: false }],
+      p("2026-11-15", "2026-11-28"),
+    ),
+  ).toBe(false);
+});
+it("PERIODOPEN-05 the periods after today's, oldest first, as many as asked", () => {
+  const two = [defaultSchedule()];
+  expect(periodsAfter(two, "2026-12-01", 2).map((p) => p.start)).toEqual([
+    "2026-12-13",
+    "2026-12-27",
+  ]);
+  // Before the first period starts there is no current one to count from.
+  expect(periodsAfter(two, "2026-10-01", 3)).toEqual([]);
+  expect(PERIODS_AHEAD).toBe(6);
 });

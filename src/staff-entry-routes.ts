@@ -88,6 +88,12 @@ function moreTools(tools: StaffTools) {
           "/operator/coaching",
           "Coaching hours by month",
         ],
+        // #923: the company-wide periods students enter hours in.
+        [
+          tools.invoices === true,
+          "/operator/billing-periods",
+          "Billing periods",
+        ],
         [
           tools.invoices === true,
           "/operator/invoice-reconciliation",

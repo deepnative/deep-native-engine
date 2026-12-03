@@ -437,11 +437,59 @@ function adminBillingSection(
       : `<label>First period starts on<input name="startsOn" type="date" value="${first}" required></label><p>Periods run back to back from this date. It must be after the last ${b.defaulted ? "period" : "month or period"} this student has already saved hours for.${b.defaulted ? " Periods before it stay as they are." : ""}</p>`
   }<button>Save billing period</button></form></details>`;
 }
+// #923 (owner, 3 December 2026): students enter hours only in periods an
+// administrator has opened.
+const CLOSED_PERIOD =
+  "This period is closed, so its hours can’t be changed here. They stay under Saved periods. If they need correcting, ask your administrator.";
+const NO_OPEN_PERIOD =
+  "Your administrator opens each billing period before hours can be entered for it. None is open for you right now. Hours you saved stay under Saved periods.";
+const BILLING_PERIODS = "/operator/billing-periods";
+type OpenablePeriod = {
+  key: string;
+  start: string;
+  end: string;
+  started: boolean;
+  open: boolean;
+};
+/** #923: one period's row with its Open or Close button. */
+function openingRow(
+  p: OpenablePeriod,
+  action: string,
+  anti: string | null,
+  current: string | null,
+) {
+  const form = anti
+    ? `<form method="post" action="${action}">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("start", p.start)}${hidden("open", p.open ? "false" : "true")}<button class="${p.open ? "secondary" : ""}" aria-label="${p.open ? "Close" : "Open"} ${rangeLabel(p.start, p.end)}">${p.open ? "Close" : "Open"}</button></form>`
+    : "";
+  return `<tr><td data-label="Period">${rangeLabel(p.start, p.end)}${p.key === current ? " (current)" : ""}</td><td data-label="Students">${p.open ? (p.started ? "Open" : "Open from its first day") : "Closed"}</td><td data-label="Change">${form}</td></tr>`;
+}
+function openingsTable(
+  periods: OpenablePeriod[],
+  action: string,
+  anti: string | null,
+  current: string | null,
+  label: string,
+) {
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${label}"><table class="member-table stack-table billing-periods"><thead><tr><th scope="col">Period</th><th scope="col">Students</th><th scope="col">Change</th></tr></thead><tbody>${periods.map((p) => openingRow(p, action, anti, current)).join("")}</tbody></table></div>`;
+}
+/** #923 PERIODOPEN-04: the student's own periods, on their admin page. */
+function ownPeriodsSection(
+  periods: OpenablePeriod[] | null,
+  action: string,
+  anti: string | null,
+) {
+  return `<details class="coaching-details" id="open-periods"><summary>Periods open for hours</summary>${
+    periods
+      ? `<p>This student has their own billing period, so you open each of their periods here. They can enter and change hours only in an open period that has started. Closing a period keeps their saved hours; you can still change them and issue the invoice.</p>${openingsTable(periods, action, anti, null, "This student’s periods")}`
+      : `<p>This student reports on the company-wide two-week periods. Open or close them on <a href="${BILLING_PERIODS}">Billing periods</a>.</p>`
+  }</details>`;
+}
+
 /** PERIOD832-02: what the student is told about their billing period. */
 function memberBillingSection(b: Billing, today: string) {
   // #902 WEEK-01: the default periods need no explanation of who set them.
   if (b.defaulted)
-    return `<section class="portal-card" aria-labelledby="billing-period"><h2 id="billing-period">Your billing period</h2><p>You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator can change the length; periods you already saved stay as they are.</p></section>`;
+    return `<section class="portal-card" aria-labelledby="billing-period"><h2 id="billing-period">Your billing period</h2><p>You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator opens each period for hours and can change the length; periods you already saved stay as they are.</p></section>`;
   return b.schedules.length
     ? `<section class="portal-card" aria-labelledby="billing-period"><h2 id="billing-period">Your billing period</h2><p>Your administrator set your billing period: <strong>${billingSummary(b, today)}</strong>. You report your hours for each period, and its invoice can be issued once the period has ended. A change of length applies from the next period; periods you already saved stay as they are.</p></section>`
     : "";
@@ -584,7 +632,7 @@ export function mountCoachingRoutes(
       failure(
         res,
         "denied",
-        req.path.startsWith(adminPath),
+        req.path.startsWith("/operator"),
         undefined,
         undefined,
         (req.body as Record<string, unknown> | undefined)?.month,
@@ -640,7 +688,7 @@ export function mountCoachingRoutes(
     res.send(
       page(
         "Coaching hours by month",
-        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Coaching hours by month</h1><p>Choose a student to set an hourly rate or billing period, or to review submitted hours.</p>${coachingDashboardSection(students, adminPath, sort, Boolean(options.invoiceSender))}<section class="portal-card" aria-labelledby="awaiting-review"><h2 id="awaiting-review">Awaiting review</h2><ul class="portal-list">${result.value.coachingPending.map((m) => `<li><a href="${adminPath}/${m.ownerId}?month=${m.month}">${escape(m.displayName ?? "Name needed")} · ${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></li>`).join("") || "<li>No submitted hours await review.</li>"}</ul></section>${renewals}</section>`,
+        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Coaching hours by month</h1><p>Choose a student to set an hourly rate or billing period, or to review submitted hours. Open and close the company-wide periods students enter hours in on <a href="${BILLING_PERIODS}">Billing periods</a>.</p>${coachingDashboardSection(students, adminPath, sort, Boolean(options.invoiceSender))}<section class="portal-card" aria-labelledby="awaiting-review"><h2 id="awaiting-review">Awaiting review</h2><ul class="portal-list">${result.value.coachingPending.map((m) => `<li><a href="${adminPath}/${m.ownerId}?month=${m.month}">${escape(m.displayName ?? "Name needed")} · ${periodLabel({ key: m.month, start: m.periodStart, end: m.periodEnd })}</a></li>`).join("") || "<li>No submitted hours await review.</li>"}</ul></section>${renewals}</section>`,
       ),
     );
   });
@@ -754,9 +802,11 @@ export function mountCoachingRoutes(
       let body = `${admin ? "" : attentionSection(v.months)}${picker}${
         period
           ? admin
-            ? `<h2>${label}</h2><p>Status: ${e ? coachingStatus({ state: e.state, returned: Boolean(e.returnReason) }) : "No hours saved"}</p>${e?.returnReason ? `<p role="status">Returned for correction: ${escape(e.returnReason)}</p>` : ""}${noRate}`
-            : `<h2>${label}</h2>${studentNextStep({ e, rate: v.rate, amount, label, unit, periodEnd: defined && period.end >= v.date ? period.end : null, voided: Boolean(current?.voided), recall: e?.state === "submitted" ? `<form class="recall-form" method="post" action="${memberPath}/recall">${form("recall", e.revision)}<button class="secondary">Recall request</button></form>` : "" })}`
-          : `<h2>No billing period has started</h2><p role="status">${admin ? "This student’s" : "Your"} first billing period starts on ${dayLabel(v.billing.schedules[0]!.startsOn)}. Hours can be reported from that day.</p>`
+            ? `<h2>${label}</h2><p>Status: ${e ? coachingStatus({ state: e.state, returned: Boolean(e.returnReason) }) : "No hours saved"}</p>${defined ? `<p class="period-open">${v.open ? "Open: the student can enter and change hours for this period." : "Closed: the student can’t add or change hours for this period. You can still change the hours and issue its invoice."}</p>` : ""}${e?.returnReason ? `<p role="status">Returned for correction: ${escape(e.returnReason)}</p>` : ""}${noRate}`
+            : `<h2>${label}</h2>${v.open ? "" : `<p class="notice" role="status">${CLOSED_PERIOD}</p>`}${studentNextStep({ e, rate: v.rate, amount, label, unit, periodEnd: defined && period.end >= v.date ? period.end : null, voided: Boolean(current?.voided), recall: e?.state === "submitted" && v.open ? `<form class="recall-form" method="post" action="${memberPath}/recall">${form("recall", e.revision)}<button class="secondary">Recall request</button></form>` : "" })}`
+          : !admin && periodic
+            ? `<h2>No billing period is open</h2><p role="status">${NO_OPEN_PERIOD}</p>`
+            : `<h2>No billing period has started</h2><p role="status">${admin ? "This student’s" : "Your"} first billing period starts on ${dayLabel(v.billing.schedules[0]!.startsOn)}. Hours can be reported from that day.</p>`
       }`;
       // #881 ARCH881-02: an archived student's records stay; nothing new.
       const open = !v.archived;
@@ -793,7 +843,7 @@ export function mountCoachingRoutes(
       if (v.adminIssue && e?.state === "invoiced")
         body += `<p class="notice" role="status">${admin ? `Issued by an administrator from the student’s saved draft on ${dayLabel(v.adminIssue.on)}. The student sees this reason: ${escape(v.adminIssue.reason)}` : `Your administrator issued this invoice from your saved draft on ${dayLabel(v.adminIssue.on)}. Reason: ${escape(v.adminIssue.reason)}`}</p>`;
       if (admin) body += hoursChangesSection(v.overrides, admin);
-      if (open && !admin && period && (!e || e.state === "draft")) {
+      if (open && !admin && period && v.open && (!e || e.state === "draft")) {
         // #838 ONEPAGE-01..03: hours, recipient and the invoice request are
         // one form. Save draft comes first, so Enter never requests.
         // #842 NOEMAIL-01: the student is never asked for an invoice
@@ -866,6 +916,13 @@ export function mountCoachingRoutes(
           : admin
             ? ""
             : memberBillingSection(v.billing, v.date);
+      // #923 PERIODOPEN-04: which periods the student can enter hours in.
+      if (admin)
+        side += ownPeriodsSection(
+          v.ownPeriods,
+          `${base}/period-open`,
+          open ? anti : null,
+        );
       // #904 ITEM-02/04: the words that start this student's invoice lines.
       if (admin)
         side += `<section class="portal-card" aria-labelledby="billing-item"><h2 id="billing-item">Billing item</h2><p>Each new coaching invoice line for this student reads <strong>${escape(v.billingItem.item)} · </strong>then the dates and hours. Issued invoices keep their line.</p>${open ? `<form method="post" action="${base}/billing-item">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billingItem.revision)}<label>Billing item<input name="item" maxlength="100" value="${escape(v.billingItem.item)}" required></label><button>Save billing item</button></form>` : ""}</section>`;
@@ -1185,6 +1242,46 @@ export function mountCoachingRoutes(
     return r.kind === "ready"
       ? res.redirect(303, `${adminPath}/${ownerId}#billing-item`)
       : failure(res, r.kind, true, req.body.operationId, refused);
+  });
+  // #923 PERIODOPEN-02..05: open or close a company-wide period, or one of
+  // a student's own periods.
+  const periodRefused =
+    "The period was not opened or closed. Open the page again and choose a period from its list.";
+  const opening = async (req: Request, res: Response, ownerId?: string) => {
+    if (!valid(req, res, ["start", "open"], [])) return;
+    if (!store) return failure(res, "unavailable", true);
+    if (!["true", "false"].includes(req.body.open))
+      return failure(res, "invalid", true, undefined, periodRefused);
+    const r = await store.setPeriodOpen(token(res), {
+      ...(ownerId === undefined ? {} : { ownerId }),
+      start: req.body.start,
+      open: req.body.open === "true",
+      operationId: req.body.operationId,
+    });
+    return r.kind === "ready"
+      ? res.redirect(
+          303,
+          ownerId === undefined
+            ? BILLING_PERIODS
+            : `${adminPath}/${ownerId}#open-periods`,
+        )
+      : failure(res, r.kind, true, req.body.operationId, periodRefused);
+  };
+  app.post(`${adminPath}/:ownerId/period-open`, (req, res) =>
+    opening(req, res, (req.params as Record<string, string>).ownerId!),
+  );
+  app.post(BILLING_PERIODS, (req, res) => opening(req, res));
+  app.get(BILLING_PERIODS, async (req, res) => {
+    if (!valid(req, res, [], [])) return;
+    if (!store) return failure(res, "unavailable", true);
+    const r = await store.billingPeriods(token(res));
+    if (r.kind !== "ready") return failure(res, r.kind, true);
+    res.send(
+      page(
+        "Billing periods",
+        `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Billing periods</h1><p>Students report coaching hours for each company-wide two-week period, Sunday to Saturday. A new period starts closed: students can enter and change hours only in a period you open, once it has started. Closing a period stops students adding or changing hours in it; their saved, requested and invoiced hours stay visible, and you can still change hours and issue invoices. Students with their own billing period have their periods opened on their own page. Each open and close is listed in <a href="/operator/changes">Change history</a>.</p>${openingsTable(r.value.periods, BILLING_PERIODS, csrf(token(res), options.secret), r.value.current, "Company-wide billing periods")}<p class="back-link"><a href="${adminPath}">Coaching hours by month</a></p></section>`,
+      ),
+    );
   });
   // #921 ADMINBILL-01..03: an administrator corrects the student's billing
   // details. Refusals change nothing.

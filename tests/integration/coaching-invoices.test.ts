@@ -9,6 +9,10 @@ import {
 } from "../../src/simple-invoice-store.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { testPool } from "../support/database.ts";
+import {
+  openForStudent,
+  openStartedPeriods,
+} from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 const pool = testPool(),
@@ -118,6 +122,7 @@ const post = (
   );
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = await staff();
   admin2 = await staff();
   ({ month, today } = (
@@ -273,9 +278,10 @@ it("HOUR05 effective-month inheritance, stale rate confirmation and returned res
     ["2024-03", 12000],
     ["2024-04", 12000],
   ] as const)
+    // #923: months the student can't enter hours in are read as an administrator.
     expect(
-      ready(await invoices.coachingOverview(m.token, selected)).rate?.cents ??
-        null,
+      ready(await invoices.coachingOverview(admin, selected, m.id)).rate
+        ?.cents ?? null,
     ).toBe(cents);
   ready(await invoices.saveCoaching(m.token, saveInput()));
   const old = ready(await invoices.coachingOverview(m.token, month)).rate!;
@@ -1034,6 +1040,7 @@ it("DASH-01/02 summarizes one month's contractor hours and invoices exactly", as
     minutes: number,
     rateId: string | null,
   ) => {
+    await openForStudent(pool, m.token, when);
     const saved = ready(
       await invoices.saveCoaching(m.token, {
         month: when,

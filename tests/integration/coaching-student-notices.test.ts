@@ -10,6 +10,7 @@ import {
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #865 (owner, 30 November 2026): the student is told on Coaching and by a
@@ -105,6 +106,7 @@ const post = (path: string, token: string, fields: Record<string, string>) =>
   );
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

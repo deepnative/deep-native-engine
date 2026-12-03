@@ -11,7 +11,10 @@ import {
   type PracticeTransaction,
 } from "../../src/practice-session-lifetime.ts";
 import { invoiceDigest } from "../../src/simple-invoice-values.ts";
-import { defaultSchedule } from "../../src/coaching-values.ts";
+import {
+  defaultSchedule,
+  type PeriodOpening,
+} from "../../src/coaching-values.ts";
 import { hash } from "../../src/store.ts";
 import type {
   CoachingMonth,
@@ -92,6 +95,13 @@ const rateInput = {
     reason: "Correction",
     taxCents: 0,
   };
+/** #923: an opening for this student on every day these tests use. */
+const EVERY_DAY_OPEN: PeriodOpening[] = [
+  ...Array.from({ length: 200 }, (_, i) =>
+    new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10),
+  ),
+  "2999-01-01",
+].map((start) => ({ start, own: true, open: true }));
 function fixture(
   o: {
     admin?: boolean;
@@ -124,6 +134,8 @@ function fixture(
     archived?: boolean;
     /** #904: the student's billing item. */
     item?: { item: string; revision: number };
+    /** #923: the period openings; by default every period here is open. */
+    openings?: PeriodOpening[];
   } = {},
 ) {
   const query = vi.fn(async (sql: string, _args?: unknown[]) => {
@@ -133,6 +145,8 @@ function fixture(
     // #906: the Toronto year's counter for real invoices.
     else if (sql.includes("allocate_invoice_number"))
       rows = [{ number: "DN-2026-0007" }];
+    else if (sql.includes("FROM coaching_period_openings"))
+      rows = o.openings ?? EVERY_DAY_OPEN;
     else if (sql.includes("FROM coaching_billing_items"))
       rows = o.item ? [o.item] : [];
     else if (sql.includes(" AS archived"))
@@ -2421,4 +2435,274 @@ it("NOEMAILUI-05/06 a coaching month's due date and overdue follow whether invoi
   expect(months(on)).toContain(
     "CASE WHEN i.delivery='sent' THEN i.document->>'dueOn' END AS \"dueOn\"",
   );
+});
+
+// #923 (owner, 3 December 2026): students enter hours only in billing
+// periods an administrator opened.
+const companyOpen = (...starts: string[]): PeriodOpening[] =>
+  starts.map((start) => ({ start, own: false, open: true }));
+it("PERIODOPEN-01 a student is offered only open started periods and is refused a closed one", async () => {
+  const f = fixture({ ...periods, openings: companyOpen("2026-11-01") });
+  const r = await f.service.coachingOverview(token);
+  if (r.kind !== "ready") throw Error("Expected overview");
+  expect(r.value).toMatchObject({
+    month: "2026-11-01",
+    open: true,
+    ownPeriods: null,
+    periodGroups: [{ year: 2026, periods: [{ key: "2026-11-01" }] }],
+  });
+  expect(r.value.periods.map((p) => p.key)).toEqual(["2026-11-01"]);
+  expect(
+    f.query.mock.calls.some(([sql]) =>
+      sql.includes("coaching_period_openings"),
+    ),
+  ).toBe(true);
+  // A year opens its newest open period.
+  const y = await fixture({
+    ...periods,
+    openings: companyOpen("2026-11-01", "2026-11-15"),
+  }).service.coachingOverview(token, undefined, undefined, 2026);
+  expect(y.kind === "ready" && y.value.month).toBe("2026-11-15");
+  // A closed period with nothing saved is not the student's to open.
+  expect(
+    (
+      await fixture({
+        ...periods,
+        openings: companyOpen("2026-11-01"),
+      }).service.coachingOverview(token, "2026-11-15")
+    ).kind,
+  ).toBe("invalid");
+  // With none open, nothing is selected and no year is offered.
+  const none = await fixture({
+    ...periods,
+    openings: [],
+  }).service.coachingOverview(token);
+  if (none.kind !== "ready") throw Error("Expected overview");
+  expect(none.value).toMatchObject({
+    period: null,
+    open: false,
+    periodGroups: [],
+  });
+  expect(
+    (
+      await fixture({ ...periods, openings: [] }).service.coachingOverview(
+        token,
+        undefined,
+        undefined,
+        2026,
+      )
+    ).kind,
+  ).toBe("invalid");
+  // The administrator sees every started period, open or not.
+  const admin = await fixture({
+    ...periods,
+    admin: true,
+    openings: [],
+  }).service.coachingOverview(token, undefined, id);
+  if (admin.kind !== "ready") throw Error("Expected overview");
+  expect(admin.value).toMatchObject({ month: "2026-11-29", open: false });
+  expect(admin.value.periodGroups[0]!.periods).toHaveLength(3);
+});
+it("PERIODOPEN-03 a closed period's saved hours stay readable but the student can't save, request or recall them", async () => {
+  const closed = await fixture({ openings: [] }).service.coachingOverview(
+    token,
+    month,
+  );
+  expect(closed).toMatchObject({
+    kind: "ready",
+    value: {
+      month,
+      open: false,
+      period: { key: month },
+      entry: { state: "draft" },
+    },
+  });
+  expect(
+    (await fixture({ openings: [] }).service.saveCoaching(token, save)).kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await fixture({ ...periods, openings: [] }).service.saveCoaching(token, {
+        ...save,
+        month: "2026-11-15",
+        expectedRevision: 0,
+      })
+    ).kind,
+  ).toBe("invalid");
+  expect(
+    (await fixture({ openings: [] }).service.submitCoaching(token, submit))
+      .kind,
+  ).toBe("conflict");
+  expect(
+    (
+      await fixture({ entry: submitted, openings: [] }).service.recallCoaching(
+        token,
+        { month, expectedRevision: 2, operationId: key },
+      )
+    ).kind,
+  ).toBe("conflict");
+});
+it("PERIODOPEN-04 an administrator sees a student's own periods, coming and started, each open or closed for them", async () => {
+  const r = await fixture({
+    admin: true,
+    date: today,
+    schedules: [twoWeeks],
+    openings: [{ start: "2026-10-19", own: true, open: true }],
+  }).service.coachingOverview(token, undefined, id);
+  if (r.kind !== "ready") throw Error("Expected overview");
+  expect(r.value.ownPeriods).toHaveLength(8);
+  expect(r.value.ownPeriods![0]).toMatchObject({
+    start: "2027-01-11",
+    started: false,
+    open: false,
+  });
+  expect(r.value.ownPeriods!.slice(-2)).toEqual([
+    {
+      key: "2026-10-19",
+      start: "2026-10-19",
+      end: "2026-11-01",
+      days: 14,
+      started: true,
+      open: true,
+    },
+    {
+      key: "2026-10-05",
+      start: "2026-10-05",
+      end: "2026-10-18",
+      days: 14,
+      started: true,
+      open: false,
+    },
+  ]);
+});
+it("PERIODOPEN-02/05 the Billing periods list shows coming and started company-wide periods, each open or closed", async () => {
+  const r = await fixture({
+    admin: true,
+    date: "2026-12-01",
+    openings: companyOpen("2026-11-01", "2026-12-13"),
+  }).service.billingPeriods(token);
+  if (r.kind !== "ready") throw Error("Expected periods");
+  expect(r.value.current).toBe("2026-11-29");
+  expect(r.value.periods.map((p) => [p.start, p.started, p.open])).toEqual([
+    ["2027-02-21", false, false],
+    ["2027-02-07", false, false],
+    ["2027-01-24", false, false],
+    ["2027-01-10", false, false],
+    ["2026-12-27", false, false],
+    ["2026-12-13", false, true],
+    ["2026-11-29", true, false],
+    ["2026-11-15", true, false],
+    ["2026-11-01", true, true],
+  ]);
+  // Before the first period nothing has started.
+  const early = await fixture({
+    admin: true,
+    date: "2026-10-20",
+    openings: [],
+  }).service.billingPeriods(token);
+  expect(early.kind === "ready" && early.value.current).toBeNull();
+  expect(
+    early.kind === "ready" && early.value.periods.every((p) => !p.started),
+  ).toBe(true);
+});
+it("PERIODOPEN-02..05 an administrator opens or closes a listed period once, and each change is logged", async () => {
+  const open = (o: Parameters<typeof fixture>[0], input: object) => {
+    const f = fixture({ admin: true, date: "2026-12-01", ...o });
+    return {
+      f,
+      result: f.service.setPeriodOpen(token, {
+        start: "2026-11-15",
+        open: true,
+        operationId: key,
+        ...input,
+      }),
+    };
+  };
+  const writes = (f: ReturnType<typeof fixture>) =>
+    f.query.mock.calls
+      .filter(
+        ([sql]) =>
+          sql.startsWith("INSERT INTO coaching_period_openings") ||
+          sql.startsWith("INSERT INTO billing_change_events"),
+      )
+      .map(([, args]) => args);
+  // Company-wide: open, then close.
+  let o = open({ openings: [] }, {});
+  expect(await o.result).toEqual({
+    kind: "ready",
+    value: { start: "2026-11-15", open: true },
+  });
+  expect(writes(o.f)).toEqual([
+    [null, "2026-11-15", true, id],
+    [id, "period_opened", null, "2026-11-15", null, null, null],
+  ]);
+  o = open({ openings: companyOpen("2026-11-15") }, { open: false });
+  expect((await o.result).kind).toBe("ready");
+  expect(writes(o.f)[1]![1]).toBe("period_closed");
+  // Opening an open period changes nothing.
+  o = open({ openings: companyOpen("2026-11-15") }, {});
+  expect((await o.result).kind).toBe("ready");
+  expect(writes(o.f)).toEqual([]);
+  // A coming period within the list; not further, not a first day, not before.
+  expect(
+    (await open({ openings: [] }, { start: "2026-12-13" }).result).kind,
+  ).toBe("ready");
+  for (const start of ["2027-08-08", "2026-11-16", "2026-10-18"])
+    expect((await open({ openings: [] }, { start }).result).kind).toBe(
+      "invalid",
+    );
+  // A student's own period.
+  o = open(
+    { schedules: [twoWeeks], date: today, openings: [] },
+    { ownerId: id, start: "2026-10-19" },
+  );
+  expect((await o.result).kind).toBe("ready");
+  expect(writes(o.f)).toEqual([
+    [id, "2026-10-19", true, id],
+    [id, "student_period_opened", id, "2026-10-19", null, null, null],
+  ]);
+  o = open(
+    {
+      schedules: [twoWeeks],
+      date: today,
+      openings: [{ start: "2026-10-19", own: true, open: true }],
+    },
+    { ownerId: id, start: "2026-10-19", open: false },
+  );
+  expect((await o.result).kind).toBe("ready");
+  expect(writes(o.f)[1]![1]).toBe("student_period_closed");
+  // A student on the default periods is opened on Billing periods.
+  expect(
+    (await open({ schedules: [], openings: [] }, { ownerId: id }).result).kind,
+  ).toBe("invalid");
+  expect(
+    (
+      await open(
+        { schedules: [twoWeeks], archived: true },
+        { ownerId: id, start: "2026-10-19" },
+      ).result
+    ).kind,
+  ).toBe("conflict");
+  // A retried form replays its first answer.
+  const digest = invoiceDigest({
+    action: "period-open",
+    input: { start: "2026-11-15", open: true, operationId: key },
+  });
+  expect(
+    await open(
+      { receipt: { digest, result: { start: "2026-11-15", open: true } } },
+      {},
+    ).result,
+  ).toEqual({ kind: "ready", value: { start: "2026-11-15", open: true } });
+  for (const bad of [
+    { ownerId: "x" },
+    { start: "2026-13-01" },
+    { open: "true" },
+    { operationId: "x" },
+  ])
+    expect((await open({}, bad).result).kind).toBe("invalid");
+  expect(
+    (await fixture({ admin: true }).service.setPeriodOpen(token, null as never))
+      .kind,
+  ).toBe("invalid");
 });

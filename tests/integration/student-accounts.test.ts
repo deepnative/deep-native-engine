@@ -11,6 +11,7 @@ import { administratorEntry } from "../../src/administrator-entry.ts";
 import { readChangeHistory } from "../../src/staff-change-history.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 
 // #881 (owner, 30 November 2026): archive, unarchive and guarded delete of a
 // student. Every person, rate and reason here is invented.
@@ -116,6 +117,7 @@ const history = async () => {
 };
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

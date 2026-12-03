@@ -848,7 +848,8 @@ it("SUMMARY854-02 filters the list by a fixed view condition and refuses any oth
         text.includes("FROM simple_invoices i LEFT JOIN learners l"),
       )
       .at(-1)![0];
-  expect(listSql()).toContain("AND true ORDER BY");
+  // #924 VOIDHIDE-01: All leaves voided invoices to the Void view.
+  expect(listSql()).toContain("AND i.voided_at IS NULL ORDER BY");
   for (const [view, condition] of [
     ["unpaid", "i.voided_at IS NULL AND i.total_cents-i.paid_cents>0"],
     [

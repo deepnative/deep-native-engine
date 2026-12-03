@@ -79,6 +79,22 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
       path: info.outputPath("admin-billing-period.png"),
       fullPage: true,
     });
+    // #923 PERIODOPEN-04: with their own billing period, the student's
+    // periods are opened on their page; each starts closed.
+    const opened = a.locator("details#open-periods");
+    await opened.locator("summary").click();
+    for (const option of [endedOption, runningOption]) {
+      await expect(
+        opened.getByRole("row", { name: new RegExp(`^(Period )?${option}`) }),
+      ).toContainText("Closed");
+      await a.getByRole("button", { name: `Open ${option}` }).click();
+      await a.locator("details#open-periods summary").click();
+      await expect(
+        a
+          .locator("details#open-periods")
+          .getByRole("row", { name: new RegExp(`^(Period )?${option}`) }),
+      ).toContainText("Open");
+    }
 
     // 3. The student now picks a period: the running one is open, and the
     //    one that ended is offered. They report 10 hours for the ended one.
