@@ -13,7 +13,7 @@ const noSidewaysScroll = (page: Page) =>
 const FIRST = "1 – 14 Nov 2026",
   SECOND = "15 – 28 Nov 2026";
 
-test("[L365] PERIODOPEN-01/02/03 VOIDHIDE-01/02 an administrator opens and closes a billing period; the student keeps a closed period's hours read only, the administrator still issues it, and its voided invoice is listed only under Void", async ({
+test("[L366] PERIODOPEN-01/02/03 VOIDHIDE-01/02 an administrator opens and closes a billing period; the student keeps a closed period's hours read only, the administrator still issues it, and its voided invoice is listed only under Void", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

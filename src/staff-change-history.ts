@@ -32,7 +32,9 @@ export type BillingChangeAction =
   | "period_opened"
   | "period_closed"
   | "student_period_opened"
-  | "student_period_closed";
+  | "student_period_closed"
+  | "invoice_marked_sent"
+  | "billing_details_set";
 export type BillingChange = {
   /** Null for a company-wide change, such as opening a billing period. */
   memberId: string | null;
@@ -293,6 +295,10 @@ export function changeText(entry: ChangeEntry) {
     "billing:invoice_voided": `voided ${invoice}${money(entry.amountCents)} for ${person}`,
     "billing:invoice_emailed": `emailed ${invoice}${money(entry.amountCents)} to ${person}`,
     "billing:invoice_email_unconfirmed": `tried to email ${invoice}${money(entry.amountCents)} to ${person}; it isn't known whether the email was sent`,
+    // #858 RESEND-02: the student confirmed they received it.
+    "billing:invoice_marked_sent": `marked ${invoice}${money(entry.amountCents)} for ${person} as sent; the student confirmed they received it`,
+    // #921 ADMINBILL-01: the fields changed are kept in the reason column.
+    "billing:billing_details_set": `changed the billing details for ${person} (${escape(String(entry.reason))})`,
     "billing:invoice_email_simulated": `simulated emailing sample ${invoice}${money(entry.amountCents)} to ${person}; no email went out`,
     // #869 PLANADMIN-05: the reason follows the sentence.
     "billing:plan_withdrawn": `withdrew a course proposal${money(entry.amountCents)} for ${person}`,
@@ -309,7 +315,7 @@ export function changeText(entry: ChangeEntry) {
     "student:unarchived": `unarchived ${person}`,
     "student:deleted": "deleted a student account",
   };
-  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.${entry.reason && entry.action !== "billing_item_set" ? ` Reason: ${escape(entry.reason)}` : ""}`;
+  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.${entry.reason && !["billing_item_set", "billing_details_set"].includes(entry.action) ? ` Reason: ${escape(entry.reason)}` : ""}`;
 }
 
 const when = (at: Date) =>
@@ -334,5 +340,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates and billing items, opening and closing billing periods, entering, changing and returning hours, issuing, emailing and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, and an administrator allowing one of their agent keys to use administrator tools or ending that.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, billing items and students' billing details, opening and closing billing periods, entering, changing and returning hours, issuing, emailing, marking as sent and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, and an administrator allowing one of their agent keys to use administrator tools or ending that.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

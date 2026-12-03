@@ -19,6 +19,7 @@ import {
 import {
   INVOICE_VIEWS,
   INVOICE_PAGE,
+  SENDING_LIMIT_MINUTES,
   type AdminInvoiceRow,
   type OpenPlan,
   type InvoicePlan,
@@ -214,6 +215,27 @@ const DELIVERY_EVENT = {
   sent: "Sent by email",
   unconfirmed: "Delivery unconfirmed",
 } as const;
+/** #858: each email attempt with its address; older invoices have one line. */
+function deliveryEvents(i: StoredInvoice, simulated: boolean) {
+  if (simulated) return "<li>Delivery simulated; no email sent</li>";
+  if (!i.deliveries?.length) return `<li>${DELIVERY_EVENT[i.delivery]}</li>`;
+  return i.deliveries
+    .map(
+      (d) =>
+        `<li>${dayLabel(d.on)} · ${
+          d.outcome === "marked_sent"
+            ? "Marked as sent; the student confirmed they received it"
+            : `${d.again ? "Sent again" : "Emailed"} to ${escape(d.email!)} · ${
+                d.outcome === "sent"
+                  ? "Sent"
+                  : d.outcome === "unconfirmed"
+                    ? "Delivery unconfirmed"
+                    : "Sending"
+              }`
+        }</li>`,
+    )
+    .join("");
+}
 const TEST_EVENT = {
   receipt: "Test receipt",
   refund: "Test refund",
@@ -249,9 +271,19 @@ export function whatsNext(
       text: `Voided: ${i.voidReason.replace(/[.!?]$/, "")}.`,
       open: null,
     };
-  if (i.delivery === "unconfirmed")
+  // #858 RESEND-01..03: an Unconfirmed send, or one stuck Sending, is sent
+  // again or marked as sent once the student confirms it arrived.
+  const resolvable =
+    i.delivery === "unconfirmed" ||
+    (i.delivery === "sending" && i.sendingStuck);
+  if (resolvable)
     return {
-      text: "Delivery unconfirmed: check the recipient's inbox before sending again.",
+      text: `${i.delivery === "unconfirmed" ? "Delivery unconfirmed" : `Sending didn’t finish within ${SENDING_LIMIT_MINUTES} minutes`}: ask the student whether it arrived. Mark it as sent if it did${opts.canEmail ? ", or send it again" : ""}.`,
+      open: "send",
+    };
+  if (i.delivery === "sending")
+    return {
+      text: `Sending. If it doesn’t finish, you can send it again or mark it as sent ${SENDING_LIMIT_MINUTES} minutes after it started.`,
       open: null,
     };
   if (due <= 0) {
@@ -568,14 +600,30 @@ export function mountSimpleInvoiceRoutes(
           `<section id="${id}" class="action-panel${next.open === id ? " suggested" : ""}" aria-labelledby="${id}-title"><h2 id="${id}-title">${title}</h2>${body}</section>`,
         link = (id: string, label: string) =>
           `<a class="action" href="#${id}">${label}</a>`,
+        // #858 RESEND-01..03: Unconfirmed, or Sending for over 10 minutes.
+        resolvable =
+          i.delivery === "unconfirmed" ||
+          (i.delivery === "sending" && Boolean(i.sendingStuck)),
+        recipientEmail =
+          (i.document as { recipientEmail?: string }).recipientEmail ?? "",
         send =
-          live && canEmail
+          live && resolvable
             ? panel(
                 "send",
-                "Send the invoice",
-                `<form method="post" action="${adminPath}/${i.id}/email">${fields}<label class="check"><input type="checkbox" name="confirm" value="send" required><span>${i.document.sample ? "Simulate delivery only; no email will be sent." : "Send this individual invoice to its accepted billing recipient."}</span></label><button>${i.document.sample ? "Simulate invoice email" : "Send invoice email"}</button></form>`,
+                "Send again or mark as sent",
+                `${
+                  canEmail
+                    ? `<h3>Send again</h3><p>The student may get this invoice twice. The invoice keeps its own Bill To; only this email goes to the address below.</p><form method="post" action="${adminPath}/${i.id}/email">${fields}<label>Send to<input type="email" name="to" maxlength="320" autocomplete="off" value="${escape(i.billingEmail ?? recipientEmail)}" required></label><p class="small">The student’s current invoice email. Correct it if the first one was wrong; the address is listed on this invoice’s timeline.</p><label class="check"><input type="checkbox" name="confirm" value="send-again" required><span>Send this invoice again. The student may receive it twice.</span></label><button>Send again</button></form>`
+                    : ""
+                }<h3>Mark as sent</h3><p>Use this only when the student confirmed they received it. The invoice then counts as sent and can become overdue.</p><form method="post" action="${adminPath}/${i.id}/sent">${fields}<label class="check"><input type="checkbox" name="confirm" value="received" required><span>The student confirmed they received this invoice.</span></label><button class="secondary">Mark as sent</button></form>`,
               )
-            : "",
+            : live && canEmail
+              ? panel(
+                  "send",
+                  "Send the invoice",
+                  `<form method="post" action="${adminPath}/${i.id}/email">${fields}<label class="check"><input type="checkbox" name="confirm" value="send" required><span>${i.document.sample ? "Simulate delivery only; no email will be sent." : "Send this individual invoice to its accepted billing recipient."}</span></label><button>${i.document.sample ? "Simulate invoice email" : "Send invoice email"}</button></form>`,
+                )
+              : "",
         payment =
           live && due > 0
             ? panel(
@@ -635,15 +683,15 @@ export function mountSimpleInvoiceRoutes(
         header = `<div class="invoice-header"><h1>Invoice ${escape(shortInvoiceNumber(i.document.number))}</h1><p class="invoice-state">${badge(state)}${live && !emailOff ? ` <span class="invoice-delivery${i.delivery === "unconfirmed" ? " warning" : ""}">${i.delivery === "unconfirmed" ? "Unconfirmed" : deliveryLabel({ delivery: i.delivery, sample: i.document.sample })}</span>` : ""}</p><p class="invoice-due">${i.document.dueOn ? `Due ${dayLabel(i.document.dueOn)}` : "No due date"}</p></div>`,
         actions =
           send || payment || more
-            ? `<div class="invoice-actions" role="group" aria-label="Invoice actions">${send ? link("send", "Send") : ""}${payment ? link("payment", "Record payment") : ""}${more}</div>`
+            ? `<div class="invoice-actions" role="group" aria-label="Invoice actions">${send ? link("send", resolvable ? "Send again or mark sent" : "Send") : ""}${payment ? link("payment", "Record payment") : ""}${more}</div>`
             : "",
         panels =
           send || payment || more
             ? `<div class="action-panels">${send}${payment}${refund}${reversing}${voiding}</div>`
             : "",
-        whats = `<section class="whats-next" aria-labelledby="whats-next"><h2 id="whats-next">What’s next</h2><p>${escape(next.text)}</p>${next.download ? `<a class="button secondary" href="${adminPath}/${i.id}/pdf" download>Download PDF</a> ` : ""}${next.open === "send" ? '<a class="button" href="#send">Send</a>' : next.open === "payment" ? '<a class="button" href="#payment">Record payment</a>' : ""}</section>`,
+        whats = `<section class="whats-next" aria-labelledby="whats-next"><h2 id="whats-next">What’s next</h2><p>${escape(next.text)}</p>${next.download ? `<a class="button secondary" href="${adminPath}/${i.id}/pdf" download>Download PDF</a> ` : ""}${next.open === "send" ? `<a class="button" href="#send">${resolvable ? "Send again or mark sent" : "Send"}</a>` : next.open === "payment" ? '<a class="button" href="#payment">Record payment</a>' : ""}</section>`,
         // PAGE854-04: only what the page already loads; delivery has no date.
-        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li>${emailOff ? "" : `<li>${simulated ? "Delivery simulated; no email sent" : DELIVERY_EVENT[i.delivery]}</li>`}${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
+        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li>${emailOff ? "" : deliveryEvents(i, simulated)}${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
       // #877 PDFDL-01: the same invoice as a server-built PDF.
       const download = downloadPdf(`${adminPath}/${i.id}/pdf`);
       const html = simpleInvoiceDocument(
@@ -857,10 +905,15 @@ export function mountSimpleInvoiceRoutes(
       : error(res, r.kind, req.body.operationId, true);
   });
   app.post(`${adminPath}/:id/email`, async (req, res) => {
-    if (!valid(req, res, ["confirm"])) return;
+    if (!valid(req, res, ["confirm", "to"])) return;
     if (!store || !options.invoiceSender)
       return error(res, "unavailable", undefined, true);
-    if (req.body.confirm !== "send")
+    // #858 RESEND-01: Send again names the address; a first send doesn't.
+    const again = req.body.confirm === "send-again";
+    if (
+      !(again || req.body.confirm === "send") ||
+      again !== (req.body.to !== undefined)
+    )
       return error(res, "invalid", undefined, true);
     // #880 MAILPDF-01/04: build the Download PDF first; one too large to
     // email is refused before the invoice is claimed, so nothing changes.
@@ -897,6 +950,7 @@ export function mountSimpleInvoiceRoutes(
       invoiceId: req.params.id,
       expectedRevision: Number(req.body.revision),
       operationId: req.body.operationId,
+      ...(again ? { to: req.body.to } : {}),
     });
     if (r.kind !== "ready")
       return error(res, r.kind, req.body.operationId, true);
@@ -908,7 +962,7 @@ export function mountSimpleInvoiceRoutes(
         recipientEmail: string;
       };
       await options.invoiceSender.send(
-        document.recipientEmail,
+        again ? r.value.to : document.recipientEmail,
         document,
         `${options.origin}${memberPath}/invoices/${r.value.invoice.id}`,
         { name: invoicePdfFilename(document.number), content },
@@ -926,5 +980,20 @@ export function mountSimpleInvoiceRoutes(
     return done.kind === "ready"
       ? res.redirect(303, `${adminPath}/${req.params.id}`)
       : error(res, done.kind, req.body.operationId, true);
+  });
+  // #858 RESEND-02/03: the student confirmed an Unconfirmed invoice arrived.
+  app.post(`${adminPath}/:id/sent`, async (req, res) => {
+    if (!valid(req, res, ["confirm"])) return;
+    if (!store) return error(res, "unavailable", undefined, true);
+    if (req.body.confirm !== "received")
+      return error(res, "invalid", undefined, true);
+    const r = await store.markSent(token(res), {
+      invoiceId: req.params.id,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+    });
+    return r.kind === "ready"
+      ? res.redirect(303, `${adminPath}/${req.params.id}`)
+      : error(res, r.kind, req.body.operationId, true);
   });
 }

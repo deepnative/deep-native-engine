@@ -103,6 +103,7 @@ function fixture(disabled = false, noSender = false) {
     generateDue: vi.fn().mockResolvedValue(ready({ created: 0 })),
     claimEmail: vi.fn().mockResolvedValue(ready({ send: true, invoice })),
     finishEmail: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
+    markSent: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
   };
   const sender = { send: vi.fn().mockResolvedValue(undefined) };
   const profiles = {
@@ -1836,12 +1837,13 @@ it("PAGE854-03 What's next names the one usual next step and opens its panel", a
     expect(voided).not.toContain(gone);
 
   const unconfirmed = await adminPage({ ...invoice, delivery: "unconfirmed" });
+  // #858 RESEND-01/02: Unconfirmed opens Send again or mark as sent.
   expect(next(unconfirmed)).toContain(
-    "<p>Delivery unconfirmed: check the recipient&#39;s inbox before sending again.</p></section>",
+    '<p>Delivery unconfirmed: ask the student whether it arrived. Mark it as sent if it did, or send it again.</p><a class="button" href="#send">Send again or mark sent</a></section>',
   );
-  expect(open(unconfirmed)).toEqual([]);
+  expect(open(unconfirmed)).toEqual(["send"]);
   expect(unconfirmed).toContain(
-    '<section id="send" class="action-panel" aria-labelledby="send-title">',
+    '<section id="send" class="action-panel suggested" aria-labelledby="send-title"><h2 id="send-title">Send again or mark as sent</h2>',
   );
 
   const noEmail = await adminPage({
@@ -2824,4 +2826,160 @@ it("VOIDHIDE-01 #924 All with only voided invoices says they are under Void", as
   expect(
     mainHtml((await f.get("/operator/invoices?status=void")).text),
   ).toContain('<p role="status">No voided invoices.</p>');
+});
+
+// #858 RESEND-01..03: what the invoice page offers once a send went wrong.
+it("RESEND-01/02/03 an unconfirmed or stuck send offers Send again to the current invoice email and Mark as sent", async () => {
+  const next = (page: string) =>
+    page.match(/<section class="whats-next"[\s\S]*?<\/section>/)![0];
+  const unconfirmed = await adminPage({
+    ...invoice,
+    delivery: "unconfirmed",
+    billingEmail: "right@example.invalid",
+    deliveries: [
+      {
+        on: "2026-12-02",
+        email: "wrong@example.invalid",
+        again: false,
+        outcome: "unconfirmed",
+      },
+    ],
+  });
+  expect(unconfirmed).toContain(
+    '<a class="action" href="#send">Send again or mark sent</a>',
+  );
+  const forms = formsOf(unconfirmed);
+  expect(forms[0]).toBe(
+    `${formHead("email")}<label>Send to<input type="email" name="to" maxlength="320" autocomplete="off" value="right@example.invalid" required></label><p class="small">The student’s current invoice email. Correct it if the first one was wrong; the address is listed on this invoice’s timeline.</p><label class="check"><input type="checkbox" name="confirm" value="send-again" required><span>Send this invoice again. The student may receive it twice.</span></label><button>Send again</button></form>`,
+  );
+  expect(forms[1]).toBe(
+    `${formHead("sent")}<label class="check"><input type="checkbox" name="confirm" value="received" required><span>The student confirmed they received this invoice.</span></label><button class="secondary">Mark as sent</button></form>`,
+  );
+  expect(unconfirmed).toContain(
+    "<p>The student may get this invoice twice. The invoice keeps its own Bill To; only this email goes to the address below.</p>",
+  );
+  // The timeline lists each attempt with its address.
+  expect(unconfirmed).toContain(
+    "<li>2 Dec 2026 · Emailed to wrong@example.invalid · Delivery unconfirmed</li>",
+  );
+  // A void stays possible (RESEND-04).
+  expect(forms).toContain(VOID_FORM);
+  // With no saved billing details, the invoice's own address is prefilled.
+  expect(
+    formsOf(await adminPage({ ...invoice, delivery: "unconfirmed" }))[0],
+  ).toContain('value="invented@example.invalid" required>');
+  // RESEND-03: Sending for over 10 minutes is resolved the same way.
+  const stuck = await adminPage({
+    ...invoice,
+    delivery: "sending",
+    sendingStuck: true,
+    deliveries: [
+      {
+        on: "2026-12-02",
+        email: "a@example.invalid",
+        again: false,
+        outcome: null,
+      },
+      {
+        on: "2026-12-03",
+        email: "b@example.invalid",
+        again: true,
+        outcome: "sent",
+      },
+      { on: "2026-12-03", email: null, again: false, outcome: "marked_sent" },
+    ],
+  });
+  expect(next(stuck)).toContain(
+    "<p>Sending didn’t finish within 10 minutes: ask the student whether it arrived. Mark it as sent if it did, or send it again.</p>",
+  );
+  expect(stuck).toContain(
+    "<li>2 Dec 2026 · Emailed to a@example.invalid · Sending</li><li>3 Dec 2026 · Sent again to b@example.invalid · Sent</li><li>3 Dec 2026 · Marked as sent; the student confirmed they received it</li>",
+  );
+  // A send still in progress says when it can be resolved.
+  const sending = await adminPage({ ...invoice, delivery: "sending" });
+  expect(next(sending)).toContain(
+    "<p>Sending. If it doesn’t finish, you can send it again or mark it as sent 10 minutes after it started.</p>",
+  );
+  expect(sending).not.toContain('value="send-again"');
+  // Without invoice email, or for a deleted student, only Mark as sent.
+  const deleted = await adminPage({
+    ...invoice,
+    delivery: "unconfirmed",
+    ownerId: null,
+  });
+  expect(next(deleted)).toContain(
+    "<p>Delivery unconfirmed: ask the student whether it arrived. Mark it as sent if it did.</p>",
+  );
+  expect(deleted).not.toContain('value="send-again"');
+  expect(deleted).toContain('value="received"');
+});
+it("RESEND-01 Send again sends once to the confirmed address; RESEND-02 Mark as sent goes through the store", async () => {
+  const f = fixture();
+  f.service.claimEmail.mockResolvedValueOnce(
+    ready({ send: true, invoice, to: "right@example.invalid" }),
+  );
+  expect(
+    (
+      await f.post(`${admin}/${id}/email`, {
+        confirm: "send-again",
+        to: "right@example.invalid",
+      })
+    ).status,
+  ).toBe(303);
+  expect(f.service.claimEmail.mock.calls.at(-1)![1]).toMatchObject({
+    invoiceId: id,
+    expectedRevision: 1,
+    to: "right@example.invalid",
+  });
+  expect(f.sender.send.mock.calls.at(-1)![0]).toBe("right@example.invalid");
+  // A first send passes no address; the forms can't be mixed.
+  await f.post(`${admin}/${id}/email`, { confirm: "send" });
+  expect("to" in f.service.claimEmail.mock.calls.at(-1)![1]).toBe(false);
+  const claims = f.service.claimEmail.mock.calls.length;
+  for (const fields of [
+    { confirm: "send-again" },
+    { confirm: "send", to: "right@example.invalid" },
+  ])
+    expect((await f.post(`${admin}/${id}/email`, fields)).status).toBe(422);
+  expect(f.service.claimEmail.mock.calls.length).toBe(claims);
+  // The store refuses an invalid address or a send in progress.
+  f.service.claimEmail.mockResolvedValueOnce({ kind: "invalid" });
+  expect(
+    (await f.post(`${admin}/${id}/email`, { confirm: "send-again", to: "x" }))
+      .status,
+  ).toBe(422);
+  const sends = f.sender.send.mock.calls.length;
+  f.service.claimEmail.mockResolvedValueOnce({ kind: "conflict" });
+  expect(
+    (
+      await f.post(`${admin}/${id}/email`, {
+        confirm: "send-again",
+        to: "right@example.invalid",
+      })
+    ).status,
+  ).toBe(409);
+  expect(f.sender.send.mock.calls.length).toBe(sends);
+
+  expect(
+    (await f.post(`${admin}/${id}/sent`, { confirm: "received" })).status,
+  ).toBe(303);
+  expect(f.service.markSent.mock.calls.at(-1)![1]).toMatchObject({
+    invoiceId: id,
+    expectedRevision: 1,
+  });
+  f.service.markSent.mockClear();
+  expect((await f.post(`${admin}/${id}/sent`)).status).toBe(422);
+  expect(
+    (await f.post(`${admin}/${id}/sent`, { confirm: "received", to: "x" }))
+      .status,
+  ).toBe(403);
+  expect(f.service.markSent).not.toHaveBeenCalled();
+  f.service.markSent.mockResolvedValueOnce({ kind: "conflict" });
+  expect(
+    (await f.post(`${admin}/${id}/sent`, { confirm: "received" })).status,
+  ).toBe(409);
+  expect(
+    (await fixture(true).post(`${admin}/${id}/sent`, { confirm: "received" }))
+      .status,
+  ).toBe(503);
 });

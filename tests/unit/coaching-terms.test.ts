@@ -427,6 +427,8 @@ function routes(
     coachingOverview: vi
       .fn()
       .mockResolvedValue({ kind: "ready", value: overview }),
+    // #921: the student's billing details on their admin page.
+    studentBilling: vi.fn().mockResolvedValue({ kind: "ready", value: null }),
     // #318: the terms-invoice section reads the current version and recipient.
     coachingTermsInvoice: vi.fn().mockResolvedValue({
       kind: "ready",

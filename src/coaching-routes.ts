@@ -74,6 +74,7 @@ import {
   type InvoiceFailure,
   type SavedCoachingMonth,
   type SimpleInvoiceStore,
+  type StudentBilling,
 } from "./simple-invoice-store.ts";
 
 const memberPath = "/account/coaching",
@@ -123,6 +124,20 @@ function failure(
         `<h1>Coaching request not confirmed</h1><p role="alert">${!admin ? (detail ?? studentRefusal(kind)) : kind === "unavailable" ? "The outcome is uncertain. Inspect the original operation before another action." : kind === "conflict" ? "This form is out of date or the current state does not allow this action. Reopen the period and review its rate and invoice status." : (detail ?? (kind === "denied" ? `${ADMINISTRATION_ENDED_TITLE}. ${administrationEndedText}` : "The request was not accepted. Check the period, whole hours and minutes, recipient and explicit amounts using the current form."))}</p>${admin && key ? `<p><a href="/operator/invoices/operations/${escape(key)}">Inspect original operation</a></p>` : ""}<p><a href="${back}">Return to coaching hours</a></p>`,
       ),
     );
+}
+/** #921 ADMINBILL-01: the student's billing details on their admin page. */
+export function studentBillingSection(
+  billing: StudentBilling | null,
+  form: { action: string; fields: string } | null,
+) {
+  const shown = billing
+    ? `<dl><dt>Invoice recipient</dt><dd>${escape(billing.name)}</dd><dt>Company name</dt><dd>${billing.company ? escape(billing.company) : "None saved"}</dd><dt>Invoice email</dt><dd>${escape(billing.email)}</dd></dl>`
+    : "<p>The student hasn’t saved billing details yet.</p>";
+  return `<section class="portal-card" aria-labelledby="billing-details"><h2 id="billing-details">Billing details</h2>${shown}${
+    form
+      ? `<details><summary>Edit billing details</summary><p>These apply to the student’s next invoices and to periods they haven’t requested yet, as if they saved them on My account. Issued invoices keep their recipient. Change history lists which fields you changed.</p><form method="post" action="${form.action}">${form.fields}<label>Invoice recipient<input name="name" maxlength="200" autocomplete="off" value="${escape(billing?.name ?? "")}" required></label><label>Company name<input name="company" maxlength="200" autocomplete="off" value="${escape(billing?.company ?? "")}" required></label><label>Invoice email<input type="email" name="email" maxlength="320" autocomplete="off" value="${escape(billing?.email ?? "")}" required></label><button>Save billing details</button></form></details>`
+      : ""
+  }</section>`;
 }
 /** #904 ITEM-05: why an edited invoice line was refused. */
 const LINE_REFUSED =
@@ -911,6 +926,21 @@ export function mountCoachingRoutes(
       // #904 ITEM-02/04: the words that start this student's invoice lines.
       if (admin)
         side += `<section class="portal-card" aria-labelledby="billing-item"><h2 id="billing-item">Billing item</h2><p>Each new coaching invoice line for this student reads <strong>${escape(v.billingItem.item)} · </strong>then the dates and hours. Issued invoices keep their line.</p>${open ? `<form method="post" action="${base}/billing-item">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billingItem.revision)}<label>Billing item<input name="item" maxlength="100" value="${escape(v.billingItem.item)}" required></label><button>Save billing item</button></form>` : ""}</section>`;
+      // #921 ADMINBILL-01/02: the student's billing details, edited here as
+      // the student would on My account. Issued invoices keep theirs.
+      if (admin) {
+        const b = await store.studentBilling(token(res), v.ownerId);
+        if (b.kind !== "ready") return failure(res, b.kind, admin);
+        side += studentBillingSection(
+          b.value,
+          open
+            ? {
+                action: `${base}/billing-details`,
+                fields: `${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", b.value?.revision ?? 0)}`,
+              }
+            : null,
+        );
+      }
       // #840 SIMPLE-02: packages and agreed changes are optional and live on
       // their own page; the student keeps their terms card, with the contact
       // line, and the folded agreed changes beside the hours.
@@ -1249,6 +1279,28 @@ export function mountCoachingRoutes(
         `<section class="invoice-workspace portal-workspace">${adminMenuFor(res, "more")}<h1>Billing periods</h1><p>Students report coaching hours for each company-wide two-week period, Sunday to Saturday. A new period starts closed: students can enter and change hours only in a period you open, once it has started. Closing a period stops students adding or changing hours in it; their saved, requested and invoiced hours stay visible, and you can still change hours and issue invoices. Students with their own billing period have their periods opened on their own page. Each open and close is listed in <a href="/operator/changes">Change history</a>.</p>${openingsTable(r.value.periods, BILLING_PERIODS, csrf(token(res), options.secret), r.value.current, "Company-wide billing periods")}<p class="back-link"><a href="${adminPath}">Coaching hours by month</a></p></section>`,
       ),
     );
+  });
+  // #921 ADMINBILL-01..03: an administrator corrects the student's billing
+  // details. Refusals change nothing.
+  app.post(`${adminPath}/:ownerId/billing-details`, async (req, res) => {
+    if (!valid(req, res, ["name", "company", "email"])) return;
+    if (!store) return failure(res, "unavailable", true);
+    const ownerId = (req.params as Record<string, string>).ownerId!,
+      refused =
+        "The billing details were not saved. Enter the invoice recipient, the company name and a valid invoice email; all three are required.";
+    if (!/^(0|[1-9]\d{0,8})$/.test(String(req.body.revision)))
+      return failure(res, "invalid", true, undefined, refused);
+    const r = await store.setStudentBilling(token(res), {
+      ownerId,
+      name: req.body.name,
+      company: req.body.company,
+      email: req.body.email,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+    });
+    return r.kind === "ready"
+      ? res.redirect(303, `${adminPath}/${ownerId}#billing-details`)
+      : failure(res, r.kind, true, req.body.operationId, refused);
   });
   // #881 ARCH881-01/03, DEL881-01/02, GUARD881-01: archive, unarchive and
   // delete a student. Refusals say why and change nothing.

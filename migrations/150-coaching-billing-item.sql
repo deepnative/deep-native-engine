@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS coaching_billing_items (
  actor_id uuid NOT NULL,
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
--- Every migration re-runs at each start; 154 widens this, and its rows must survive a restart.
+-- Every migration re-runs at each start; 154 and 155 widen this, and its rows must survive a restart.
 DO $$ BEGIN
 IF NOT EXISTS(SELECT 1 FROM schema_migrations WHERE version=154) THEN
 ALTER TABLE billing_change_events DROP CONSTRAINT IF EXISTS billing_change_events_action_check;

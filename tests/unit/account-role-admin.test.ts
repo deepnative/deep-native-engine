@@ -1221,6 +1221,18 @@ it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows t
   expect(said("invoice_email_simulated", invoice)).toBe(
     `Ada simulated emailing sample invoice ${link} of CAD 120.00 to Bo; no email went out.`,
   );
+  // #858 RESEND-02, #921 ADMINBILL-01: the fields changed, never the address.
+  expect(said("invoice_marked_sent", invoice)).toBe(
+    `Ada marked invoice ${link} of CAD 120.00 for Bo as sent; the student confirmed they received it.`,
+  );
+  expect(
+    said("billing_details_set", {
+      amountCents: null,
+      reason: "company <name>, invoice email",
+    }),
+  ).toBe(
+    "Ada changed the billing details for Bo (company &lt;name&gt;, invoice email).",
+  );
   // HISTORY-02: a removed invoice keeps its number, with nothing to link to.
   expect(
     said("invoice_voided", {

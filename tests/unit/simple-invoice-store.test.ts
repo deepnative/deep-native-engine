@@ -165,6 +165,12 @@ function fixture(
     archived?: boolean;
     /** #869: plans an administrator can still end. */
     openPlans?: unknown[];
+    /** #858: Sending has lasted more than 10 minutes. */
+    stuck?: boolean;
+    /** #858: the invoice's email attempts. */
+    deliveries?: unknown[];
+    /** #858/#921: the student's saved billing details; null for none. */
+    billing?: Record<string, unknown> | null;
   } = {},
 ) {
   const result = (rows: unknown[], rowCount = rows.length) => ({
@@ -175,6 +181,23 @@ function fixture(
     if (options.fail) throw Error("Private driver detail");
     if (sql.includes("AS archived"))
       return result([{ archived: options.archived ?? false }]);
+    if (sql.includes("AS stuck"))
+      return result([{ stuck: options.stuck ?? false }]);
+    if (sql.includes("FROM simple_invoice_deliveries"))
+      return result(options.deliveries ?? []);
+    if (sql.includes("FROM billing_profiles"))
+      return result(
+        options.billing === null
+          ? []
+          : [
+              options.billing ?? {
+                name: "Invented student",
+                email: "current@example.invalid",
+                company: "Invented Co",
+                revision: 2,
+              },
+            ],
+      );
     if (sql.includes('AS "replacesNumber"'))
       return result(
         options.replaced ? [{ replacesNumber: options.replaced }] : [],
@@ -589,7 +612,7 @@ it("OFFPUR-04 only records bounded actual received funds against the exact curre
     (await f.service.pay(admin, null as unknown as typeof payment)).kind,
   ).toBe("invalid");
 });
-it("OFFPUR-06 voids only an unpaid invoice and preserves receipts and uncertain delivery", async () => {
+it("OFFPUR-06 voids only an unpaid invoice and preserves receipts and a send in progress", async () => {
   const input = { ...action, reason: "Wrong course" },
     f = fixture();
   expect((await f.service.voidInvoice(admin, input)).kind).toBe("ready");
@@ -598,12 +621,20 @@ it("OFFPUR-06 voids only an unpaid invoice and preserves receipts and uncertain 
     { invoice: { ...invoice, revision: 2 } },
     { invoice: { ...invoice, paidCents: 1 } },
     { invoice: { ...invoice, voidReason: "Already void" } },
+    // #858 RESEND-03: a send still in progress holds the invoice.
     { invoice: { ...invoice, delivery: "sending" as const } },
-    { invoice: { ...invoice, delivery: "unconfirmed" as const } },
   ])
     expect(
       (await fixture(options).service.voidInvoice(admin, input)).kind,
     ).toBe(options.invoice === null ? "not-found" : "conflict");
+  // #858 RESEND-04: Unconfirmed, or Sending for over 10 minutes, can be voided.
+  for (const options of [
+    { invoice: { ...invoice, delivery: "unconfirmed" as const } },
+    { invoice: { ...invoice, delivery: "sending" as const }, stuck: true },
+  ])
+    expect(
+      (await fixture(options).service.voidInvoice(admin, input)).kind,
+    ).toBe("ready");
   expect(
     (
       await fixture({
@@ -631,8 +662,13 @@ it("OFFPUR-02/03 claims an email once and records confirmed versus unknown provi
   const f = fixture({ invoice: emailed });
   expect(await f.service.claimEmail(admin, action)).toEqual({
     kind: "ready",
-    value: { send: true, invoice: decoded },
+    value: { send: true, invoice: decoded, to: "invented@example.invalid" },
   });
+  // #858: the attempt is kept with its address.
+  expect(f.query).toHaveBeenCalledWith(
+    "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,actor_id,email,again) VALUES($1,$2,$3,$4,$5)",
+    [invoiceId, operationId, ownerId, "invented@example.invalid", false],
+  );
   const receipt = {
     digest: invoiceDigest({ action: "email", input: action }),
     result: { invoiceId },
@@ -644,7 +680,7 @@ it("OFFPUR-02/03 claims an email once and records confirmed versus unknown provi
     ),
   ).toEqual({
     kind: "ready",
-    value: { send: false, invoice: decoded },
+    value: { send: false, invoice: decoded, to: "invented@example.invalid" },
   });
   expect(
     (
@@ -1420,4 +1456,335 @@ it("NOEMAILUI-05/06 the overdue rule follows whether invoice email is set up", a
   const mine = "FROM simple_invoices WHERE owner_id=$1";
   expect(sql(off, mine)).not.toContain("delivery='sent'");
   expect(sql(on, mine)).toContain("delivery='sent'");
+});
+// #858 RESEND-01/03: Send again after Unconfirmed, or Sending over 10 minutes.
+it("RESEND-01/03 sends again only after an unconfirmed or stuck send, to the confirmed address", async () => {
+  const again = { ...action, to: " Right@Example.Invalid " };
+  for (const options of [
+    { invoice: { ...emailed, delivery: "unconfirmed" as const } },
+    { invoice: { ...emailed, delivery: "sending" as const }, stuck: true },
+  ]) {
+    const f = fixture(options);
+    const r = await f.service.claimEmail(admin, again);
+    expect(r.kind === "ready" && [r.value.send, r.value.to]).toEqual([
+      true,
+      "right@example.invalid",
+    ]);
+    expect(f.query).toHaveBeenCalledWith(
+      "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,actor_id,email,again) VALUES($1,$2,$3,$4,$5)",
+      [invoiceId, operationId, ownerId, "right@example.invalid", true],
+    );
+  }
+  // A send in progress, a first send, a sent or void invoice: nothing changes.
+  for (const options of [
+    { invoice: { ...emailed, delivery: "sending" as const } },
+    { invoice: { ...emailed, delivery: "not_sent" as const } },
+    { invoice: { ...emailed, delivery: "sent" as const } },
+    {
+      invoice: {
+        ...emailed,
+        delivery: "unconfirmed" as const,
+        voidReason: "Void",
+      },
+    },
+  ]) {
+    const f = fixture(options);
+    expect((await f.service.claimEmail(admin, again)).kind).toBe("conflict");
+    expect(
+      f.query.mock.calls.some(([sql]) => sql.startsWith("INSERT INTO simple")),
+    ).toBe(false);
+  }
+  // A first-send form can't claim an Unconfirmed invoice either.
+  expect(
+    (
+      await fixture({
+        invoice: { ...emailed, delivery: "unconfirmed" as const },
+      }).service.claimEmail(admin, action)
+    ).kind,
+  ).toBe("conflict");
+  // RESEND-01b: an invalid address is refused before the database.
+  for (const to of ["", "not an email", "a@b@c"]) {
+    const f = fixture();
+    expect((await f.service.claimEmail(admin, { ...action, to })).kind).toBe(
+      "invalid",
+    );
+    expect(f.query).not.toHaveBeenCalled();
+  }
+  // A retried form replays: nothing is sent twice.
+  const replay = await fixture({
+    invoice: { ...emailed, delivery: "sending" as const },
+    receipt: {
+      digest: invoiceDigest({ action: "email", input: again }),
+      result: { invoiceId },
+    },
+  }).service.claimEmail(admin, again);
+  expect(replay.kind === "ready" && replay.value.send).toBe(false);
+  // The outcome is kept on the attempt.
+  const f = fixture();
+  await f.service.finishEmail(admin, invoiceId, operationId, false);
+  expect(f.query).toHaveBeenCalledWith(
+    "UPDATE simple_invoice_deliveries SET outcome=$3,finished_at=clock_timestamp() WHERE invoice_id=$1 AND operation_id=$2",
+    [invoiceId, operationId, "unconfirmed"],
+  );
+});
+it("RESEND-02/03 marks an unconfirmed or stuck invoice as sent, once, and records it", async () => {
+  for (const options of [
+    { invoice: { ...emailed, delivery: "unconfirmed" as const } },
+    { invoice: { ...emailed, delivery: "sending" as const }, stuck: true },
+  ]) {
+    const f = fixture(options);
+    expect(await f.service.markSent(admin, action)).toEqual({
+      kind: "ready",
+      value: { invoiceId },
+    });
+    expect(f.query).toHaveBeenCalledWith(
+      "UPDATE simple_invoices SET delivery='sent',delivery_operation=$2,revision=revision+1 WHERE id=$1",
+      [invoiceId, operationId],
+    );
+    expect(f.query).toHaveBeenCalledWith(
+      "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,actor_id,outcome,finished_at) VALUES($1,$2,$3,'marked_sent',clock_timestamp())",
+      [invoiceId, operationId, ownerId],
+    );
+    expect(
+      f.query.mock.calls.some(
+        ([sql, values]) =>
+          sql.startsWith("INSERT INTO billing_change_events") &&
+          (values as unknown[])[1] === "invoice_marked_sent",
+      ),
+    ).toBe(true);
+  }
+  for (const options of [
+    { invoice: null },
+    { invoice: { ...emailed, delivery: "sending" as const } },
+    { invoice: { ...emailed, delivery: "not_sent" as const } },
+    { invoice: { ...emailed, delivery: "sent" as const } },
+    { invoice: { ...emailed, delivery: "unconfirmed" as const, revision: 2 } },
+    {
+      invoice: {
+        ...emailed,
+        delivery: "unconfirmed" as const,
+        voidReason: "Void",
+      },
+    },
+  ])
+    expect((await fixture(options).service.markSent(admin, action)).kind).toBe(
+      options.invoice === null ? "not-found" : "conflict",
+    );
+  expect(
+    (
+      await fixture({
+        receipt: {
+          digest: invoiceDigest({ action: "mark-sent", input: action }),
+          result: { invoiceId },
+        },
+      }).service.markSent(admin, action)
+    ).kind,
+  ).toBe("ready");
+  for (const change of [
+    { invoiceId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+  ])
+    expect(
+      (await fixture().service.markSent(admin, { ...action, ...change })).kind,
+    ).toBe("invalid");
+  expect(
+    (await fixture().service.markSent(admin, null as unknown as typeof action))
+      .kind,
+  ).toBe("invalid");
+  expect((await fixture().service.markSent(member, action)).kind).toBe(
+    "denied",
+  );
+});
+it("RESEND-01 an administrator's invoice read lists attempts, a stuck send and the current invoice email", async () => {
+  const deliveries = [
+    {
+      on: "2026-12-02",
+      email: "wrong@example.invalid",
+      again: false,
+      outcome: "unconfirmed",
+    },
+  ];
+  const f = fixture({
+    invoice: { ...emailed, delivery: "sending" as const },
+    stuck: true,
+    deliveries,
+  });
+  const r = await f.service.invoice(admin, invoiceId, true);
+  expect(
+    r.kind === "ready" && [
+      r.value.deliveries,
+      r.value.sendingStuck,
+      r.value.billingEmail,
+    ],
+  ).toEqual([deliveries, true, "current@example.invalid"]);
+  // No saved details, a deleted student, a delivery that isn't Sending.
+  const none = await fixture({ billing: null }).service.invoice(
+    admin,
+    invoiceId,
+    true,
+  );
+  expect(
+    none.kind === "ready" && [none.value.billingEmail, none.value.sendingStuck],
+  ).toEqual([null, false]);
+  const gone = await fixture({
+    invoice: { ...emailed, ownerId: null },
+  }).service.invoice(admin, invoiceId, true);
+  expect(gone.kind === "ready" && gone.value.billingEmail).toBe(null);
+  // The student's own read carries none of it.
+  const own = await fixture().service.invoice(member, invoiceId);
+  expect(own.kind === "ready" && "deliveries" in own.value).toBe(false);
+});
+// #921 ADMINBILL-01..04: an administrator corrects a student's billing details.
+it("ADMINBILL-01/04 saves the student's billing details as their own save would, naming the fields changed", async () => {
+  const input = {
+    ownerId,
+    name: "Invented student",
+    email: " Right@Example.Invalid ",
+    company: " Invented Co ",
+    expectedRevision: 2,
+    operationId,
+  };
+  const f = fixture();
+  expect(await f.service.setStudentBilling(admin, input)).toEqual({
+    kind: "ready",
+    value: {
+      name: "Invented student",
+      email: "right@example.invalid",
+      company: "Invented Co",
+      revision: 3,
+    },
+  });
+  expect(f.query).toHaveBeenCalledWith(
+    "INSERT INTO billing_profiles(owner_id,name,email,company,revision) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id) DO UPDATE SET name=EXCLUDED.name,email=EXCLUDED.email,company=EXCLUDED.company,revision=EXCLUDED.revision",
+    [ownerId, "Invented student", "right@example.invalid", "Invented Co", 3],
+  );
+  const logged = f.query.mock.calls.find(([sql]) =>
+    sql.startsWith("INSERT INTO billing_change_events"),
+  )![1] as unknown[];
+  expect([logged[1], logged[2], logged[6]]).toEqual([
+    "billing_details_set",
+    ownerId,
+    "invoice email",
+  ]);
+  // A first save, with nothing on file, names every field.
+  const first = fixture({ billing: null });
+  expect(
+    (
+      await first.service.setStudentBilling(admin, {
+        ...input,
+        expectedRevision: 0,
+      })
+    ).kind,
+  ).toBe("ready");
+  expect(
+    (
+      first.query.mock.calls.find(([sql]) =>
+        sql.startsWith("INSERT INTO billing_change_events"),
+      )![1] as unknown[]
+    )[6],
+  ).toBe("invoice recipient, company name, invoice email");
+  // The same details again change nothing and add no history.
+  const same = fixture();
+  expect(
+    await same.service.setStudentBilling(admin, {
+      ...input,
+      email: "current@example.invalid",
+    }),
+  ).toEqual({
+    kind: "ready",
+    value: {
+      name: "Invented student",
+      email: "current@example.invalid",
+      company: "Invented Co",
+      revision: 2,
+    },
+  });
+  expect(
+    same.query.mock.calls.some(([sql]) =>
+      /^INSERT INTO (billing_profiles|billing_change_events)/.test(sql),
+    ),
+  ).toBe(false);
+});
+it("ADMINBILL-02/03 refuses blank or invalid details, a stale form, an archived student and anyone but an administrator", async () => {
+  const input = {
+    ownerId,
+    name: "Invented student",
+    email: "right@example.invalid",
+    company: "Invented Co",
+    expectedRevision: 2,
+    operationId,
+  };
+  for (const change of [
+    { name: " " },
+    { company: "" },
+    { company: " " },
+    { email: "" },
+    { email: "not an email" },
+    { email: 1 as unknown as string },
+    { ownerId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+  ])
+    expect(
+      (
+        await fixture().service.setStudentBilling(admin, {
+          ...input,
+          ...change,
+        })
+      ).kind,
+    ).toBe("invalid");
+  expect(
+    (
+      await fixture().service.setStudentBilling(
+        admin,
+        null as unknown as typeof input,
+      )
+    ).kind,
+  ).toBe("invalid");
+  expect(
+    (
+      await fixture().service.setStudentBilling(admin, {
+        ...input,
+        expectedRevision: 1,
+      })
+    ).kind,
+  ).toBe("conflict");
+  expect(
+    (await fixture({ archived: true }).service.setStudentBilling(admin, input))
+      .kind,
+  ).toBe("conflict");
+  for (const options of [{ role: "reviewer" }, { owner: false }])
+    expect(
+      (await fixture(options).service.setStudentBilling(admin, input)).kind,
+    ).toBe("denied");
+  expect((await fixture().service.setStudentBilling(member, input)).kind).toBe(
+    "denied",
+  );
+  const receipt = {
+    digest: invoiceDigest({ action: "student-billing", input }),
+    result: { ...input, revision: 3 },
+  };
+  expect(
+    (await fixture({ receipt }).service.setStudentBilling(admin, input)).kind,
+  ).toBe("ready");
+  // The read.
+  expect(await fixture().service.studentBilling(admin, ownerId)).toEqual({
+    kind: "ready",
+    value: {
+      name: "Invented student",
+      email: "current@example.invalid",
+      company: "Invented Co",
+      revision: 2,
+    },
+  });
+  expect(
+    await fixture({ billing: null }).service.studentBilling(admin, ownerId),
+  ).toEqual({ kind: "ready", value: null });
+  expect((await fixture().service.studentBilling(admin, "bad")).kind).toBe(
+    "invalid",
+  );
+  expect((await fixture().service.studentBilling(member, ownerId)).kind).toBe(
+    "denied",
+  );
 });

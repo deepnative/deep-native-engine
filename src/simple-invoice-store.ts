@@ -177,7 +177,29 @@ export interface StoredInvoice {
   service?: SampleService;
   /** #856: whole days past the due date while overdue; read by `invoice`. */
   overdueDays?: number | null;
+  /** #858: each email attempt, oldest first; read for administrators only. */
+  deliveries?: InvoiceDelivery[];
+  /** #858 RESEND-03: Sending for more than 10 minutes, so it can be resolved. */
+  sendingStuck?: boolean;
+  /** #858: the student's current invoice email, to prefill Send again. */
+  billingEmail?: string | null;
 }
+/** #858: one email attempt, or the administrator marking it sent. */
+export interface InvoiceDelivery {
+  on: string;
+  email: string | null;
+  again: boolean;
+  outcome: "sent" | "unconfirmed" | "marked_sent" | null;
+}
+/** #921: a student's billing details as an administrator reads them. */
+export interface StudentBilling {
+  name: string;
+  email: string;
+  company: string | null;
+  revision: number;
+}
+/** #858 RESEND-03 (owner, 30 November 2026): how long Sending may last. */
+export const SENDING_LIMIT_MINUTES = 10;
 export type SampleService =
   | { state: "awaiting_payment" }
   | { state: "ready" | "withdrawn"; since: string };
@@ -464,6 +486,24 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
       ).rows[0]?.archived,
     );
+  /**
+   * #858 RESEND-03: an invoice left Sending for more than 10 minutes (or
+   * claimed before attempts were kept) can be resolved by hand.
+   */
+  const stuck = async (tx: PracticeTransaction, invoiceId: string) =>
+    Boolean(
+      (
+        await tx.query<{ stuck: boolean }>(
+          `SELECT COALESCE(max(started_at)<clock_timestamp()-interval '${SENDING_LIMIT_MINUTES} minutes',true) AS stuck FROM simple_invoice_deliveries WHERE invoice_id=$1`,
+          [invoiceId],
+        )
+      ).rows[0]?.stuck,
+    );
+  /** #858: Sending that is still in progress, so nothing else may change it. */
+  const inFlight = async (
+    tx: PracticeTransaction,
+    invoice: { id: string; delivery: string },
+  ) => invoice.delivery === "sending" && !(await stuck(tx, invoice.id));
   async function replay<T>(
     tx: PracticeTransaction,
     actor: string,
@@ -1607,12 +1647,13 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
               [entry.invoiceId, input.ownerId],
             )
           ).rows[0];
+          // #858 RESEND-04: a voided Unconfirmed invoice's month returns;
+          // only a send still in progress holds it.
           if (
             !invoice ||
             !invoice.voidReason ||
             Number(invoice.paidCents) !== 0 ||
-            invoice.delivery === "sending" ||
-            invoice.delivery === "unconfirmed"
+            (await inFlight(tx, invoice))
           )
             return fail("conflict");
         }
@@ -1686,6 +1727,106 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           item,
           revision,
         });
+      });
+    },
+    /** #921: the student's saved billing details, for their admin page. */
+    async studentBilling(
+      token: string,
+      ownerId: string,
+    ): Promise<InvoiceResult<StudentBilling | null>> {
+      if (!invoiceUuid(ownerId)) return fail("invalid");
+      return run(token, true, async (tx) => {
+        await owner(tx, ownerId, true);
+        return {
+          kind: "ready",
+          value:
+            (
+              await tx.query<StudentBilling>(
+                "SELECT name,email,company,revision FROM billing_profiles WHERE owner_id=$1",
+                [ownerId],
+              )
+            ).rows[0] ?? null,
+        };
+      });
+    },
+    /**
+     * #921 ADMINBILL-01/02/04: an administrator corrects the student's billing
+     * details. It writes them exactly as the student's own save on My account
+     * does, so later invoices and draft or returned periods use them; issued
+     * invoices keep their recipient. Change history names the fields changed.
+     */
+    async setStudentBilling(
+      token: string,
+      input: {
+        ownerId: string;
+        name: string;
+        email: string;
+        company: string;
+        expectedRevision: number;
+        operationId: string;
+      },
+    ): Promise<InvoiceResult<StudentBilling>> {
+      if (
+        !input ||
+        !invoiceUuid(input.ownerId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision) ||
+        !invoiceText(input.name, 200) ||
+        typeof input.email !== "string" ||
+        !normalizedEmail(input.email) ||
+        !invoiceCompany(input.company)
+      )
+        return fail("invalid");
+      const saved = {
+        name: input.name,
+        email: normalizedEmail(input.email)!,
+        company: invoiceCompany(input.company)!,
+      };
+      return run(token, true, async (tx, actor) => {
+        await owner(tx, input.ownerId, true);
+        const digest = invoiceDigest({ action: "student-billing", input }),
+          previous = await replay<StudentBilling>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        // #881 ARCH881-02: nothing new for an archived student.
+        if (await archived(tx, input.ownerId)) return fail("conflict");
+        const current = (
+          await tx.query<StudentBilling>(
+            "SELECT name,email,company,revision FROM billing_profiles WHERE owner_id=$1 FOR UPDATE",
+            [input.ownerId],
+          )
+        ).rows[0];
+        if ((current?.revision ?? 0) !== input.expectedRevision)
+          return fail("conflict");
+        const changed = [
+          saved.name !== current?.name && "invoice recipient",
+          saved.company !== current?.company && "company name",
+          saved.email !== current?.email && "invoice email",
+        ].filter((field): field is string => Boolean(field));
+        // The same details again change nothing and add no history.
+        if (!changed.length)
+          return remember(tx, actor, input.operationId, digest, current!);
+        const value = { ...saved, revision: input.expectedRevision + 1 };
+        await tx.query(
+          "INSERT INTO billing_profiles(owner_id,name,email,company,revision) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id) DO UPDATE SET name=EXCLUDED.name,email=EXCLUDED.email,company=EXCLUDED.company,revision=EXCLUDED.revision",
+          [
+            input.ownerId,
+            value.name,
+            value.email,
+            value.company,
+            value.revision,
+          ],
+        );
+        // ADMINBILL-01: which fields, never the address itself.
+        await logChange(tx, actor, "billing_details_set", {
+          memberId: input.ownerId,
+          reason: changed.join(", "),
+        });
+        return remember(tx, actor, input.operationId, digest, value);
       });
     },
     /**
@@ -3007,6 +3148,28 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                 ).rows[0]?.replacesNumber
               : undefined;
         const decoded = decodeInvoice(row);
+        // #858: the administrator sees each email attempt, whether a stuck
+        // Sending may be resolved, and the student's current invoice email.
+        const staff = admin
+          ? {
+              deliveries: (
+                await tx.query<InvoiceDelivery>(
+                  `SELECT to_char(started_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "on",email,again,outcome FROM simple_invoice_deliveries WHERE invoice_id=$1 ORDER BY started_at,id`,
+                  [id],
+                )
+              ).rows,
+              sendingStuck:
+                row.delivery === "sending" && (await stuck(tx, row.id)),
+              billingEmail: row.ownerId
+                ? ((
+                    await tx.query<{ email: string }>(
+                      "SELECT email FROM billing_profiles WHERE owner_id=$1",
+                      [row.ownerId],
+                    )
+                  ).rows[0]?.email ?? null)
+                : null,
+            }
+          : {};
         return {
           kind: "ready",
           value: {
@@ -3017,6 +3180,7 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             },
             payments,
             ...(service ? { service } : {}),
+            ...staff,
           },
         };
       });
@@ -3296,12 +3460,13 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           )
         ).rows[0];
         if (!row) return fail("not-found");
+        // #858 RESEND-04: an Unconfirmed invoice, or one stuck Sending, can
+        // be voided; a send still in progress can't.
         if (
           row.revision !== input.expectedRevision ||
           row.voidReason !== null ||
           Number(row.paidCents) !== 0 ||
-          row.delivery === "sending" ||
-          row.delivery === "unconfirmed"
+          (await inFlight(tx, row))
         )
           return fail("conflict");
         await tx.query(
@@ -3338,22 +3503,32 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         return row ? { kind: "ready", value: row } : fail("not-found");
       });
     },
+    /**
+     * Claims one email of the invoice. #858 RESEND-01/03: `to` sends it again
+     * after an Unconfirmed delivery, or Sending for more than 10 minutes, to
+     * the address the administrator confirmed; the document keeps its own.
+     */
     async claimEmail(
       token: string,
       input: {
         invoiceId: string;
         expectedRevision: number;
         operationId: string;
+        to?: string;
       },
-    ): Promise<InvoiceResult<{ send: boolean; invoice: StoredInvoice }>> {
+    ): Promise<
+      InvoiceResult<{ send: boolean; invoice: StoredInvoice; to: string }>
+    > {
       if (
         !input ||
         !invoiceUuid(input.invoiceId) ||
         !invoiceUuid(input.operationId) ||
-        !invoiceCents(input.expectedRevision)
+        !invoiceCents(input.expectedRevision) ||
+        (input.to !== undefined && !normalizedEmail(input.to))
       )
         return fail("invalid");
-      return run<{ send: boolean; invoice: StoredInvoice }>(
+      const again = input.to !== undefined;
+      return run<{ send: boolean; invoice: StoredInvoice; to: string }>(
         token,
         true,
         async (tx, actor) => {
@@ -3372,22 +3547,29 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             )
           ).rows[0];
           if (!row) return fail("not-found");
+          const recipient = (row.document as { recipientEmail?: string })
+              .recipientEmail,
+            to = again ? normalizedEmail(input.to!)! : (recipient ?? "");
           if (previous)
             return {
               kind: "ready",
-              value: { send: false, invoice: decodeInvoice(row) },
+              value: { send: false, invoice: decodeInvoice(row), to },
             };
           // #875 DELINV-02: nothing is emailed once the student's account is gone.
           if (
             row.voidReason !== null ||
             row.revision !== input.expectedRevision ||
-            row.delivery !== "not_sent" ||
-            !row.ownerId
+            !row.ownerId ||
+            (again
+              ? !(
+                  row.delivery === "unconfirmed" ||
+                  (row.delivery === "sending" && (await stuck(tx, row.id)))
+                )
+              : row.delivery !== "not_sent")
           )
             return fail("conflict");
           // #842 NOEMAIL-03: nothing to send to without an email.
-          if (!(row.document as { recipientEmail?: string }).recipientEmail)
-            return fail("invalid");
+          if (!recipient) return fail("invalid");
           // #892 LAUNCH-07: an invoice is emailed only in its own invoicing
           // mode, so a sample from the demo site never reaches a real sender.
           if (Boolean(row.document.sample) !== settings.sample)
@@ -3396,12 +3578,17 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
             "UPDATE simple_invoices SET delivery='sending',delivery_operation=$2,revision=revision+1 WHERE id=$1",
             [row.id, input.operationId],
           );
+          // #858: the attempt and its address, for the invoice's timeline.
+          await tx.query(
+            "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,actor_id,email,again) VALUES($1,$2,$3,$4,$5)",
+            [row.id, input.operationId, actor, to, again],
+          );
           await remember(tx, actor, input.operationId, digest, {
             invoiceId: row.id,
           });
           return {
             kind: "ready",
-            value: { send: true, invoice: decodeInvoice(row) },
+            value: { send: true, invoice: decodeInvoice(row), to },
           };
         },
       );
@@ -3427,6 +3614,10 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           [invoiceId, operationId, sent ? "sent" : "unconfirmed"],
         );
         if (!updated.rowCount) return fail("conflict");
+        await tx.query(
+          "UPDATE simple_invoice_deliveries SET outcome=$3,finished_at=clock_timestamp() WHERE invoice_id=$1 AND operation_id=$2",
+          [invoiceId, operationId, sent ? "sent" : "unconfirmed"],
+        );
         // #873 HISTORY-01: a sample invoice's email goes nowhere.
         await logInvoiceChange(
           tx,
@@ -3440,6 +3631,71 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
           Number(updated.rows[0]!.total),
         );
         return { kind: "ready", value: { invoiceId } };
+      });
+    },
+    /**
+     * #858 RESEND-02/03: the administrator confirmed the student received an
+     * Unconfirmed invoice (or one stuck Sending), so it counts as sent and
+     * can become overdue.
+     */
+    async markSent(
+      token: string,
+      input: {
+        invoiceId: string;
+        expectedRevision: number;
+        operationId: string;
+      },
+    ): Promise<InvoiceResult<{ invoiceId: string }>> {
+      if (
+        !input ||
+        !invoiceUuid(input.invoiceId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "mark-sent", input }),
+          previous = await replay<{ invoiceId: string }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous) return previous;
+        const row = (
+          await tx.query<StoredInvoice>(
+            `SELECT ${invoiceColumns} FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+            [input.invoiceId],
+          )
+        ).rows[0];
+        if (!row) return fail("not-found");
+        if (
+          row.revision !== input.expectedRevision ||
+          row.voidReason !== null ||
+          !(
+            row.delivery === "unconfirmed" ||
+            (row.delivery === "sending" && (await stuck(tx, row.id)))
+          )
+        )
+          return fail("conflict");
+        await tx.query(
+          "UPDATE simple_invoices SET delivery='sent',delivery_operation=$2,revision=revision+1 WHERE id=$1",
+          [row.id, input.operationId],
+        );
+        await tx.query(
+          "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,actor_id,outcome,finished_at) VALUES($1,$2,$3,'marked_sent',clock_timestamp())",
+          [row.id, input.operationId, actor],
+        );
+        await logInvoiceChange(
+          tx,
+          actor,
+          "invoice_marked_sent",
+          row.id,
+          Number(row.totalCents),
+        );
+        return remember(tx, actor, input.operationId, digest, {
+          invoiceId: row.id,
+        });
       });
     },
     async generateDue(

@@ -191,6 +191,23 @@ function fixture(
     setPeriodOpen: vi
       .fn()
       .mockResolvedValue(ready({ start: "2026-11-15", open: true })),
+    // #921: the student's billing details on their admin page.
+    studentBilling: vi.fn().mockResolvedValue(
+      ready({
+        name: "Invented <recipient>",
+        email: "wrong@example.invalid",
+        company: "Invented Co",
+        revision: 3,
+      }),
+    ),
+    setStudentBilling: vi.fn().mockResolvedValue(
+      ready({
+        name: "Invented recipient",
+        email: "right@example.invalid",
+        company: "Invented Co",
+        revision: 4,
+      }),
+    ),
   };
   const app = express();
   app.use(express.json());
@@ -4339,6 +4356,126 @@ it("ITEM-04 saving the billing item goes through the store and says what to fix 
       await fixture(true).post(`/operator/coaching/${id}/billing-item`, {
         item: "AI",
       })
+    ).status,
+  ).toBe(503);
+});
+// #921 ADMINBILL-01..03: the student's billing details on their admin page.
+it("ADMINBILL-01 the administrator's student page shows the billing details and a form to correct them", async () => {
+  const f = fixture();
+  const admin = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(f.service.studentBilling).toHaveBeenLastCalledWith(token, id);
+  expect(admin).toContain(
+    '<section class="portal-card" aria-labelledby="billing-details"><h2 id="billing-details">Billing details</h2><dl><dt>Invoice recipient</dt><dd>Invented &lt;recipient&gt;</dd><dt>Company name</dt><dd>Invented Co</dd><dt>Invoice email</dt><dd>wrong@example.invalid</dd></dl>',
+  );
+  expect(admin).toContain(
+    `<form method="post" action="/operator/coaching/${id}/billing-details">`,
+  );
+  expect(admin).toContain('<input type="hidden" name="revision" value="3">');
+  expect(admin).toContain(
+    '<label>Invoice email<input type="email" name="email" maxlength="320" autocomplete="off" value="wrong@example.invalid" required></label><button>Save billing details</button>',
+  );
+  // The student's own coaching page has no such section.
+  expect((await f.get("/account/coaching")).text).not.toContain(
+    "billing-details",
+  );
+  // None saved yet: the form starts empty at revision 0.
+  f.service.studentBilling.mockResolvedValueOnce(ready(null));
+  const none = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(none).toContain("The student hasn’t saved billing details yet.");
+  expect(none).toContain('<input type="hidden" name="revision" value="0">');
+  expect(none).toContain(
+    'name="company" maxlength="200" autocomplete="off" value=""',
+  );
+  // A saved profile with no company (before #903) says so.
+  f.service.studentBilling.mockResolvedValueOnce(
+    ready({
+      name: "A",
+      email: "a@example.invalid",
+      company: null,
+      revision: 1,
+    }),
+  );
+  expect(mainHtml((await f.get(`/operator/coaching/${id}`)).text)).toContain(
+    "<dt>Company name</dt><dd>None saved</dd>",
+  );
+  // An archived student keeps the details and gets no form.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, archived: true }),
+  );
+  const archived = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(archived).toContain('<h2 id="billing-details">Billing details</h2>');
+  expect(archived).not.toContain("/billing-details");
+  // A refused read refuses the page.
+  f.service.coachingOverview.mockResolvedValue(ready(value));
+  f.service.studentBilling.mockResolvedValueOnce({ kind: "unavailable" });
+  expect((await f.get(`/operator/coaching/${id}`)).status).toBe(503);
+});
+it("ADMINBILL-01/02/03 saving goes through the store; refusals say what to fix and change nothing", async () => {
+  const f = fixture();
+  const fields = {
+    name: "Invented recipient",
+    company: "Invented Co",
+    email: "right@example.invalid",
+    revision: "3",
+  };
+  const ok = await f.post(`/operator/coaching/${id}/billing-details`, fields);
+  expect(ok.status).toBe(303);
+  expect(ok.headers.location).toBe(`/operator/coaching/${id}#billing-details`);
+  expect(f.service.setStudentBilling).toHaveBeenLastCalledWith(token, {
+    ownerId: id,
+    name: "Invented recipient",
+    company: "Invented Co",
+    email: "right@example.invalid",
+    expectedRevision: 3,
+    operationId: id,
+  });
+  f.service.setStudentBilling.mockResolvedValueOnce({ kind: "invalid" });
+  const refused = await f.post(`/operator/coaching/${id}/billing-details`, {
+    ...fields,
+    email: "not an email",
+  });
+  expect(refused.status).toBe(422);
+  expect(refused.text).toContain(
+    "The billing details were not saved. Enter the invoice recipient, the company name and a valid invoice email; all three are required.",
+  );
+  f.service.setStudentBilling.mockResolvedValueOnce({ kind: "denied" });
+  expect(
+    (await f.post(`/operator/coaching/${id}/billing-details`, fields)).status,
+  ).toBe(403);
+  f.service.setStudentBilling.mockClear();
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/billing-details`, {
+        ...fields,
+        revision: "x",
+      })
+    ).status,
+  ).toBe(422);
+  // Unknown fields, a missing store, a foreign origin are refused before the store.
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/billing-details`, {
+        ...fields,
+        extra: "x",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.post(
+        `/operator/coaching/${id}/billing-details`,
+        fields,
+        "https://elsewhere.invalid",
+      )
+    ).status,
+  ).toBe(403);
+  expect(f.service.setStudentBilling).not.toHaveBeenCalled();
+  expect(
+    (
+      await fixture(true).post(
+        `/operator/coaching/${id}/billing-details`,
+        fields,
+      )
     ).status,
   ).toBe(503);
 });

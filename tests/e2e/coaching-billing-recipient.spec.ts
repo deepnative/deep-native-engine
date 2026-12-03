@@ -78,7 +78,17 @@ test("[L344] RECIP-01/02/03 a student changes billing details after saving a per
     await expect(
       a.getByText(adminLine("Birch"), { exact: true }),
     ).toBeVisible();
-    await expect(a.getByText("cedar@example.test")).toHaveCount(0);
+    // Only the student's Billing details card (#921) shows the new address;
+    // the submitted request is not addressed to it.
+    await expect(a.getByText(adminLine("Cedar"), { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      a.getByRole("region", { name: "Billing details" }),
+    ).toContainText("cedar@example.test");
+    await expect(
+      a.getByText("cedar@example.test").and(a.locator(":not(dd)")),
+    ).toHaveCount(0);
 
     // 4. RECIP-02: once the period is returned for correction, it takes the
     //    current details C, and the new request is addressed to C.
