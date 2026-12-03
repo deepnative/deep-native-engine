@@ -666,3 +666,18 @@ it("OFFPUR-07 uses existing hosted mail only for explicitly configured invoices"
     await running.close();
   }
 });
+it("MCP-06 supplies agent keys to the app only when DNE_MCP is enabled", async () => {
+  server();
+  const off = await start(env);
+  await off.close();
+  expect(doubles.app.mock.lastCall![1].agentKeys).toBeUndefined();
+  server();
+  const on = await start({ ...env, DNE_MCP: "enabled" });
+  await on.close();
+  expect(doubles.app.mock.lastCall![1].agentKeys).toEqual(
+    expect.objectContaining({
+      open: expect.any(Function),
+      create: expect.any(Function),
+    }),
+  );
+});

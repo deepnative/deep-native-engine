@@ -179,7 +179,12 @@ export function config(env: NodeJS.ProcessEnv) {
   const eventAttendance = env.DNE_EVENT_ATTENDANCE ?? "disabled";
   if (!["enabled", "disabled"].includes(eventAttendance))
     throw Error("DNE_EVENT_ATTENDANCE must be enabled or disabled.");
+  // #916: agent keys and the MCP endpoint are absent unless enabled.
+  const mcp = env.DNE_MCP ?? "disabled";
+  if (!["enabled", "disabled"].includes(mcp))
+    throw Error("DNE_MCP must be enabled or disabled.");
   return {
+    mcp: mcp === "enabled",
     memberContributions: memberContributions === "enabled",
     assignmentHandoff: assignmentHandoff === "enabled",
     preparedReviewSamples: preparedReviewSamples === "enabled",

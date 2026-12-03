@@ -1179,7 +1179,12 @@ export function accountPage(
   emailStatus: "linked" | "unlinked" | "unavailable",
   passwordSet = false,
   sharingPage = false,
-  extra: { billing?: AccountBilling; profileState?: ProfileEditResult } = {},
+  extra: {
+    billing?: AccountBilling;
+    profileState?: ProfileEditResult;
+    /** #916: link Agent access when agent keys are configured. */
+    agentKeys?: boolean;
+  } = {},
 ) {
   // ACCOUNT-01: one sentence and plain links for how this person signs in.
   const recovery =
@@ -1193,7 +1198,7 @@ export function accountPage(
   const { billing, profileState } = extra;
   return page(
     profileState ? "Error in your profile" : "My account",
-    `<div class="account-page"><div class="account-intro"><h1>My account</h1>${learner.displayName ? `<p class="member-display-name">${escape(learner.displayName)}</p>` : '<p role="status"><a href="#display_name">Add your display name</a> so administrators can recognize your account.</p>'}<p class="small">Student reference: <code>${escape(learner.id)}</code>. Give this to support when arranging courses.</p>${administrationLink('<p class="account-inline-links"><a href="/admin">Administration</a></p>')}</div>${recovery}<section class="profile-form" id="profile"><h2>Your learning profile</h2><form method="post" action="/profile">${hidden(csrf)}${profileState ? profileErrorSummary(profileState) : ""}${profileFields(learner, profileState?.attempted, profileState?.errors)}<button type="submit">Save my profile</button></form></section>${billing ? billingSection(billing, csrf) : ""}${sharingPage ? '<section class="account-sharing"><p><a href="/account/sharing">Who can see my work</a></p></section>' : ""}<section class="account-data" id="your-data"><h2>Your data</h2><p><a class="button secondary" href="/member/export">${privateRecordsLabel()}</a></p><div class="account-delete"><h3>Delete your account</h3>${deletionSummary()}${deleteAccountLink()}</div></section></div>`,
+    `<div class="account-page"><div class="account-intro"><h1>My account</h1>${learner.displayName ? `<p class="member-display-name">${escape(learner.displayName)}</p>` : '<p role="status"><a href="#display_name">Add your display name</a> so administrators can recognize your account.</p>'}<p class="small">Student reference: <code>${escape(learner.id)}</code>. Give this to support when arranging courses.</p>${administrationLink('<p class="account-inline-links"><a href="/admin">Administration</a></p>')}</div>${recovery}<section class="profile-form" id="profile"><h2>Your learning profile</h2><form method="post" action="/profile">${hidden(csrf)}${profileState ? profileErrorSummary(profileState) : ""}${profileFields(learner, profileState?.attempted, profileState?.errors)}<button type="submit">Save my profile</button></form></section>${billing ? billingSection(billing, csrf) : ""}${sharingPage ? '<section class="account-sharing"><p><a href="/account/sharing">Who can see my work</a></p></section>' : ""}${extra.agentKeys ? '<section class="account-agents"><p><a href="/account/agent-keys">Agent access</a></p></section>' : ""}<section class="account-data" id="your-data"><h2>Your data</h2><p><a class="button secondary" href="/member/export">${privateRecordsLabel()}</a></p><div class="account-delete"><h3>Delete your account</h3>${deletionSummary()}${deleteAccountLink()}</div></section></div>`,
   );
 }
 export function dashboard(

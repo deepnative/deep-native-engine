@@ -3162,6 +3162,15 @@
       "expected": "My account has no checkbox and opening the page deletes nothing; it lists what is deleted and kept and warns about the unpaid invoice only when there is one; Keep returns to My account; wrong, empty or missing words re-show the page with an error and delete nothing; DELETE deletes, signs out and shows the retention notice, and the invoice stays unlinked; no sideways scroll",
       "issues": [911],
       "critical": false
+    },
+    {
+      "id": "L363",
+      "actor": "Student giving an AI agent access, and that agent",
+      "preconditions": "Dedicated synthetic PostgreSQL database, one invented member created through the ordinary start form, port0 server with DNE_MCP enabled, 375px wide; the agent is a separate client with no cookie; desktop/mobile Chromium",
+      "steps": "#916 MCP-01..08: the student opens Agent access from My account, submits an empty name, creates a named key and reloads; the agent calls the MCP address without a key, with a wrong key and with the key as a cookie, then lists tools, reads whoami, passes another student's reference and names an administrator tool; the student revokes the key by keyboard and the agent calls again",
+      "expected": "The page says what a key can and can't do; an empty name creates nothing; the key is shown once and never again; no key, a wrong key or the key as a cookie opens nothing; the eight tools are all read-only and answer with the key owner's own account; an extra reference is refused and there is no administrator tool; the page shows the key was used; after revoking, the key answers 401; no sideways scroll",
+      "issues": [915, 916],
+      "critical": false
     }
   ],
   "fullMvp": [
