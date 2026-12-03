@@ -18,6 +18,9 @@ import { mountCoachView } from "./coach-view-routes.ts";
 import type { MemberSharing } from "./member-sharing.ts";
 import { mountMemberSharing } from "./member-sharing-routes.ts";
 import { mountMemberRecordAccess } from "./member-record-access-routes.ts";
+import type { AgentKeys } from "./agent-keys.ts";
+import { mountAgentKeys } from "./agent-key-routes.ts";
+import { mountMcp } from "./mcp-routes.ts";
 import type { MemberRecordAccess } from "./member-record-access.ts";
 import { mountAccountRoleAdmin } from "./account-role-admin-routes.ts";
 import type { AccountRoleAdmin } from "./account-role-admin.ts";
@@ -486,6 +489,8 @@ export function app(
     coachView?: CoachView;
     memberSharing?: MemberSharing;
     memberRecordAccess?: MemberRecordAccess;
+    /** #916: agent keys and the MCP endpoint; absent unless configured. */
+    agentKeys?: AgentKeys;
     roleAdmin?: AccountRoleAdmin;
     administratorDiagnostics?: AdministratorDiagnostics;
     localStaffEntry?: boolean;
@@ -694,6 +699,24 @@ export function app(
   });
   if (options.testProviderEvents)
     mountTestProviderEvents(app, options.testProviderEvents);
+  // #916: before cookies and the form checks; it reads only its own key.
+  if (options.agentKeys)
+    mountMcp(app, {
+      keys: options.agentKeys,
+      // Runtime fills the actual bound origin after listen.
+      get origin() {
+        return options.origin;
+      },
+      stores: {
+        members: memberStore,
+        billingProfiles: options.billingProfiles,
+        invoices: options.simpleInvoices,
+        coachingTerms: options.coachingTerms,
+        agreedChanges: options.agreedChanges,
+        programs: options.programs,
+        memberExport,
+      },
+    });
   app.use(
     "/assets",
     express.static(fileURLToPath(new URL("../public", import.meta.url))),
@@ -4604,6 +4627,7 @@ export function app(
     contributions: options.memberContributions === true,
   });
   mountMemberRecordAccess(app, options.memberRecordAccess);
+  mountAgentKeys(app, options.agentKeys, options);
   // #846: My account, also shown again by a profile save that needs fixing.
   async function sendAccount(
     req: express.Request,
@@ -4663,6 +4687,7 @@ export function app(
               }
             : undefined,
         profileState,
+        agentKeys: Boolean(options.agentKeys),
       },
     );
     if (performance.now() >= deadline) return res.redirect(303, "/");

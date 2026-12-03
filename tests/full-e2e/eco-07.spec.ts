@@ -42,7 +42,10 @@ async function exportedRecords(member: Page, origin: string) {
 }
 
 // Stands in for a month passing: the agreement's first period moves one month
-// back, so its next monthly period is due today. Only this isolated fixture
+// back, so its next monthly period is due today. Recurring periods are dated
+// in Toronto (#871) while an offer's start is checked against the UTC date, so
+// in the Toronto evening the start is tomorrow there; the earlier of the two
+// dates keeps the period due at any hour (#917). Only this isolated fixture
 // database is touched, and the terms guard is restored in the same transaction.
 async function oneMonthLater(pool: Pool, planIds: string[]) {
   const client = await pool.connect();
@@ -53,7 +56,7 @@ async function oneMonthLater(pool: Pool, planIds: string[]) {
     );
     await client.query(
       `UPDATE simple_invoice_plans SET terms=jsonb_set(terms,'{startsOn}',
-         to_jsonb(to_char((terms->>'startsOn')::date-interval '1 month','YYYY-MM-DD')))
+         to_jsonb(to_char(LEAST((terms->>'startsOn')::date,toronto_today())-interval '1 month','YYYY-MM-DD')))
        WHERE id=ANY($1::uuid[])`,
       [planIds],
     );
