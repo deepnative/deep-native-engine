@@ -80,7 +80,7 @@ export const logInvoiceChange = (
   );
 
 export type ChangeEntry = {
-  source: "billing" | "role" | "student" | "launch";
+  source: "billing" | "role" | "student" | "launch" | "agent";
   action: string;
   at: Date;
   /** The administrator; `actorFound` is false once their member account is gone. */
@@ -126,6 +126,11 @@ WITH events AS (
     format('%s accounts deleted, %s sample invoices deleted, %s real invoices kept for retention',
       accounts_deleted,sample_invoices_deleted,real_invoices_kept),NULL,NULL
     FROM launch_cleanup_runs
+  UNION ALL
+  -- #920: an agent key allowed to use administrator tools, or that ended.
+  SELECT 'agent',id,occurred_at,actor_id,action,NULL,NULL,NULL,NULL,NULL,
+    key_name||COALESCE(to_char(until AT TIME ZONE 'UTC',', "until" YYYY-MM-DD HH24:MI "UTC"'),''),NULL,NULL
+    FROM agent_key_administration_events
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
   e.amount_cents::integer AS "amountCents",e.reason,
@@ -150,7 +155,7 @@ WHERE $1::timestamptz IS NULL OR (e.occurred_at,e.source,e.id)<($1::timestamptz,
 ORDER BY e.occurred_at DESC,e.source DESC,e.id DESC LIMIT $4`;
 
 const CURSOR =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student|launch)\|(\d{1,18})$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student|launch|agent)\|(\d{1,18})$/;
 
 function position(before: string | undefined) {
   if (before === undefined) return [null, null, null];
@@ -229,6 +234,9 @@ export function changeText(entry: ChangeEntry) {
   // #892 LAUNCH-14: no staff member acted; the launch release did it once.
   if (entry.source === "launch")
     return `Launch cleanup (#892): ${escape(String(entry.reason))}.`;
+  // #920: the reason column holds the key's name and how long it could last.
+  if (entry.source === "agent")
+    return `${actorText(entry)} ${entry.action === "ended" ? "ended administrator tools for an agent key" : "allowed an agent key to use administrator tools"}: ${escape(String(entry.reason))}.`;
   // #873 HISTORY-01: a student cancelling their own plan acted themselves.
   if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
     return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;

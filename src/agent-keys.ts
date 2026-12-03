@@ -24,6 +24,9 @@ export const AGENT_KEY_NAME_LENGTH = 60;
 /** Ended keys still listed; older ones are removed when a key is created. */
 export const AGENT_KEY_ENDED_KEPT = 15;
 const KEY = /^dne_agent_[a-f0-9]{64}$/;
+/** Whether a presented value has the shape of a key at all. */
+export const agentKeyShaped = (value: unknown): value is string =>
+  typeof value === "string" && KEY.test(value);
 const TOKEN = /^[a-f0-9]{64}$/;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -36,9 +39,16 @@ export interface AgentKeyEntry {
   revokedAt: Date | null;
   lastUsedAt: Date | null;
   current: boolean;
+  /** #920: administrator tools are allowed for this key until then. */
+  administratorUntil: Date | null;
 }
 export type AgentKeyList =
-  | { kind: "ready"; value: AgentKeyEntry[] }
+  | {
+      kind: "ready";
+      value: AgentKeyEntry[];
+      /** #920: when this browser's administrator session ends, if it has one. */
+      administration: Date | null;
+    }
   | { kind: "denied" | "unavailable" };
 export type AgentKeyCreated =
   | { kind: "ready"; key: string; entry: AgentKeyEntry }
@@ -46,14 +56,41 @@ export type AgentKeyCreated =
 export type AgentKeyChange = {
   kind: "ready" | "denied" | "invalid" | "unavailable";
 };
+/** #920: `no-administration` means this browser has no administrator session. */
+export type AgentKeyAllowed = {
+  kind:
+    | "ready"
+    | "denied"
+    | "invalid"
+    | "not-found"
+    | "no-administration"
+    | "unavailable";
+};
 export type AgentKeyOpened =
-  | { kind: "ready"; token: string; keyId: string }
+  | {
+      kind: "ready";
+      token: string;
+      keyId: string;
+      /** #920: what the stores find the administrator session by, if allowed. */
+      administratorToken?: string;
+    }
   | { kind: "denied" | "unavailable" };
 export interface AgentKeys {
   /** The signed-in member's own keys, newest first. Never the key itself. */
-  list(memberToken: string): Promise<AgentKeyList>;
+  list(memberToken: string, staffCredential?: string): Promise<AgentKeyList>;
   create(memberToken: string, name: unknown): Promise<AgentKeyCreated>;
   revoke(memberToken: string, id: unknown): Promise<AgentKeyChange>;
+  /**
+   * #920: let one of the member's working keys use administrator tools for as
+   * long as the administrator session in this browser lasts. Only a browser
+   * request can call this; no tool does.
+   */
+  allowAdministrator(
+    memberToken: string,
+    staffCredential: string,
+    id: unknown,
+  ): Promise<AgentKeyAllowed>;
+  endAdministrator(memberToken: string, id: unknown): Promise<AgentKeyChange>;
   /** Check a presented key and return the value the stores find its owner by. */
   open(presented: unknown): Promise<AgentKeyOpened>;
 }
@@ -75,7 +112,14 @@ const MEMBER = `SELECT p.id FROM principals p
    AND p.expires_at>clock_timestamp() LIMIT 1 FOR UPDATE OF w`;
 const COLUMNS = `k.id,k.name,k.created_at AS "createdAt",k.expires_at AS "expiresAt",
    k.revoked_at AS "revokedAt",k.last_used_at AS "lastUsedAt",
-   (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current`;
+   (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current,
+   (SELECT LEAST(a.expires_at,s.expires_at) FROM agent_key_administration g
+     JOIN administrator_sessions a ON a.staff_id=g.staff_id
+       AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
+     JOIN principals s ON s.id=g.staff_id AND s.revoked_at IS NULL
+       AND s.expires_at>clock_timestamp()
+    WHERE g.key_id=k.id AND g.ended_at IS NULL AND k.revoked_at IS NULL
+      AND k.expires_at>clock_timestamp()) AS "administratorUntil"`;
 // Working keys first, so one can always be seen and revoked.
 const LIST = `SELECT ${COLUMNS} FROM agent_keys k WHERE k.principal_id=$1
  ORDER BY current DESC,k.created_at DESC,k.id DESC LIMIT ${AGENT_KEY_LIMIT + AGENT_KEY_ENDED_KEPT}`;
@@ -109,7 +153,33 @@ const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
      THEN EXISTS(SELECT 1 FROM member_sessions s
        WHERE s.principal_id=p.id AND s.expires_at>clock_timestamp())
      ELSE k.account_hash=p.token_hash END
- RETURNING k.id,p.token_hash AS account`;
+ RETURNING k.id,p.token_hash AS account,
+   (SELECT s.token_hash FROM agent_key_administration g
+     JOIN administrator_sessions a ON a.staff_id=g.staff_id AND a.member_id=p.id
+       AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
+     JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
+       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+    WHERE g.key_id=k.id AND g.ended_at IS NULL) AS administrator`;
+// #920: the administrator session this browser holds for this member. The
+// same fence every administrator page reads decides whether it still counts.
+const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expires_at) AS until
+ FROM administrator_sessions a
+ JOIN principals s ON s.id=a.staff_id AND s.kind='staff' AND s.revoked_at IS NULL
+   AND s.expires_at>clock_timestamp()
+ JOIN authorized_staff_profiles f ON f.principal_id=s.id AND f.role='platform_admin'
+ WHERE s.token_hash=$1 AND a.member_id=$2 AND a.member_token_hash=$3
+   AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()`;
+const WORKING = `SELECT k.name FROM agent_keys k WHERE k.id=$1 AND k.principal_id=$2
+   AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp() FOR UPDATE`;
+const ALLOW = `INSERT INTO agent_key_administration(key_id,staff_id) VALUES($1,$2)
+ ON CONFLICT(key_id) DO UPDATE SET staff_id=excluded.staff_id,
+   allowed_at=clock_timestamp(),ended_at=NULL`;
+const END = `UPDATE agent_key_administration g SET ended_at=clock_timestamp()
+ FROM agent_keys k WHERE g.key_id=$1 AND k.id=g.key_id AND k.principal_id=$2
+   AND g.ended_at IS NULL
+ RETURNING g.staff_id AS "staffId",k.name,k.key_hash AS "keyHash"`;
+const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,key_name,until)
+ VALUES($1,$2,$3,$4)`;
 
 class Denied extends Error {}
 
@@ -158,12 +228,78 @@ export function agentKeyStore(
   /** What the stores find this key's owner by; see the note at the top. */
   const storeToken = (keyHash: string) =>
     createHmac("sha256", secret).update(keyHash).digest("hex");
+  /** The same for the administrator session an allowed key may use (#920). */
+  const administratorToken = (keyHash: string) =>
+    createHmac("sha256", secret)
+      .update(`administrator:${keyHash}`)
+      .digest("hex");
+  const administration = async (
+    client: PoolClient,
+    memberToken: string,
+    memberId: string,
+    staffCredential: string | undefined,
+  ) =>
+    typeof staffCredential === "string" && TOKEN.test(staffCredential)
+      ? (
+          await client.query<{ staffId: string; until: Date }>(ADMINISTRATION, [
+            hash(staffCredential),
+            memberId,
+            cookieHash(memberToken),
+          ])
+        ).rows[0]
+      : undefined;
   return {
-    list: (memberToken) =>
+    list: (memberToken, staffCredential) =>
       withMember(pool, memberToken, async (client, memberId) => ({
         kind: "ready" as const,
         value: (await client.query<AgentKeyEntry>(LIST, [memberId])).rows,
+        administration:
+          (await administration(client, memberToken, memberId, staffCredential))
+            ?.until ?? null,
       })),
+    async allowAdministrator(memberToken, staffCredential, id) {
+      if (typeof id !== "string" || !UUID.test(id)) return { kind: "invalid" };
+      if (!TOKEN.test(staffCredential)) return { kind: "no-administration" };
+      return withMember(pool, memberToken, async (client, memberId) => {
+        const session = await administration(
+          client,
+          memberToken,
+          memberId,
+          staffCredential,
+        );
+        if (!session) return { kind: "no-administration" as const };
+        const key = (
+          await client.query<{ name: string }>(WORKING, [id, memberId])
+        ).rows[0];
+        if (!key) return { kind: "not-found" as const };
+        await client.query(ALLOW, [id, session.staffId]);
+        await client.query(EVENT, [
+          session.staffId,
+          "allowed",
+          key.name,
+          session.until,
+        ]);
+        return { kind: "ready" as const };
+      });
+    },
+    async endAdministrator(memberToken, id) {
+      if (typeof id !== "string" || !UUID.test(id)) return { kind: "invalid" };
+      return withMember(pool, memberToken, async (client, memberId) => {
+        const ended = (
+          await client.query<{
+            staffId: string;
+            name: string;
+            keyHash: string;
+          }>(END, [id, memberId])
+        ).rows[0];
+        // Already ended, or someone else's key: nothing changes.
+        if (ended) {
+          await client.query(EVENT, [ended.staffId, "ended", ended.name, null]);
+          forget(cookieHash(administratorToken(ended.keyHash)));
+        }
+        return { kind: "ready" as const };
+      });
+    },
     async create(memberToken, value) {
       const name = agentKeyName(value);
       if (!name) return { kind: "invalid" };
@@ -194,28 +330,50 @@ export function agentKeyStore(
           await client.query<{ key_hash: string }>(REVOKE, [memberId, id])
         ).rows[0];
         // An already revoked key, or someone else's, changes nothing.
-        if (revoked) forget(cookieHash(storeToken(revoked.key_hash)));
+        if (revoked) {
+          forget(cookieHash(storeToken(revoked.key_hash)));
+          forget(cookieHash(administratorToken(revoked.key_hash)));
+        }
         return { kind: "ready" as const };
       });
     },
     async open(presented) {
-      if (typeof presented !== "string" || !KEY.test(presented))
-        return { kind: "denied" };
+      if (!agentKeyShaped(presented)) return { kind: "denied" };
       const keyHash = cookieHash(presented),
         token = storeToken(keyHash),
-        browser = cookieHash(token);
+        browser = cookieHash(token),
+        administrator = administratorToken(keyHash),
+        staffBrowser = cookieHash(administrator);
       try {
         const row = (
-          await pool.query<{ id: string; account: string }>(OPEN, [keyHash])
+          await pool.query<{
+            id: string;
+            account: string;
+            administrator?: string | null;
+          }>(OPEN, [keyHash])
         ).rows[0];
         if (!row) {
           forget(browser);
+          forget(staffBrowser);
           return { kind: "denied" };
         }
         remember([[browser, row.account]]);
-        return { kind: "ready", token, keyId: row.id };
+        // #920: only a live allowance lets the stores find the administrator
+        // session, and each store still checks that session itself.
+        if (!row.administrator) {
+          forget(staffBrowser);
+          return { kind: "ready", token, keyId: row.id };
+        }
+        remember([[staffBrowser, row.administrator]]);
+        return {
+          kind: "ready",
+          token,
+          keyId: row.id,
+          administratorToken: administrator,
+        };
       } catch {
         forget(browser);
+        forget(staffBrowser);
         return { kind: "unavailable" };
       }
     },

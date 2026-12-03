@@ -1,13 +1,18 @@
 import express, { type ErrorRequestHandler, type Express } from "express";
-import type { AgentKeys } from "./agent-keys.ts";
+import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
-import { studentServer, type McpStores } from "./mcp-tools.ts";
+import { agentServer } from "./mcp-admin-tools.ts";
+import type { McpStores } from "./mcp-tools.ts";
+import { visitorAddress } from "./visitor-address.ts";
 
 export const MCP_PATH = "/mcp";
 export const MCP_BODY_LIMIT = "64kb";
 /** Calls one key may make in a minute. */
 export const MCP_CALLS_PER_MINUTE = 120;
+/** #920: refused keys one address may present in a minute. */
+export const MCP_REFUSALS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
+const ADDRESSES = 10_000;
 
 /** A fixed one-minute window per key, kept in this process. */
 export function callLimiter(limit: number, now: () => number = Date.now) {
@@ -27,6 +32,36 @@ export function callLimiter(limit: number, now: () => number = Date.now) {
 }
 
 /**
+ * #920 MCPADM-05: once an address has presented `limit` refused, well-formed
+ * keys in a minute, it is answered before the database until the minute passes.
+ */
+export function refusalLimiter(limit: number, now: () => number = Date.now) {
+  const windows = new Map<string, { started: number; refusals: number }>();
+  const live = (address: string) => {
+    const window = windows.get(address);
+    if (window && now() - window.started < WINDOW_MS) return window;
+    windows.delete(address);
+    return undefined;
+  };
+  return {
+    /** Seconds to wait, or 0 when this address may present a key. */
+    blocked(address: string) {
+      const window = live(address);
+      return window && window.refusals >= limit
+        ? Math.ceil((window.started + WINDOW_MS - now()) / 1000)
+        : 0;
+    },
+    refused(address: string) {
+      const window = live(address) ?? { started: now(), refusals: 0 };
+      window.refusals += 1;
+      windows.set(address, window);
+      if (windows.size > ADDRESSES)
+        windows.delete(windows.keys().next().value!);
+    },
+  };
+}
+
+/**
  * #916: the MCP endpoint. It is mounted before cookies are parsed and before
  * the form checks, and reads only the Authorization header: a browser's
  * session cookie is never a credential here, and a key is never one
@@ -40,9 +75,18 @@ export function mountMcp(
     origin: string;
     stores: McpStores;
     callsPerMinute?: number;
+    refusalsPerMinute?: number;
   },
 ) {
   const admitted = callLimiter(options.callsPerMinute ?? MCP_CALLS_PER_MINUTE);
+  const refusals = refusalLimiter(
+    options.refusalsPerMinute ?? MCP_REFUSALS_PER_MINUTE,
+  );
+  const slowed = (res: express.Response, wait: number) =>
+    res
+      .status(429)
+      .set("Retry-After", String(wait))
+      .json({ error: "too-many-requests", retryAfterSeconds: wait });
   app.all(MCP_PATH, (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (req.method !== "POST") {
@@ -61,8 +105,20 @@ export function mountMcp(
   });
   app.post(MCP_PATH, async (req, res, next) => {
     const presented = /^Bearer (\S+)$/.exec(req.get("authorization") ?? "");
+    const address = visitorAddress(
+      req.socket.remoteAddress,
+      req.get("x-forwarded-for"),
+    ).key;
+    const blocked = refusals.blocked(address);
+    if (blocked) {
+      slowed(res, blocked);
+      return;
+    }
     const opened = await options.keys.open(presented?.[1]);
     if (opened.kind !== "ready") {
+      // A value that isn't shaped like a key cost no database read.
+      if (opened.kind === "denied" && agentKeyShaped(presented?.[1]))
+        refusals.refused(address);
       // One answer for a missing, malformed, unknown, expired or revoked key.
       if (opened.kind === "denied") res.set("WWW-Authenticate", "Bearer");
       res.status(opened.kind === "denied" ? 401 : 503).json({
@@ -72,13 +128,11 @@ export function mountMcp(
     }
     const wait = admitted(opened.keyId);
     if (wait) {
-      res
-        .status(429)
-        .set("Retry-After", String(wait))
-        .json({ error: "too-many-requests", retryAfterSeconds: wait });
+      slowed(res, wait);
       return;
     }
     res.locals.mcpToken = opened.token;
+    res.locals.mcpAdministrator = opened.administratorToken;
     next();
   });
   app.post(MCP_PATH, express.raw({ type: () => true, limit: MCP_BODY_LIMIT }));
@@ -98,7 +152,12 @@ export function mountMcp(
         method: req.get("mcp-method"),
         name: req.get("mcp-name"),
       },
-      studentServer(options.stores, res.locals.mcpToken as string),
+      agentServer(
+        options.stores,
+        options.stores.admin ?? {},
+        res.locals.mcpToken as string,
+        res.locals.mcpAdministrator as string | undefined,
+      ),
     );
     if (reply.body) res.status(reply.status).json(reply.body);
     else res.status(reply.status).end();

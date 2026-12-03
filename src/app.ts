@@ -715,6 +715,14 @@ export function app(
         agreedChanges: options.agreedChanges,
         programs: options.programs,
         memberExport,
+        // #920: read only by a key its owner allowed from administration.
+        admin: {
+          administration: options.administratorEntry,
+          invoices: options.simpleInvoices,
+          coachingTerms: options.coachingTerms,
+          agreedChanges: options.agreedChanges,
+          roles: options.roleAdmin,
+        },
       },
     });
   app.use(

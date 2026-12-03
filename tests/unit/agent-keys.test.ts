@@ -50,6 +50,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   revokedAt: null,
   lastUsedAt: null,
   current: true,
+  administratorUntil: null,
   ...over,
 });
 
@@ -83,7 +84,11 @@ it("MCP-07 the store lists, creates up to the limit and revokes only for the sig
   expect(await store.revoke(token, 7)).toEqual({ kind: "invalid" });
   expect(query).not.toHaveBeenCalled();
 
-  expect(await store.list(token)).toEqual({ kind: "ready", value: [entry()] });
+  expect(await store.list(token)).toEqual({
+    kind: "ready",
+    value: [entry()],
+    administration: null,
+  });
   expect(
     query.mock.calls.find(([sql]) => sql.includes("p.kind='member'"))![1],
   ).toEqual([hash(token)]);
@@ -281,7 +286,13 @@ async function site(keys: AgentKeys | undefined) {
   return server;
 }
 const fakeKeys = (over: Partial<AgentKeys> = {}): AgentKeys => ({
-  list: async () => ({ kind: "ready", value: [entry()] }),
+  list: async () => ({
+    kind: "ready",
+    value: [entry()],
+    administration: null,
+  }),
+  allowAdministrator: async () => ({ kind: "ready" }),
+  endAdministrator: async () => ({ kind: "ready" }),
   create: async (_token, name) => ({
     kind: "ready",
     key: `dne_agent_${"c".repeat(64)}`,
