@@ -360,3 +360,59 @@ it("GUARD881-01 an administrator can't archive or delete their own account; anot
     ).kind,
   ).toBe("denied");
 });
+// #922 (owner, 3 December 2026): an administrator renames a student.
+it("ADMINNAME-01/02/03 an administrator renames a student; lists and My account show it, the issued invoice keeps its Bill To, and the student can rename again", async () => {
+  const m = await invoiced();
+  const before = ready(await invoices.invoice(admin, m.invoiceId, true));
+  const name = `Invented renamed ${randomUUID()}`;
+  // ADMINNAME-02/03: an invalid name or a member changes nothing.
+  for (const displayName of ["", "x".repeat(81), "Bad\u0007name"])
+    expect(
+      await accounts.rename(admin, { ownerId: m.id, displayName }),
+    ).toEqual({ kind: "invalid" });
+  expect(
+    await accounts.rename(m.token, { ownerId: m.id, displayName: name }),
+  ).toEqual({ kind: "denied" });
+  expect(
+    await accounts.rename(randomBytes(32).toString("hex"), {
+      ownerId: m.id,
+      displayName: name,
+    }),
+  ).toEqual({ kind: "denied" });
+  expect(await events(m.id)).toEqual([]);
+  // ADMINNAME-01.
+  expect(
+    await accounts.rename(admin, { ownerId: m.id, displayName: ` ${name} ` }),
+  ).toEqual({ kind: "ready", value: { changed: true } });
+  expect(await listed(false, name)).toEqual([m.id]);
+  const list = ready(await invoices.adminOverview(admin, m.id));
+  expect(list.invoices.map((i) => i.student)).toEqual([name]);
+  const own = await members.session(m.token, "account");
+  expect(own.kind === "active" && own.learner.displayName).toBe(name);
+  expect((await history()).find((e) => e.source === "student")).toMatchObject({
+    action: "renamed",
+    personName: name,
+    reason: "Invented student",
+  });
+  // The issued invoice keeps the name it was issued with.
+  expect(
+    ready(await invoices.invoice(admin, m.invoiceId, true)).document.billedTo,
+  ).toBe(before.document.billedTo);
+  // The student can still rename themselves; the same name is no change.
+  await pool.query("UPDATE learners SET display_name=$2 WHERE id=$1", [
+    m.id,
+    "Invented own choice",
+  ]);
+  expect(
+    await accounts.rename(admin, {
+      ownerId: m.id,
+      displayName: "Invented own choice",
+    }),
+  ).toEqual({ kind: "ready", value: { changed: false } });
+  expect(await events(m.id)).toEqual([
+    { action: "renamed", reason: "Invented student" },
+  ]);
+  // Migrations re-run at each start; the entry survives it.
+  await migrate(pool);
+  expect(await events(m.id)).toHaveLength(1);
+});

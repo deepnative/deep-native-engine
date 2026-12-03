@@ -3583,9 +3583,99 @@ function accountsFixture(status: Partial<typeof accountStatus> = {}) {
     archive: vi.fn().mockResolvedValue(ready({ changed: true })),
     unarchive: vi.fn().mockResolvedValue(ready({ changed: true })),
     remove: vi.fn().mockResolvedValue(ready({ deleted: true })),
+    rename: vi.fn().mockResolvedValue(ready({ changed: true })),
   };
   return { ...fixture(false, {}, { studentAccounts }), studentAccounts };
 }
+// #922 ADMINNAME-01..03: the student's display name on their admin page.
+it("ADMINNAME-01 the student's admin page has a Display name form prefilled with their name", async () => {
+  const f = accountsFixture();
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, displayName: "wk.<ch>" }),
+  );
+  const admin = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(admin).toContain(
+    `<section class="portal-card" aria-labelledby="display-name"><h2 id="display-name">Display name</h2><p>Shown to administrators, coaches and in lists. The student can still change it on My account. Issued invoices keep the name they were issued with.</p><form method="post" action="/operator/coaching/${id}/display-name">`,
+  );
+  expect(admin).toContain(
+    '<label>Display name<input name="display_name" maxlength="80" autocomplete="off" value="wk.&lt;ch&gt;" required></label><button>Save display name</button>',
+  );
+  // No name yet: an empty field. Without the accounts store, no form.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, displayName: null }),
+  );
+  expect((await f.get(`/operator/coaching/${id}`)).text).toContain(
+    'name="display_name" maxlength="80" autocomplete="off" value=""',
+  );
+  expect((await fixture().get(`/operator/coaching/${id}`)).text).not.toContain(
+    "display-name",
+  );
+  expect((await f.get("/account/coaching")).text).not.toContain(
+    'id="display-name"',
+  );
+});
+it("ADMINNAME-01/02/03 renaming goes through the accounts store; refusals say why and change nothing", async () => {
+  const f = accountsFixture();
+  const ok = await f.post(`/operator/coaching/${id}/display-name`, {
+    display_name: "Wei Chen",
+  });
+  expect(ok.status).toBe(303);
+  expect(ok.headers.location).toBe(`/operator/coaching/${id}#display-name`);
+  expect(f.studentAccounts.rename).toHaveBeenLastCalledWith(token, {
+    ownerId: id,
+    displayName: "Wei Chen",
+  });
+  f.studentAccounts.rename.mockResolvedValueOnce({ kind: "invalid" });
+  const refused = await f.post(`/operator/coaching/${id}/display-name`, {
+    display_name: "",
+  });
+  expect(refused.status).toBe(422);
+  expect(refused.text).toContain(
+    "The display name was not saved. Enter 1 to 80 characters without control characters.",
+  );
+  f.studentAccounts.rename.mockResolvedValueOnce({ kind: "denied" });
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/display-name`, {
+        display_name: "A",
+      })
+    ).status,
+  ).toBe(403);
+  f.studentAccounts.rename.mockResolvedValueOnce({ kind: "not-found" });
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/display-name`, {
+        display_name: "A",
+      })
+    ).status,
+  ).toBe(404);
+  f.studentAccounts.rename.mockClear();
+  expect(
+    (
+      await f.post(`/operator/coaching/${id}/display-name`, {
+        display_name: "A",
+        extra: "x",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.post(
+        `/operator/coaching/${id}/display-name`,
+        { display_name: "A" },
+        "https://elsewhere.invalid",
+      )
+    ).status,
+  ).toBe(403);
+  expect(f.studentAccounts.rename).not.toHaveBeenCalled();
+  expect(
+    (
+      await fixture().post(`/operator/coaching/${id}/display-name`, {
+        display_name: "A",
+      })
+    ).status,
+  ).toBe(503);
+});
 it("ARCH881-01/DEL881-01 the student's page offers archive and, with no invoices, delete with a reason and a confirmation", async () => {
   const f = accountsFixture();
   const admin = (await f.get(`/operator/coaching/${id}`)).text;

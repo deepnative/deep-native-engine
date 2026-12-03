@@ -33,5 +33,5 @@ END $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS agent_change_events_outcome_once ON agent_change_events;
 CREATE TRIGGER agent_change_events_outcome_once BEFORE UPDATE ON agent_change_events
  FOR EACH ROW EXECUTE FUNCTION agent_change_event_outcome_once();
-INSERT INTO schema_migrations(version) VALUES(156) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(157) ON CONFLICT DO NOTHING;
 COMMIT;

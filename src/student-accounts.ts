@@ -8,6 +8,7 @@ import { finishMarkedDeletion } from "./deletion-recovery.ts";
 import { transaction } from "./member-email-access.ts";
 import { invoiceText, invoiceUuid } from "./simple-invoice-values.ts";
 import { hash } from "./store.ts";
+import { displayNameValue } from "./validation.ts";
 
 /**
  * #881 (owner, 30 November 2026): an administrator archives, unarchives or
@@ -47,6 +48,13 @@ export interface StudentAccounts {
     staffToken: string,
     input: { ownerId: string; reason: string },
   ): Promise<StudentAccountResult<{ deleted: true }>>;
+  /** #922: an administrator changes the student's display name. */
+  rename(
+    staffToken: string,
+    input: { ownerId: string; displayName: string },
+  ): Promise<
+    Exclude<StudentAccountResult<{ changed: boolean }>, { kind: "refused" }>
+  >;
 }
 
 /** SQL true when the student `column` names is archived. */
@@ -131,7 +139,7 @@ export function studentAccounts(
   const record = (
     tx: PoolClient,
     actor: string,
-    action: "archived" | "unarchived" | "deleted",
+    action: "archived" | "unarchived" | "deleted" | "renamed",
     ownerId: string,
     reason: string | null,
   ) =>
@@ -226,6 +234,39 @@ export function studentAccounts(
         () => false,
       );
       return marked;
+    },
+    /**
+     * #922 ADMINNAME-01/02: the same rule as the student's own profile form.
+     * The entry keeps the previous name; the student can rename themselves
+     * afterwards, and issued invoices keep their Bill To.
+     */
+    async rename(staffToken, input) {
+      const name = displayNameValue(input?.displayName);
+      if (name === undefined) return { kind: "invalid" };
+      // Never refused: a rename has no self or last-administrator guard.
+      return (await run<{ changed: boolean }>(
+        staffToken,
+        input.ownerId,
+        async (tx, actor) => {
+          const previous = (
+            await tx.query<{ name: string | null }>(
+              "SELECT display_name AS name FROM learners WHERE id=$1 FOR UPDATE",
+              [input.ownerId],
+            )
+          ).rows[0]!.name;
+          if (previous === name)
+            return { kind: "ready", value: { changed: false } };
+          await tx.query("UPDATE learners SET display_name=$2 WHERE id=$1", [
+            input.ownerId,
+            name,
+          ]);
+          await record(tx, actor, "renamed", input.ownerId, previous);
+          return { kind: "ready", value: { changed: true } };
+        },
+      )) as Exclude<
+        StudentAccountResult<{ changed: boolean }>,
+        { kind: "refused" }
+      >;
     },
   };
 }

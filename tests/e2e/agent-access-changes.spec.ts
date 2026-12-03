@@ -25,7 +25,7 @@ const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const PERIOD = "2026-11-01";
 
-test("[L367] MCPWRITE-01..05 a student makes an agent key that can make changes; the agent saves billing details and hours and requests the invoice in two calls; the student sees it all and revokes the key, at 375px wide", async ({
+test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes; the agent saves billing details and hours and requests the invoice in two calls; the student sees it all and revokes the key, at 375px wide", async ({
   page,
 }, info) => {
   const storage = await mkdtemp(join(tmpdir(), "dne-agent-changes-"));

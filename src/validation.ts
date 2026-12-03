@@ -79,6 +79,16 @@ function safeSelections(value: unknown, choices: object): string[] {
   const values = Array.isArray(value) ? value : [value];
   return [...new Set(values.filter((item) => safeChoice(item, choices)))];
 }
+/**
+ * A display name: 1–80 characters once trimmed, with no control character
+ * anywhere in what was typed. The member's profile form and an
+ * administrator's rename (#922) share it. Undefined when it is refused.
+ */
+export function displayNameValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  return name && name.length <= 80 && !/\p{Cc}/u.test(value) ? name : undefined;
+}
 function parseProfile(body: Fields): ProfileEditResult {
   const backgroundTags = selections(body.background_tags, BACKGROUNDS);
   const domainTags = selections(body.domain_tags, DOMAINS);
@@ -91,14 +101,9 @@ function parseProfile(body: Fields): ProfileEditResult {
           Object.hasOwn(WEEKLY_TIME, body.weekly_minutes)
         ? Number(body.weekly_minutes)
         : undefined;
-  const displayName =
-    typeof body.display_name === "string" ? body.display_name.trim() : "";
+  const displayName = displayNameValue(body.display_name) ?? "";
   const errors: ProfileError[] = [];
-  if (
-    !displayName ||
-    displayName.length > 80 ||
-    /\p{Cc}/u.test(body.display_name as string)
-  )
+  if (!displayName)
     errors.push({
       field: "display_name",
       message:
