@@ -130,7 +130,7 @@ async function fixture(browser: Browser, info: TestInfo) {
   };
 }
 
-test("[L364] RESEND-01/03 ADMINBILL-01/04 an invoice emailed to a wrong address is Unconfirmed; the administrator corrects the student's billing details and sends it again", async ({
+test("[L365] RESEND-01/03 ADMINBILL-01/04 an invoice emailed to a wrong address is Unconfirmed; the administrator corrects the student's billing details and sends it again", async ({
   browser,
 }, info) => {
   const f = await fixture(browser, info);

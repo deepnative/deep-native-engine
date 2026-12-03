@@ -157,6 +157,8 @@ export function mountAdministratorEntry(
     administratorDiagnostics?: Pick<AdministratorDiagnostics, "work">;
     /** #910: whether invoice email is set up; only its presence is read. */
     invoiceSender?: unknown;
+    /** #920: agent keys are on; only its presence is read. */
+    agentKeys?: unknown;
   },
   workQueues?: WorkQueueTools,
 ) {
@@ -309,7 +311,7 @@ export function mountAdministratorEntry(
         "Administration",
         `<div class="portal-page admin-entry">${entered ? adminMenu(undefined, available) : ""}<h1>Administration</h1><p>${entered ? "You are in an administrator session. It lasts up to eight hours and ends when you choose End administration." : "An administrator session lasts up to eight hours and stays separate from your learning account."}</p><div class="portal-actions">${
           entered
-            ? `<a href="/operator" class="button">Go to Students</a>${end("End administration")}`
+            ? `<a href="/operator" class="button">Go to Students</a>${end("End administration")}${options.agentKeys ? '<a href="/account/agent-keys">Agent access</a>' : ""}`
             : `<form method="post" action="/admin/enter">${anti}<button type="submit">Enter administration</button></form>${end("End an earlier session")}`
         }</div></div>`,
       ),
