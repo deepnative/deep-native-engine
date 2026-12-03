@@ -221,7 +221,8 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
   }
   // Every student's invoices are counted when no student is chosen.
   const everyone = ready(await invoices.adminOverview(admin)).summary;
-  expect(everyone.all).toBeGreaterThanOrEqual(7);
+  expect(everyone.all).toBeGreaterThanOrEqual(5);
+  expect(everyone.void).toBeGreaterThanOrEqual(2);
   expect(everyone.sampleOutstandingCents).toBeGreaterThanOrEqual(72000 + 79500);
 });
 it("SUMMARY854-03 counts every unpaid invoice even when the list shows only 100", async () => {
