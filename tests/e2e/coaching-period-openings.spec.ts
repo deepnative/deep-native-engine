@@ -47,7 +47,7 @@ test("[L364] PERIODOPEN-01/02/03 VOIDHIDE-01/02 an administrator opens and close
       a.getByRole("heading", { name: "Billing periods", level: 1 }),
     ).toBeVisible();
     const row = (label: string) =>
-      a.getByRole("row", { name: new RegExp(`^${label}`) });
+      a.getByRole("row", { name: new RegExp(`^(Period )?${label}`) });
     await expect(row(FIRST)).toContainText("Open");
     await expect(row(SECOND)).toContainText("Closed");
     await a.getByRole("button", { name: `Open ${SECOND}` }).click();

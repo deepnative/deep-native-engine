@@ -85,14 +85,14 @@ test("[L339] PERIOD832-01/02/03/04/10 an administrator sets a two-week billing p
     await opened.locator("summary").click();
     for (const option of [endedOption, runningOption]) {
       await expect(
-        opened.getByRole("row", { name: new RegExp(`^${option}`) }),
+        opened.getByRole("row", { name: new RegExp(`^(Period )?${option}`) }),
       ).toContainText("Closed");
       await a.getByRole("button", { name: `Open ${option}` }).click();
       await a.locator("details#open-periods summary").click();
       await expect(
         a
           .locator("details#open-periods")
-          .getByRole("row", { name: new RegExp(`^${option}`) }),
+          .getByRole("row", { name: new RegExp(`^(Period )?${option}`) }),
       ).toContainText("Open");
     }
 
