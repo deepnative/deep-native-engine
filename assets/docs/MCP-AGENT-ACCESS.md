@@ -56,7 +56,9 @@ A key made with **This key can also make changes** ticked also has these tools. 
 
 **Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
 
-**The record.** Agent access lists the latest 20 changes your agents made: when, which action, with which key and how it ended (done, refused, or outcome uncertain). The site writes the line before it tries the change, and writes it only while the key still works and can make changes, so a key you revoked a moment ago changes nothing. The record keeps no values the agent sent. Lines older than 90 days are removed, and the record is deleted with your account.
+**The record.** Agent access lists the latest 20 changes your agents made: when, which action, with which key and how it ended (done, refused, or outcome uncertain). The site writes the line before it tries the change, and writes it only while the key still works and can make changes, so a key you revoked a moment ago changes nothing. The record keeps no values the agent sent. Lines older than 90 days are removed, only your newest 5,000 are kept, and the record is deleted with your account.
+
+**Two things an agent is told to do first.** An invoice is requested to your current billing details: if you changed them after saving the hours, the agent is asked to save the hours again before requesting. And, as on the page, a student who withdrew from the course is not enrolled again by a tool.
 
 A key can make 30 changes a minute.
 
