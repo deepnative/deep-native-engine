@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AGENT_KEY_LIMIT, agentKeyStore } from "../../src/agent-keys.ts";
+import {
+  AGENT_KEY_ENDED_KEPT,
+  AGENT_KEY_LIMIT,
+  agentKeyStore,
+} from "../../src/agent-keys.ts";
 import { app } from "../../src/app.ts";
 import { billingProfileStore } from "../../src/billing-profile.ts";
 import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts";
@@ -17,6 +21,7 @@ import {
 import { migrate, store } from "../../src/store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { signOutMember } from "../../src/member-email-access.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { binaryBody, pdfText } from "../support/pdf-text.ts";
 
@@ -441,6 +446,40 @@ it("MCP-02 MCP-05 a missing, malformed, unknown, expired or revoked key, or a de
     [away.id],
   );
   expect((await mcp(theirKey, "tools/list")).status).toBe(200);
+
+  // A browser-only account has one browser, which holds the account value.
+  // Signing out replaces that value, and the key made under it stops.
+  const gone = await member("Invented Browser-only Bo");
+  const goneKey = await createKey(gone.token);
+  expect((await mcp(goneKey, "tools/list")).status).toBe(200);
+  expect(await signOutMember(pool, gone.token, true)).toBe("signed_out");
+  await same(goneKey);
+
+  // A working key is always listed and revocable, however many have ended,
+  // and only the newest ended keys are kept.
+  const busy = await member("Invented Busy Bea");
+  const kept = await createKey(busy.token, "Kept");
+  for (let i = 0; i < AGENT_KEY_ENDED_KEPT + 3; i++) {
+    await createKey(busy.token, `Spare ${i}`);
+    await pool.query(
+      "UPDATE agent_keys SET revoked_at=clock_timestamp() WHERE principal_id=$1 AND name=$2",
+      [busy.id, `Spare ${i}`],
+    );
+  }
+  await createKey(busy.token, "Newest");
+  const listed = (await page("/account/agent-keys", busy.token)).text;
+  expect(listed).toContain("Revoke Kept");
+  expect(listed).toContain("Revoke Newest");
+  expect(listed).not.toContain("<strong>Spare 0</strong>");
+  expect(
+    (
+      await pool.query(
+        "SELECT 1 FROM agent_keys WHERE principal_id=$1 AND revoked_at IS NOT NULL",
+        [busy.id],
+      )
+    ).rowCount,
+  ).toBe(AGENT_KEY_ENDED_KEPT);
+  expect((await mcp(kept, "tools/list")).status).toBe(200);
 
   // Deleting the account ends its keys and takes their rows with it.
   const leaving = await member("Invented Leaver Lee");

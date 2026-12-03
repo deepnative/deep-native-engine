@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  AGENT_KEY_ENDED_KEPT,
   AGENT_KEY_LIMIT,
   agentKeyName,
   agentKeyStore,
@@ -410,4 +411,41 @@ it("MCP-07 a new key's instructions give the site's address at the time of the r
     .send({ name: "Laptop" });
   expect(made.text).toContain(`<code>${origin}/mcp</code>`);
   expect(made.text).not.toContain("127.0.0.1:0");
+});
+
+it("MCP-07 a key that was just created is shown even when the list can't be read, and old ended keys are removed", async () => {
+  // The answer to the form is the only place the key ever appears.
+  for (const kind of ["unavailable", "denied"] as const) {
+    const made = await request(
+      await site(fakeKeys({ list: async () => ({ kind }) })),
+    )
+      .post("/account/agent-keys")
+      .type("form")
+      .send({ name: "Laptop" });
+    expect(made.status).toBe(200);
+    expect(made.text).toContain(`dne_agent_${"c".repeat(64)}`);
+    expect(made.text).toContain("Revoke Laptop");
+  }
+  const { pool, query } = fakePool((sql, values) => {
+    if (sql.includes("count(*)")) return { rows: [{ current: 0 }] };
+    if (sql.includes("INSERT INTO agent_keys"))
+      return { rows: [entry({ name: values![2] as string })] };
+    return memberRow(sql);
+  });
+  await agentKeyStore(pool).create(token, "Laptop");
+  const prune = query.mock.calls.find(([sql]) =>
+    sql.startsWith("DELETE FROM agent_keys"),
+  )!;
+  expect(prune[1]).toEqual([memberId, AGENT_KEY_ENDED_KEPT]);
+  // Working keys are listed first, and a key made before the account's one
+  // browser signed out stops with it.
+  const sql = query.mock.calls.map(([text]) => text).join("\n");
+  expect(sql).toContain("p.token_hash,t.now");
+  const { pool: reads, query: read } = fakePool((text) =>
+    text.startsWith("SELECT k.id") ? { rows: [] } : memberRow(text),
+  );
+  await agentKeyStore(reads).list(token);
+  expect(
+    read.mock.calls.find(([text]) => text.startsWith("SELECT k.id"))![0],
+  ).toContain("ORDER BY current DESC");
 });

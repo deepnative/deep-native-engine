@@ -21,6 +21,8 @@ export const AGENT_KEY_PREFIX = "dne_agent_";
 export const AGENT_KEY_DAYS = 30;
 export const AGENT_KEY_LIMIT = 5;
 export const AGENT_KEY_NAME_LENGTH = 60;
+/** Ended keys still listed; older ones are removed when a key is created. */
+export const AGENT_KEY_ENDED_KEPT = 15;
 const KEY = /^dne_agent_[a-f0-9]{64}$/;
 const TOKEN = /^[a-f0-9]{64}$/;
 const UUID =
@@ -74,28 +76,39 @@ const MEMBER = `SELECT p.id FROM principals p
 const COLUMNS = `k.id,k.name,k.created_at AS "createdAt",k.expires_at AS "expiresAt",
    k.revoked_at AS "revokedAt",k.last_used_at AS "lastUsedAt",
    (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current`;
+// Working keys first, so one can always be seen and revoked.
 const LIST = `SELECT ${COLUMNS} FROM agent_keys k WHERE k.principal_id=$1
- ORDER BY k.created_at DESC,k.id DESC LIMIT 20`;
+ ORDER BY current DESC,k.created_at DESC,k.id DESC LIMIT ${AGENT_KEY_LIMIT + AGENT_KEY_ENDED_KEPT}`;
 const CURRENT = `SELECT count(*)::integer AS current FROM agent_keys k
  WHERE k.principal_id=$1 AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`;
 const CREATE = `WITH k AS (
-   INSERT INTO agent_keys(id,principal_id,name,key_hash,created_at,expires_at)
-   SELECT $2,$1,$3,$4,t.now,t.now+make_interval(days=>$5)
-   FROM (SELECT clock_timestamp() AS now) t RETURNING *)
+   INSERT INTO agent_keys(id,principal_id,name,key_hash,account_hash,created_at,expires_at)
+   SELECT $2,p.id,$3,$4,p.token_hash,t.now,t.now+make_interval(days=>$5)
+   FROM principals p,(SELECT clock_timestamp() AS now) t WHERE p.id=$1 RETURNING *)
  SELECT ${COLUMNS} FROM k`;
+// Only the newest ended keys are kept, so the list stays whole and bounded.
+const PRUNE = `DELETE FROM agent_keys WHERE id IN (
+   SELECT k.id FROM agent_keys k WHERE k.principal_id=$1
+     AND (k.revoked_at IS NOT NULL OR k.expires_at<=clock_timestamp())
+   ORDER BY k.created_at DESC,k.id DESC OFFSET $2)`;
 const REVOKE = `UPDATE agent_keys SET revoked_at=clock_timestamp()
  WHERE id=$2 AND principal_id=$1 AND revoked_at IS NULL RETURNING key_hash`;
 // The owner must still be a live member with a workspace that isn't being
-// deleted and, once their browsers have their own sessions (#695), at least
-// one browser still signed in: a key never outlasts the member's sign-in.
+// deleted, and still signed in: a key never outlasts the member's sign-in.
+// Once their browsers have their own sessions (#695) that means at least one
+// live session. Before that the one browser holds the account value itself,
+// and signing out replaces it, so the key must have been made under the
+// value the account still has.
 const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
  FROM principals p
  WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
    AND p.id=k.principal_id AND p.kind='member' AND p.revoked_at IS NULL
    AND p.expires_at>clock_timestamp()
    AND EXISTS(SELECT 1 FROM workspaces w WHERE w.owner_principal_id=p.id AND w.deleting_at IS NULL)
-   AND (NOT p.separate_sessions OR EXISTS(SELECT 1 FROM member_sessions s
-     WHERE s.principal_id=p.id AND s.expires_at>clock_timestamp()))
+   AND CASE WHEN p.separate_sessions
+     THEN EXISTS(SELECT 1 FROM member_sessions s
+       WHERE s.principal_id=p.id AND s.expires_at>clock_timestamp())
+     ELSE k.account_hash=p.token_hash END
  RETURNING k.id,p.token_hash AS account`;
 
 class Denied extends Error {}
@@ -170,6 +183,7 @@ export function agentKeyStore(
             AGENT_KEY_DAYS,
           ])
         ).rows[0]!;
+        await client.query(PRUNE, [memberId, AGENT_KEY_ENDED_KEPT]);
         return { kind: "ready" as const, key, entry };
       });
     },

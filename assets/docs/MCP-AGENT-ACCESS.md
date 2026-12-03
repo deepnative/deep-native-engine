@@ -13,7 +13,7 @@ It is off unless the site is started with `DNE_MCP=enabled`. The hosted site doe
    - Address: the site's address followed by `/mcp`
    - Header: `Authorization: Bearer <your key>`
 
-You can have five working keys. The page lists each key with when it was created, when it ends and when it was last used, and a **Revoke** button.
+You can have five working keys. The page keeps your 15 most recently ended keys for reference; older ones are removed. The page lists each key with when it was created, when it ends and when it was last used, and a **Revoke** button.
 
 A key:
 
@@ -46,6 +46,7 @@ Every tool is marked read-only, takes no student reference and refuses arguments
 - **The existing checks still run.** Each tool calls the same store method as the student's own page, which authorizes the student itself. No store was changed.
 - **No administrator authority.** A key never creates or uses an administrator session, so the time-limited administrator entry and the `platform_admin` boundary are untouched.
 - **Same-site and CSRF checks are unchanged** for every page. `/mcp` takes only `POST` with a key, refuses a request carrying another site's `Origin`, limits each key to 120 calls a minute and bodies to 64 KB.
+- **A key never outlasts your sign-in.** An account with an email or password needs at least one browser still signed in. A browser-only account has one browser; signing it out ends every key made before.
 - **One answer for every bad key.** A missing, malformed, unknown, expired or revoked key, or a deleted account, gets the same `401`.
 
 ## Protocol

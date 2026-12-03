@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS agent_keys (
  principal_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
  name text NOT NULL CHECK(name=btrim(name) AND length(name) BETWEEN 1 AND 60 AND name !~ '[[:cntrl:]]'),
  key_hash text NOT NULL UNIQUE CHECK(key_hash ~ '^[a-f0-9]{64}$'),
+ -- The owner's account value when the key was made. Signing out of an account
+ -- whose one browser holds that value replaces it, which ends the key.
+ account_hash text NOT NULL CHECK(account_hash ~ '^[a-f0-9]{64}$'),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  expires_at timestamptz NOT NULL,
  revoked_at timestamptz,
