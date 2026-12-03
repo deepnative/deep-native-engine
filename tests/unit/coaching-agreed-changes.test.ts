@@ -343,6 +343,8 @@ function routes(agreed?: Partial<CoachingAgreedChangesStore>) {
     coachingOverview: vi
       .fn()
       .mockResolvedValue({ kind: "ready", value: overview }),
+    // #921: the student's billing details on their admin page.
+    studentBilling: vi.fn().mockResolvedValue({ kind: "ready", value: null }),
   };
   mountCoachingRoutes(app, invoices as unknown as SimpleInvoiceStore, {
     origin,

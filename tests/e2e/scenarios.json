@@ -3180,6 +3180,15 @@
       "expected": "The terms say an administrator's agent may send student records to the AI service that administrator uses; before allowing, with administration open, the key has no administrator tool; Agent access offers the control only while administration is open, says when it ends and links the terms; once allowed the agent lists seven read-only administrator tools and reads the Students page; there is no write tool; Change history says who allowed a key and until when; End now and End administration each remove the administrator tools at once while the key still reads its owner's own account; no sideways scroll",
       "issues": [915, 920],
       "critical": false
+    },
+    {
+      "id": "L365",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated configured (real) Deep Native invoicing in a fresh database, a test sender that fails for an address containing \"wrong\", a student with a mistyped invoice email and a rate; desktop/mobile Chromium",
+      "steps": "#858 RESEND-01/03, #921 ADMINBILL-01/04: the student requests the previous period; the administrator issues and sends it and the send fails; the administrator corrects the invoice email under Billing details on the student's page, reads Change history, and chooses Send again on the invoice",
+      "expected": "The failed send leaves the invoice Unconfirmed with Send again or Mark as sent; the corrected email shows on the student's page and My account, and Change history names the field but not the address; Send again is prefilled with the corrected address, warns of a second email and sends once; the invoice is Sent, the timeline lists both attempts with their addresses, and the issued document keeps its recipient; no sideways scroll",
+      "issues": [858, 921],
+      "critical": false
     }
   ],
   "fullMvp": [

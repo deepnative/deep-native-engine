@@ -571,6 +571,8 @@ it("HOUR08 payment racing void cannot erase received funds; delivery uncertainty
         })
       ).kind,
     ).toBe("conflict");
+  // A send in progress blocks the correction; #858 RESEND-04: an
+  // Unconfirmed one no longer does.
   for (const delivery of ["sending", "unconfirmed"]) {
     const n = await submitted(),
       ni = ready(await invoices.issueCoaching(admin, issueInput(n)));
@@ -578,6 +580,10 @@ it("HOUR08 payment racing void cannot erase received funds; delivery uncertainty
       ni.invoiceId,
       delivery,
     ]);
+    await pool.query(
+      "INSERT INTO simple_invoice_deliveries(invoice_id,operation_id,email) VALUES($1,$2,'invented@example.invalid')",
+      [ni.invoiceId, randomUUID()],
+    );
     expect(
       (
         await invoices.voidInvoice(admin, {
@@ -587,7 +593,7 @@ it("HOUR08 payment racing void cannot erase received funds; delivery uncertainty
           reason: "Correction",
         })
       ).kind,
-    ).toBe("conflict");
+    ).toBe(delivery === "sending" ? "conflict" : "ready");
   }
 });
 it("HOUR09 sample pending submissions never silently become payable, and member expiry does not discard accepted work", async () => {

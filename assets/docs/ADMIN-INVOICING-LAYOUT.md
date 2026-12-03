@@ -120,8 +120,9 @@ Timeline   14 Nov 2026 issued · … sent · … payment CAD x · … voided
   without script it falls back to today's "use your browser's Print" line.
   Print CSS hides the menu, action bar, What's next and timeline.
 - What's next, one line chosen from state: Void → "Voided: reason";
-  not sent and email possible → Send; unconfirmed → "Delivery unconfirmed:
-  check the recipient's inbox before sending again"; sent/simulated with balance → Record
+  not sent and email possible → Send; unconfirmed, or Sending for over 10
+  minutes (#858) → "Delivery unconfirmed: ask the student whether it
+  arrived…", opening **Send again or mark as sent**; sent/simulated with balance → Record
   payment; paid in full → "Paid in full on <date>"; no email address →
   "No email on file; the student sees it under Invoices", plus Record
   payment if a balance is due.
