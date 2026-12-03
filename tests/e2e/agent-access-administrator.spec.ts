@@ -138,7 +138,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
     ).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
 
-    // The agent now lists the eight read tools and reads the Students page.
+    // The agent now lists the twelve read tools and reads the Students page.
     expect(await toolNames(key)).toEqual([
       "admin_list_students",
       "admin_get_student_coaching",
@@ -148,6 +148,10 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
       "admin_get_invoice_pdf",
       "admin_list_roles",
       "admin_list_changes",
+      "admin_list_support_inbox",
+      "admin_list_my_support_requests",
+      "admin_get_support_request",
+      "admin_get_support_assignment_history",
     ]);
     const students = (
       await (await mcp(key, call("admin_list_students"))).json()
@@ -188,7 +192,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         name: /^Allow administrator tools for Invented laptop until/,
       })
       .click();
-    expect(await toolNames(key)).toHaveLength(8);
+    expect(await toolNames(key)).toHaveLength(12);
     await page.goto(`${origin}/admin`);
     await page.getByRole("button", { name: "End administration" }).click();
     await expect(page).toHaveURL(`${origin}/admin`);

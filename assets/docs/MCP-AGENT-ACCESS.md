@@ -26,16 +26,18 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 
 ## Tools
 
-| Tool                  | What it reads                                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------------- |
-| `whoami`              | Your display name, student reference, starting point and goal                                   |
-| `get_billing_details` | The name, company and invoice email printed on your invoices, and whether you have saved them   |
-| `get_coaching_hours`  | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change |
-| `list_invoices`       | Your invoices with totals, balance and state, and your course proposals                         |
-| `get_invoice`         | One invoice: its lines, totals, and recorded payments and refunds                               |
-| `get_invoice_pdf`     | The same PDF the invoice page downloads                                                         |
-| `list_courses`        | Your course enrolment and its lessons                                                           |
-| `export_my_records`   | Download my records, one page at a time                                                         |
+| Tool                    | What it reads                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `whoami`                | Your display name, student reference, starting point and goal                                   |
+| `get_billing_details`   | The name, company and invoice email printed on your invoices, and whether you have saved them   |
+| `get_coaching_hours`    | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change |
+| `list_invoices`         | Your invoices with totals, balance and state, and your course proposals                         |
+| `get_invoice`           | One invoice: its lines, totals, and recorded payments and refunds                               |
+| `get_invoice_pdf`       | The same PDF the invoice page downloads                                                         |
+| `list_courses`          | Your course enrolment and its lessons                                                           |
+| `export_my_records`     | Download my records, one page at a time                                                         |
+| `list_support_requests` | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn  |
+| `get_support_request`   | One of your support requests with its text and the replies from support                         |
 
 Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. A tool for a feature the site hasn't set up says so.
 
@@ -43,18 +45,20 @@ Every tool above is marked read-only, takes no student reference and refuses arg
 
 A key made with **This key can also make changes** ticked also has these tools. Each one does what the named form does, for you only, and is refused where the form would be refused. For any other key these names are unknown tools.
 
-| Tool                     | The form it stands in for           | Calls |
-| ------------------------ | ----------------------------------- | ----- |
-| `save_billing_details`   | My account → Billing details        | 1     |
-| `save_coaching_hours`    | Coaching hours → Save draft         | 1     |
-| `request_invoice`        | Coaching hours → Request invoice    | 2     |
-| `recall_invoice_request` | Coaching hours → Recall request     | 1     |
-| `accept_course_proposal` | Invoices → accept a course proposal | 2     |
-| `cancel_future_billing`  | Invoices → Cancel future billing    | 2     |
-| `enrol_in_course`        | Courses → enrol                     | 2     |
-| `withdraw_from_course`   | My courses → Withdraw               | 2     |
+| Tool                       | The form it stands in for                            | Calls |
+| -------------------------- | ---------------------------------------------------- | ----- |
+| `save_billing_details`     | My account → Billing details                         | 1     |
+| `save_coaching_hours`      | Coaching hours → Save draft                          | 1     |
+| `request_invoice`          | Coaching hours → Request invoice                     | 2     |
+| `recall_invoice_request`   | Coaching hours → Recall request                      | 1     |
+| `accept_course_proposal`   | Invoices → accept a course proposal                  | 2     |
+| `cancel_future_billing`    | Invoices → Cancel future billing                     | 2     |
+| `enrol_in_course`          | Courses → enrol                                      | 2     |
+| `withdraw_from_course`     | My courses → Withdraw                                | 2     |
+| `send_support_request`     | Support → new request                                | 2     |
+| `withdraw_support_request` | Support → Withdraw, which removes the request's text | 2     |
 
-**Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
+**Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course; or the support request's subject and text) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
 
 **The record.** Agent access lists the latest 20 changes your agents made: when, which action, with which key and how it ended (done, refused, or outcome uncertain). The site writes the line before it tries the change, and writes it only while the key still works and can make changes, so a key you revoked a moment ago changes nothing. The record keeps no values the agent sent. Lines older than 90 days are removed, only your newest 5,000 are kept, and the record is deleted with your account.
 
@@ -74,16 +78,20 @@ Allowing lasts only as long as the administrator session in that browser: at mos
 
 An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key, makes the allowance longer or ends it; only the page does.
 
-| Tool                         | The page it reads                                                                 |
-| ---------------------------- | --------------------------------------------------------------------------------- |
-| `admin_list_students`        | Students: one page of 25, with rates, recent hours and hours awaiting review      |
-| `admin_get_student_coaching` | One student's coaching page: hours, rate, saved periods, terms and agreed changes |
-| `admin_list_billing_periods` | Billing periods: the company-wide periods, each open or closed                    |
-| `admin_list_invoices`        | Invoices: 100 a page for everyone or one student, with the page's totals          |
-| `admin_get_invoice`          | One invoice with its payment record                                               |
-| `admin_get_invoice_pdf`      | The PDF the invoice page downloads                                                |
-| `admin_list_roles`           | Roles: who holds Admin and Coach, by name and masked email hint                   |
-| `admin_list_changes`         | Change history, 30 entries a page                                                 |
+| Tool                                   | The page it reads                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `admin_list_students`                  | Students: one page of 25, with rates, recent hours and hours awaiting review                                       |
+| `admin_get_student_coaching`           | One student's coaching page: hours, rate, saved periods, terms and agreed changes                                  |
+| `admin_list_billing_periods`           | Billing periods: the company-wide periods, each open or closed                                                     |
+| `admin_list_invoices`                  | Invoices: 100 a page for everyone or one student, with the page's totals                                           |
+| `admin_get_invoice`                    | One invoice with its payment record                                                                                |
+| `admin_get_invoice_pdf`                | The PDF the invoice page downloads                                                                                 |
+| `admin_list_roles`                     | Roles: who holds Admin and Coach, by name and masked email hint                                                    |
+| `admin_list_changes`                   | Change history, 30 entries a page                                                                                  |
+| `admin_list_support_inbox`             | Support intake inbox: each request's id and dates, no subject or text                                              |
+| `admin_list_my_support_requests`       | The support requests you hold a current grant for                                                                  |
+| `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is |
+| `admin_get_support_assignment_history` | Every grant made for one request                                                                                   |
 
 These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change anything.
 
@@ -120,12 +128,20 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 | `admin_save_coaching_terms`         | Package → save a new terms version                                                                   |
 | `admin_record_agreed_change`        | Package → record an agreed change                                                                    |
 | `admin_issue_terms_invoice`         | Package → one invoice for the current terms version                                                  |
+| `admin_take_support_request`        | Support inbox → Answer this request myself                                                           |
+| `admin_acknowledge_support_request` | Support request → Acknowledge                                                                        |
+| `admin_reply_to_support_request`    | Support request → Reply (the member reads it)                                                        |
+| `admin_add_support_note`            | Support request → internal note (the member never sees it)                                           |
+| `admin_resolve_support_request`     | Support request → Resolve                                                                            |
+| `admin_revoke_support_assignment`   | Assignment history → Revoke                                                                          |
 
 **Every one takes two calls**, as described above for a student's key: the first changes nothing and answers with the invoice, student or role concerned, what would change and a code; the second, with the same arguments and the code, does it.
 
 **Two records.** Each change is written to your own Agent access record and to Change history before it is tried, and only while the allowance, made with changes, is still live. So ending administrator tools, ending administration, signing out, revoking the key or losing the Admin role stops a change that was already previewed. A change that went through then has two lines in Change history: the usual one (payment recorded, invoice voided and so on, with its reason) and one saying you used an agent key, which action and how it ended. A refused one has only the second. A change that had already started when you ended the allowance is finished, not cut off part-way; nothing new starts. A code given before you ended administrator tools is not accepted after you allow the key again. That line doesn't name the key, because Change history is kept after an account is deleted.
 
 **What an agent can't do.** No tool deletes a student, gives or removes the Admin role, enters or ends administration, allows a key or changes what a key may do. Those stay in the browser. An invoice email goes to the invoice's own billing recipient; only an invoice whose delivery is unconfirmed can be sent to another address, as on the page. Recording a payment or refund moves no money.
+
+**The support desk.** A support request is private. As in the browser, an administrator reads one only under a grant for that exact request: the inbox shows no subject or text, `admin_take_support_request` grants you the request until your administrator session ends and returns the `grantId` the other tools need, and without a current grant nothing is read or changed. Taking a request means its text goes to the AI service you use the agent with. The first call of a reply or a note shows the exact text and says who will read it. The inbox, taking, assignment history and revoking exist only where the site has the assignment pages; elsewhere those tools say it isn't set up. Assigning a request to another staff member, coverage review and support-time grants are not tools.
 
 **Issuing invoices.** An issue tool's first call states what would be invoiced: for hours, the hours, rate, subtotal, tax and total; for coaching terms, the version, its dates, price, tax and total, who is billed, and any earlier version with overlapping dates that is already invoiced. An invoice from a draft is not issued if the rate or the hours changed after that first call. Where the site works out the tax, a typed tax is refused; where it doesn't, `taxCents` is required. Issuing never emails the invoice: that is `admin_send_invoice_email`, its own two calls.
 
@@ -148,4 +164,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## Not yet
 
-Support requests, the support desk, notebooks, profile and sign-in settings, and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Notebooks, profile and sign-in settings, sharing settings and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

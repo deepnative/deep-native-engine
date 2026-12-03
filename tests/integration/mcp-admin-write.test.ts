@@ -35,6 +35,8 @@ import {
 import { STAFF_COOKIE } from "../../src/staff-entry-selection.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import { studentAccounts } from "../../src/student-accounts.ts";
+import { supportAssignmentStore } from "../../src/support-assignment.ts";
+import { supportRequestStore } from "../../src/support-requests.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { openStartedPeriods } from "../support/billing-periods.ts";
 import { testPool } from "../support/database.ts";
@@ -55,6 +57,7 @@ const pool = testPool(),
   keys = agentKeyStore(pool, Buffer.alloc(32, 8)),
   changes = agentChangeLog(pool),
   catalog = catalogStore(pool),
+  support = supportRequestStore(pool),
   secret = "mcp-admin-write-integration-test",
   origin = "http://127.0.0.1:3000",
   host = "127.0.0.1:3000",
@@ -88,6 +91,11 @@ const application = app(members, {
     },
   },
   localStaffEntry: true,
+  // #937: the Support pages and, as in a local preview, the assignment pages.
+  supportRequests: support,
+  supportAssignment: supportAssignmentStore(pool, "mcp-support-cursor-secret"),
+  localSupportAssignment: true,
+  privateSupportIntake: true,
   agentKeys: keys,
   agentChanges: changes,
 });
@@ -1493,4 +1501,261 @@ it("MCPCOACH-05 MCPCOACH-06 an agent saves coaching terms, records an agreed cha
       )
     ).rows[0].version,
   ).toBe(1);
+});
+
+// #937 MCPSUP-01..06: support requests through a student's key and the
+// support desk through an administrator's allowed key, on the real stores.
+const says = (answer: Answer) => answer.content[0]!.text!;
+
+it("MCPSUP-01 MCPSUP-02 a student's agent reads their support requests, sends one in two calls and withdraws it; another student's key can't read it", async () => {
+  const m = await member("Invented Student Kai"),
+    other = await member("Invented Student Lea"),
+    reader = await createKey(m.token, "Reader", false),
+    helper = await createKey(m.token, "Helper", true),
+    stranger = await createKey(other.token, "Stranger", true);
+  expect(
+    (await tool(reader.key, "list_support_requests")).structuredContent,
+  ).toEqual({ requests: [], nextCursor: null });
+  // A read-only key has no tool that sends.
+  expect(
+    (
+      await call(reader.key, "send_support_request", {
+        subject: "Invented subject",
+        body: "Invented text",
+      })
+    ).body.error.code,
+  ).toBe(-32602);
+  // The form's limits.
+  expect(
+    (
+      await tool(helper.key, "send_support_request", {
+        subject: "s".repeat(121),
+        body: "Invented text",
+      })
+    ).isError,
+  ).toBe(true);
+  const sent = await twice(helper.key, "send_support_request", {
+    subject: "Invented: cannot open lesson",
+    body: "Invented member request text",
+  });
+  expect(sent.preview).toMatchObject({
+    subject: "Invented: cannot open lesson",
+    statement: expect.stringContaining("private request"),
+  });
+  const requestId = (sent.done.request as { requestId: string }).requestId;
+  const history = await support.ownerHistory(m.token);
+  if (history.kind !== "ready") throw Error("History unread");
+  expect(history.value.items.map((item) => item.requestId)).toEqual([
+    requestId,
+  ]);
+  expect(
+    (await tool(reader.key, "list_support_requests")).structuredContent,
+  ).toMatchObject({
+    requests: [{ requestId, subject: "Invented: cannot open lesson" }],
+  });
+  expect(
+    (await tool(reader.key, "get_support_request", { requestId }))
+      .structuredContent,
+  ).toMatchObject({
+    request: {
+      requestId,
+      body: "Invented member request text",
+      replies: [],
+      withdrawnAt: null,
+    },
+  });
+  // Not theirs: no text, by read or by the withdraw preview.
+  for (const name of ["get_support_request", "withdraw_support_request"]) {
+    const refused = await tool(stranger.key, name, { requestId });
+    expect(says(refused)).toContain("isn't one of your requests");
+    expect(says(refused)).not.toContain("Invented");
+  }
+  const withdrawn = await twice(helper.key, "withdraw_support_request", {
+    requestId,
+  });
+  expect(withdrawn.preview).toMatchObject({
+    subject: "Invented: cannot open lesson",
+    removes: expect.stringContaining("can't be restored"),
+  });
+  const after = (await tool(reader.key, "get_support_request", { requestId }))
+    .structuredContent!.request as Record<string, unknown>;
+  expect(after).toMatchObject({ subject: null, body: null });
+  expect(after.withdrawnAt).not.toBeNull();
+  expect(
+    says(await tool(helper.key, "withdraw_support_request", { requestId })),
+  ).toContain("already withdrawn");
+  // The student's Agent access record names both changes.
+  expect(await own(helper.id)).toEqual([
+    "send_support_request:changed",
+    "withdraw_support_request:changed",
+  ]);
+});
+
+it("MCPSUP-03 MCPSUP-04 an administrator's agent reads the inbox, takes a request, notes, acknowledges, replies and resolves; the member reads the reply and never the note", async () => {
+  const { credential, key } = await agent("Invented Owner Moe"),
+    m = await member("Invented Student Nia");
+  const created = await support.create(m.token, {
+    idempotencyKey: randomUUID(),
+    subject: "Invented: cannot open lesson",
+    body: "Invented member request text",
+  });
+  if (!("receipt" in created)) throw Error("Request not created");
+  const requestId = created.receipt.requestId;
+  // The inbox names the request and nothing of what it says.
+  const inbox = await tool(key, "admin_list_support_inbox");
+  expect(
+    (inbox.structuredContent!.requests as { requestId: string }[]).map(
+      (item) => item.requestId,
+    ),
+  ).toContain(requestId);
+  expect(says(inbox)).not.toContain("Invented");
+  // Not taken yet: nothing to read, and no grant to guess.
+  expect(
+    (await tool(key, "admin_list_my_support_requests")).structuredContent,
+  ).toEqual({ requests: [], nextCursor: null });
+  const guess = await tool(key, "admin_get_support_request", {
+    requestId,
+    grantId: randomUUID(),
+  });
+  expect(says(guess)).toContain("no current grant");
+  expect(says(guess)).not.toContain("Invented");
+  const taken = await twice(key, "admin_take_support_request", { requestId });
+  const scope = { requestId, grantId: taken.done.grantId as string };
+  expect(
+    (await tool(key, "admin_list_my_support_requests")).structuredContent,
+  ).toMatchObject({
+    requests: [
+      {
+        ...scope,
+        subject: "Invented: cannot open lesson",
+        allowedActions: expect.arrayContaining(["acknowledge", "reply"]),
+      },
+    ],
+  });
+  expect(
+    (await tool(key, "admin_get_support_request", scope)).structuredContent,
+  ).toMatchObject({
+    request: { body: "Invented member request text", messages: [] },
+  });
+  expect(
+    (
+      await twice(key, "admin_add_support_note", {
+        ...scope,
+        body: "Invented internal note",
+      })
+    ).preview,
+  ).toMatchObject({
+    subject: "Invented: cannot open lesson",
+    effect: expect.stringContaining("Only staff"),
+  });
+  await twice(key, "admin_acknowledge_support_request", scope);
+  // Acknowledged once: the page no longer offers it, nor does the tool.
+  expect(
+    says(await tool(key, "admin_acknowledge_support_request", scope)),
+  ).toContain("isn't offered");
+  await twice(key, "admin_reply_to_support_request", {
+    ...scope,
+    body: "Invented reply",
+  });
+  const seen = await support.memberDetail(m.token, requestId);
+  if (seen.kind !== "ready") throw Error("Member detail unread");
+  expect(seen.value.acknowledgedAt).not.toBeNull();
+  expect(seen.value.replies.items.map((reply) => reply.body)).toEqual([
+    "Invented reply",
+  ]);
+  expect(
+    (
+      (await tool(key, "admin_get_support_request", scope)).structuredContent!
+        .request as { messages: { kind: string }[] }
+    ).messages.map((message) => message.kind),
+  ).toEqual(expect.arrayContaining(["internal-note", "reply"]));
+  await twice(key, "admin_resolve_support_request", scope);
+  const resolved = await support.memberDetail(m.token, requestId);
+  if (resolved.kind !== "ready") throw Error("Member detail unread");
+  expect(resolved.value.resolvedAt).not.toBeNull();
+  // Resolved: no more replies.
+  expect(
+    (
+      await tool(key, "admin_reply_to_support_request", {
+        ...scope,
+        body: "Too late",
+      })
+    ).isError,
+  ).toBe(true);
+  expect((await listed(credential)).slice(-5)).toEqual([
+    "admin_take_support_request:changed",
+    "admin_add_support_note:changed",
+    "admin_acknowledge_support_request:changed",
+    "admin_reply_to_support_request:changed",
+    "admin_resolve_support_request:changed",
+  ]);
+});
+
+it("MCPSUP-05 MCPSUP-06 a revoked grant, an allowance without changes and an ended allowance each stop the agent", async () => {
+  const { owner, credential, key, id } = await agent("Invented Owner Oda"),
+    m = await member("Invented Student Pia");
+  const created = await support.create(m.token, {
+    idempotencyKey: randomUUID(),
+    subject: "Invented: second request",
+    body: "Invented second text",
+  });
+  if (!("receipt" in created)) throw Error("Request not created");
+  const requestId = created.receipt.requestId;
+  const taken = await twice(key, "admin_take_support_request", { requestId });
+  const scope = { requestId, grantId: taken.done.grantId as string };
+  expect(
+    (await tool(key, "admin_get_support_assignment_history", { requestId }))
+      .structuredContent,
+  ).toMatchObject({
+    requestId,
+    grants: [{ grantId: scope.grantId, role: "platform_admin" }],
+  });
+  // A preview made under the grant is useless once the grant is revoked.
+  const preview = await tool(key, "admin_reply_to_support_request", {
+    ...scope,
+    body: "Invented reply",
+  });
+  const revoked = await twice(key, "admin_revoke_support_assignment", scope);
+  expect(revoked.preview).toMatchObject({ state: "current" });
+  const late = await tool(key, "admin_reply_to_support_request", {
+    ...scope,
+    body: "Invented reply",
+    confirmationCode: preview.structuredContent!.confirmationCode,
+  });
+  expect(says(late)).toContain("no current grant");
+  expect(says(await tool(key, "admin_get_support_request", scope))).toContain(
+    "no current grant",
+  );
+  const seen = await support.memberDetail(m.token, requestId);
+  if (seen.kind !== "ready") throw Error("Member detail unread");
+  expect(seen.value.replies.items).toEqual([]);
+  expect(
+    says(await tool(key, "admin_revoke_support_assignment", scope)),
+  ).toContain("already revoked");
+  // MCPSUP-06: allowed again without the box, the desk is read and no more.
+  expect((await allow(owner, credential, id)).status).toBe(303);
+  expect((await tool(key, "admin_list_support_inbox")).isError).toBeUndefined();
+  expect(
+    (await call(key, "admin_take_support_request", { requestId })).body.error
+      .code,
+  ).toBe(-32602);
+  // Administration ended: no desk tool is left, and nothing was taken.
+  expect((await entry.end(owner.token)).kind).toBe("ready");
+  expect((await call(key, "admin_list_support_inbox")).body.error.code).toBe(
+    -32602,
+  );
+  expect(
+    (
+      await pool.query(
+        "SELECT count(*)::int n FROM support_request_grants WHERE request_id=$1",
+        [requestId],
+      )
+    ).rows[0].n,
+  ).toBe(1);
+  // A student's own key still reads their own request.
+  const mine = await createKey(m.token, "Reader", false);
+  expect(
+    (await tool(mine.key, "get_support_request", { requestId }))
+      .structuredContent,
+  ).toMatchObject({ request: { body: "Invented second text" } });
 });

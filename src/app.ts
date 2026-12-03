@@ -703,6 +703,18 @@ export function app(
   if (options.testProviderEvents)
     mountTestProviderEvents(app, options.testProviderEvents);
   // #916: before cookies and the form checks; it reads only its own key.
+  // #937: the Support pages' stores, as those pages are mounted: requests
+  // always, assignment only where the browser has its pages.
+  const agentSupport = {
+    requests: options.supportRequests,
+    assignment:
+      options.localSupportAssignment &&
+      options.localStaffEntry &&
+      options.mode !== "live"
+        ? options.supportAssignment
+        : undefined,
+    privateIntake: options.privateSupportIntake,
+  };
   if (options.agentKeys)
     mountMcp(app, {
       keys: options.agentKeys,
@@ -719,14 +731,17 @@ export function app(
         agreedChanges: options.agreedChanges,
         programs: options.programs,
         memberExport,
+        support: agentSupport,
         // #929: called only for a key its owner made able to make changes.
         changes: {
+          support: agentSupport,
           billingProfiles: options.billingProfiles,
           invoices: options.simpleInvoices,
           programs: options.programs,
         },
         // #932: called only while a key's allowance includes changes.
         adminChanges: {
+          support: agentSupport,
           invoices: options.simpleInvoices,
           studentAccounts: options.studentAccounts,
           roles: options.roleAdmin,
@@ -737,6 +752,7 @@ export function app(
         },
         // #920: read only by a key its owner allowed from administration.
         admin: {
+          support: agentSupport,
           administration: options.administratorEntry,
           invoices: options.simpleInvoices,
           coachingTerms: options.coachingTerms,

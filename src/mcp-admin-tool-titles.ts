@@ -31,4 +31,10 @@ export const ADMIN_CHANGE_TITLES: Record<string, string> = {
   admin_save_coaching_terms: "Save coaching terms",
   admin_record_agreed_change: "Record an agreed change",
   admin_issue_terms_invoice: "Issue the coaching terms invoice",
+  admin_take_support_request: "Answer a support request myself",
+  admin_acknowledge_support_request: "Acknowledge a support request",
+  admin_reply_to_support_request: "Reply to a support request",
+  admin_add_support_note: "Add an internal support note",
+  admin_resolve_support_request: "Resolve a support request",
+  admin_revoke_support_assignment: "Revoke a support assignment",
 };

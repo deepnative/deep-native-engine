@@ -4,6 +4,10 @@ import type { BillingProfileStore } from "./billing-profile.ts";
 import { coachingSubtotal } from "./coaching-values.ts";
 import type { Confirmations } from "./mcp-confirmations.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
+import {
+  studentSupportWrites,
+  type SupportStores,
+} from "./mcp-support-tools.ts";
 import { data, exactly, refused } from "./mcp-tools.ts";
 import { publicProgramReceipt, type ProgramStore } from "./program-values.ts";
 import type { SimpleInvoiceStore } from "./simple-invoice-store.ts";
@@ -32,6 +36,8 @@ export interface ChangeStores {
     | "cancel"
   >;
   programs?: Pick<ProgramStore, "overview" | "mine" | "enroll" | "withdraw">;
+  /** #937: the Support pages' stores. */
+  support?: SupportStores;
 }
 /** One request's key, the record of changes and the codes held for keys. */
 export interface ChangeContext {
@@ -644,6 +650,8 @@ const TOOLS: WriteTool<unknown>[] = [
       };
     },
   }),
+  // #937: send or withdraw a support request.
+  ...studentSupportWrites({ refused, CODE, TWO_CALLS, changing }),
 ];
 
 export const WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -745,7 +753,7 @@ export function withChanges(
   return {
     info: student.info,
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses and saved records. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, and enrol in or withdraw from the course. Requesting an invoice, accepting, cancelling, enrolling and withdrawing take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests and saved records. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, and send or withdraw a support request. Requesting an invoice, accepting, cancelling, enrolling, withdrawing, and sending or withdrawing a support request take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
     tools: [
       ...student.tools,
       ...TOOLS.map(
