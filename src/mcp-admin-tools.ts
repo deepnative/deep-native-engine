@@ -38,7 +38,7 @@ export interface AdminMcpStores {
   administration?: Pick<AdministratorEntry, "console">;
   invoices?: Pick<
     SimpleInvoiceStore,
-    "adminOverview" | "invoice" | "coachingOverview"
+    "adminOverview" | "invoice" | "coachingOverview" | "billingPeriods"
   >;
   coachingTerms?: Pick<CoachingTermsStore, "forStudent">;
   agreedChanges?: Pick<CoachingAgreedChangesStore, "forStudent">;
@@ -194,11 +194,37 @@ const TOOLS: AdminTool[] = [
       return data({
         studentReference: result.value.ownerId,
         displayName: result.value.displayName,
+        // #935: the student's own periods, each open or closed; null on the
+        // company-wide periods, which admin_list_billing_periods lists.
+        ownPeriods: result.value.ownPeriods,
         ...coachingView(
           result.value,
           await stores.coachingTerms?.forStudent(token, student),
           await stores.agreedChanges?.forStudent(token, student),
         ),
+      });
+    },
+  },
+  {
+    name: "admin_list_billing_periods",
+    title: "Billing periods",
+    description:
+      "Administrator: the Billing periods page. The company-wide two-week periods, coming and started, each open or closed for students. A student with their own billing period has theirs under `ownPeriods` on admin_get_student_coaching.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(stores, token, args) {
+      if (!exactly(args, {})) return refused("invalid");
+      if (!stores.invoices) return refused("not-set-up");
+      const result = await stores.invoices.billingPeriods(token);
+      if (result.kind !== "ready") return refusal(result.kind);
+      return data({
+        today: result.value.date,
+        currentPeriod: result.value.current,
+        periods: result.value.periods,
       });
     },
   },

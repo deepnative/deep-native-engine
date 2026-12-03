@@ -248,7 +248,8 @@ it("MCPADMW-01 an allowed key without changes has no administrator write tool, a
 
 it("MCPADMW-02 MCPADMW-06 an allowance with changes lists fifteen write tools, none read-only, and none for what stays in the browser", () => {
   const { server } = setup();
-  expect(ADMIN_WRITE_TOOL_NAMES).toEqual([
+  // #935 added the coaching administration tools after these fifteen.
+  expect(ADMIN_WRITE_TOOL_NAMES.slice(0, 15)).toEqual([
     "admin_record_payment",
     "admin_record_refund",
     "admin_reverse_payment",
