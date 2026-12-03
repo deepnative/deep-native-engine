@@ -1221,6 +1221,14 @@ it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows t
   expect(said("invoice_email_simulated", invoice)).toBe(
     `Ada simulated emailing sample invoice ${link} of CAD 120.00 to Bo; no email went out.`,
   );
+  // #922 ADMINNAME-01: the previous name, then the current one.
+  const student = { ...billing, source: "student" as const, amountCents: null };
+  expect(changeText({ ...student, action: "renamed", reason: "wk.<ch>" })).toBe(
+    "Ada renamed “wk.&lt;ch&gt;” to Bo.",
+  );
+  expect(changeText({ ...student, action: "renamed", reason: null })).toBe(
+    "Ada renamed a student with no name set to Bo.",
+  );
   // #858 RESEND-02, #921 ADMINBILL-01: the fields changed, never the address.
   expect(said("invoice_marked_sent", invoice)).toBe(
     `Ada marked invoice ${link} of CAD 120.00 for Bo as sent; the student confirmed they received it.`,

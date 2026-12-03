@@ -926,6 +926,9 @@ export function mountCoachingRoutes(
       // #904 ITEM-02/04: the words that start this student's invoice lines.
       if (admin)
         side += `<section class="portal-card" aria-labelledby="billing-item"><h2 id="billing-item">Billing item</h2><p>Each new coaching invoice line for this student reads <strong>${escape(v.billingItem.item)} · </strong>then the dates and hours. Issued invoices keep their line.</p>${open ? `<form method="post" action="${base}/billing-item">${hidden("csrf", anti)}${hidden("operationId", randomUUID())}${hidden("revision", v.billingItem.revision)}<label>Billing item<input name="item" maxlength="100" value="${escape(v.billingItem.item)}" required></label><button>Save billing item</button></form>` : ""}</section>`;
+      // #922 ADMINNAME-01: the student's display name, as on their profile.
+      if (admin && options.studentAccounts)
+        side += `<section class="portal-card" aria-labelledby="display-name"><h2 id="display-name">Display name</h2><p>Shown to administrators, coaches and in lists. The student can still change it on My account. Issued invoices keep the name they were issued with.</p><form method="post" action="${base}/display-name">${hidden("csrf", anti)}<label>Display name<input name="display_name" maxlength="80" autocomplete="off" value="${escape(v.displayName ?? "")}" required></label><button>Save display name</button></form></section>`;
       // #921 ADMINBILL-01/02: the student's billing details, edited here as
       // the student would on My account. Issued invoices keep theirs.
       if (admin) {
@@ -1301,6 +1304,30 @@ export function mountCoachingRoutes(
     return r.kind === "ready"
       ? res.redirect(303, `${adminPath}/${ownerId}#billing-details`)
       : failure(res, r.kind, true, req.body.operationId, refused);
+  });
+  // #922 ADMINNAME-01..03: an administrator renames a student.
+  app.post(`${adminPath}/:ownerId/display-name`, async (req, res) => {
+    if (!valid(req, res, ["display_name"])) return;
+    const accounts = options.studentAccounts;
+    if (!accounts) return failure(res, "unavailable", true);
+    const ownerId = (req.params as Record<string, string>).ownerId!;
+    const r = await accounts.rename(token(res), {
+      ownerId,
+      displayName: req.body.display_name,
+    });
+    if (r.kind === "ready")
+      return res.redirect(303, `${adminPath}/${ownerId}#display-name`);
+    if (r.kind === "not-found")
+      return res
+        .status(404)
+        .send(studentGonePage(adminMenuFor(res, "students")));
+    return failure(
+      res,
+      r.kind,
+      true,
+      undefined,
+      "The display name was not saved. Enter 1 to 80 characters without control characters.",
+    );
   });
   // #881 ARCH881-01/03, DEL881-01/02, GUARD881-01: archive, unarchive and
   // delete a student. Refusals say why and change nothing.

@@ -314,8 +314,17 @@ export function changeText(entry: ChangeEntry) {
     "student:archived": `archived ${person}`,
     "student:unarchived": `unarchived ${person}`,
     "student:deleted": "deleted a student account",
+    // #922 ADMINNAME-01: the previous name is kept in the reason column.
+    "student:renamed": `renamed ${entry.reason ? `“${escape(entry.reason)}”` : "a student with no name set"} to ${person}`,
   };
-  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.${entry.reason && !["billing_item_set", "billing_details_set"].includes(entry.action) ? ` Reason: ${escape(entry.reason)}` : ""}`;
+  return `${who} ${change[`${entry.source}:${entry.action}`] ?? "made a change"}.${
+    entry.reason &&
+    !["billing_item_set", "billing_details_set", "renamed"].includes(
+      entry.action,
+    )
+      ? ` Reason: ${escape(entry.reason)}`
+      : ""
+  }`;
 }
 
 const when = (at: Date) =>
@@ -340,5 +349,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving and deleting students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, billing items and students' billing details, opening and closing billing periods, entering, changing and returning hours, issuing, emailing, marking as sent and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, and an administrator allowing one of their agent keys to use administrator tools or ending that.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving, deleting and renaming students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, billing items and students' billing details, opening and closing billing periods, entering, changing and returning hours, issuing, emailing, marking as sent and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, and an administrator allowing one of their agent keys to use administrator tools or ending that.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

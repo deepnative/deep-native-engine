@@ -3198,6 +3198,15 @@
       "expected": "Only 1-14 Nov is offered at first; after opening, 15-28 Nov is offered and saves; after closing it is no longer offered and the student sees its hours read only with no hours form; the administrator's page says it is closed and the invoice still issues; Change history lists the open and the close; the voided invoice is not counted or listed under All or Unpaid and is under Void, and its page and PDF still open; no sideways scroll",
       "issues": [923, 924],
       "critical": false
+    },
+    {
+      "id": "L367",
+      "actor": "Current platform administrator and a student",
+      "preconditions": "Isolated sample invoice mode, one invented student registered through the ordinary start form; desktop/mobile Chromium",
+      "steps": "#922 ADMINNAME-01/02: the administrator opens the student's page, tries to save an empty display name, saves a new one, opens Students and Change history; the student opens My account",
+      "expected": "An empty name can't be submitted and nothing changes; the new name heads the student's page and shows in the Students list and on the student's My account; Change history says who renamed the student from which name; no sideways scroll",
+      "issues": [922],
+      "critical": false
     }
   ],
   "fullMvp": [
