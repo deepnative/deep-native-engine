@@ -92,6 +92,8 @@ export type AgentKeyOpened =
       canChange: boolean;
       /** #932: whether the live allowance includes administrator changes. */
       administratorChanges?: boolean;
+      /** #932: which allowance this is; allowing again starts another. */
+      administratorSince?: string;
     }
   | { kind: "denied" | "unavailable" };
 export interface AgentKeys {
@@ -203,7 +205,8 @@ const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
  WHERE k.key_hash=$1 AND ${WORKING_KEY}
  RETURNING k.id,p.token_hash AS account,k.can_change AS "canChange",
    (SELECT s.token_hash ${LIVE_ALLOWANCE("p.id")}) AS administrator,
-   (SELECT g.can_change ${LIVE_ALLOWANCE("p.id")}) AS "administratorChanges"`;
+   (SELECT g.can_change ${LIVE_ALLOWANCE("p.id")}) AS "administratorChanges",
+   (SELECT g.allowed_at ${LIVE_ALLOWANCE("p.id")}) AS "administratorSince"`;
 // #920: the administrator session this browser holds for this member. The
 // same fence every administrator page reads decides whether it still counts.
 const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expires_at) AS until
@@ -418,6 +421,7 @@ export function agentKeyStore(
             administrator?: string | null;
             canChange?: boolean;
             administratorChanges?: boolean | null;
+            administratorSince?: Date | null;
           }>(OPEN, [keyHash])
         ).rows[0];
         if (!row) {
@@ -447,6 +451,7 @@ export function agentKeyStore(
           // #932: both the key and this allowance must say so.
           administratorChanges:
             row.canChange === true && row.administratorChanges === true,
+          administratorSince: String(row.administratorSince?.valueOf()),
         };
       } catch {
         forget(browser);

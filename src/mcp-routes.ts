@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import express, { type ErrorRequestHandler, type Express } from "express";
 import type { AgentChanges } from "./agent-changes.ts";
 import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
-import { confirmations } from "./mcp-confirmations.ts";
+import { confirmations, type Confirmations } from "./mcp-confirmations.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
 import { agentServer } from "./mcp-admin-tools.ts";
 import { ADMIN_CHANGES_ENDED } from "./mcp-admin-write-tools.ts";
@@ -22,6 +22,19 @@ const ADDRESSES = 10_000;
 const GOOD_MS = 10 * 60_000;
 
 /** A fixed one-minute window per key, kept in this process. */
+/** The same codes, held apart for one allowance of administrator tools. */
+const within = (held: Confirmations, allowance: string): Confirmations => {
+  const owner = (keyId: string) => `${keyId}@${allowance}`;
+  return {
+    issue: (keyId, tool, args, bound) =>
+      held.issue(owner(keyId), tool, args, bound),
+    holds: (keyId, tool, args, code) =>
+      held.holds(owner(keyId), tool, args, code),
+    redeem: (keyId, tool, args, code) =>
+      held.redeem(owner(keyId), tool, args, code),
+  };
+};
+
 export function callLimiter(limit: number, now: () => number = Date.now) {
   const windows = new Map<string, { started: number; calls: number }>();
   /** Seconds to wait, or 0 when this call is admitted. */
@@ -170,6 +183,7 @@ export function mountMcp(
     res.locals.mcpChanges = opened.canChange ? opened.keyId : undefined;
     // #932: and administrator write tools only while its allowance says so.
     res.locals.mcpAdministratorChanges = opened.administratorChanges;
+    res.locals.mcpAdministratorSince = opened.administratorSince;
     next();
   });
   app.post(MCP_PATH, express.raw({ type: () => true, limit: MCP_BODY_LIMIT }));
@@ -219,7 +233,12 @@ export function mountMcp(
                   beginAdministrator: changes.beginAdministrator,
                   finish: changes.finish,
                 },
-                confirmations: held,
+                // A code belongs to the allowance it was given under: ending
+                // administrator tools and allowing again starts afresh.
+                confirmations: within(
+                  held,
+                  res.locals.mcpAdministratorSince as string,
+                ),
                 slowed: slowedChange,
                 denied: ADMIN_CHANGES_ENDED,
               },

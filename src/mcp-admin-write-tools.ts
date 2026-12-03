@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { AccountRoleAdmin } from "./account-role-admin.ts";
 import type { McpServer, ToolResult } from "./mcp-protocol.ts";
 import { exactly, refused } from "./mcp-tools.ts";
@@ -78,12 +78,15 @@ export const ADMIN_CHANGES_ENDED =
 const GONE =
   "Nothing was changed. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
 
+// Known only to this running server, so a reference can't be worked out
+// from a guessed address. References last until the server restarts.
+const HOLDER_SECRET = randomBytes(32);
 /**
- * The reference admin_list_roles gives for one role holder. It is made from
- * the stored fingerprint of their email and can't be turned back into it.
+ * The reference admin_list_roles gives for one role holder. It is keyed, so
+ * it neither turns back into their email nor confirms a guess at it.
  */
 export const holderReference = (emailHash: string) =>
-  createHash("sha256")
+  createHmac("sha256", HOLDER_SECRET)
     .update(`role-holder:${emailHash}`)
     .digest("hex")
     .slice(0, 32);
@@ -174,7 +177,11 @@ const accountOutcome = (
   result.kind === "ready"
     ? {
         kind: "ready",
-        value: { studentReference: ownerId, archived },
+        value: {
+          studentReference: ownerId,
+          archived,
+          changed: result.value.changed,
+        },
       }
     : result.kind === "refused"
       ? {
@@ -1031,15 +1038,14 @@ const TOOLS: Tool<unknown>[] = [
     async prepare(stores, token, args) {
       if (typeof args.email !== "string") return refused("invalid");
       if (!stores.roles) return refused("not-set-up");
-      // The Roles page's own check: the exact address and who verified it.
+      // The Roles page's own check of the address. Who signed up with it is
+      // left out, as the page leaves it out when giving Coach.
       const found = await stores.roles.lookup(token, args.email);
       if (found.kind !== "ready") return unread(found.kind);
       return {
         summary: {
           giveRole: "Coach",
           email: found.value.email,
-          signedUpWithThisEmail: found.value.people,
-          pending: found.value.people.length === 0,
         },
         bound: { email: found.value.email },
       };

@@ -1127,8 +1127,6 @@ it("MCPADMW-03 MCPADMW-06 the Coach role is given and removed as the Roles page 
   expect(given.preview).toEqual({
     giveRole: "Coach",
     email: "coach@example.invalid",
-    signedUpWithThisEmail: [],
-    pending: true,
   });
   expect(fakes.roles.lookup).toHaveBeenCalledWith(
     adminToken,

@@ -21,7 +21,10 @@ import {
 } from "../../src/mcp-admin-write-tools.ts";
 import { MCP_TOOL_NAMES } from "../../src/mcp-tools.ts";
 import { WRITE_TOOL_NAMES } from "../../src/mcp-write-tools.ts";
-import { memberEmailAccess } from "../../src/member-email-access.ts";
+import {
+  memberEmailAccess,
+  signOutMember,
+} from "../../src/member-email-access.ts";
 import { memberExportStore } from "../../src/member-export.ts";
 import { programEnrollmentStore } from "../../src/program-enrollments.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
@@ -663,6 +666,70 @@ it("MCPADMW-04 MCPADMW-05 a code works once for the same call, and ending the al
   );
 });
 
+it("MCPADMW-05 the session running out, losing the Admin role, revoking the key and signing out each stop a change that was already previewed", async () => {
+  const endings: [
+    string,
+    (a: Awaited<ReturnType<typeof agent>>) => Promise<unknown>,
+    boolean,
+  ][] = [
+    [
+      "Uma",
+      (a) =>
+        pool.query(
+          "UPDATE administrator_sessions SET created_at=clock_timestamp()-INTERVAL '9 hours',expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE member_id=$1 AND revoked_at IS NULL",
+          [a.owner.id],
+        ),
+      true,
+    ],
+    [
+      // The session rows are still live; the store's own check refuses.
+      "Val",
+      (a) =>
+        pool.query(
+          "DELETE FROM account_roles WHERE email_hash=$1 AND role='admin'",
+          [a.owner.emailHash],
+        ),
+      false,
+    ],
+    [
+      "Wim",
+      (a) => form(`/account/agent-keys/${a.id}/revoke`, a.owner.token),
+      true,
+    ],
+    ["Xia", (a) => signOutMember(pool, a.owner.token, true), true],
+  ];
+  for (const [name, end, unrecorded] of endings) {
+    const a = await agent(`Invented Owner ${name}`),
+      student = await member(`Invented Student ${name}`),
+      args = { studentReference: student.id, displayName: "Invented Renamed" };
+    const preview = await tool(a.key, "admin_rename_student", args);
+    expect(preview.structuredContent).toMatchObject({ changed: false });
+    await end(a);
+    const answered = await call(a.key, "admin_rename_student", {
+      ...args,
+      confirmationCode: preview.structuredContent!.confirmationCode,
+    });
+    // Unauthorized, an unknown tool, or a refusal: never a change.
+    expect(
+      answered.status === 401 ||
+        answered.body.error?.code === -32602 ||
+        answered.body.result?.isError === true,
+      name,
+    ).toBe(true);
+    expect(
+      (
+        await pool.query("SELECT display_name FROM learners WHERE id=$1", [
+          student.id,
+        ])
+      ).rows[0].display_name,
+    ).toBe(`Invented Student ${name}`);
+    if (unrecorded)
+      expect(
+        await changes.beginAdministrator(a.id, "admin_rename_student"),
+      ).toEqual({ kind: "denied" });
+  }
+});
+
 it("MCPADMW-03 an invoice email is sent once to the billing recipient, sent again only to a named address, and marked as sent when unconfirmed", async () => {
   const { credential, key } = await agent("Invented Owner Rae"),
     first = await invoicedStudent(credential, "Invented Student Wren"),
@@ -872,7 +939,6 @@ it("MCPADMW-03 MCPADMW-06 a student is archived, unarchived and renamed, and the
   expect(given.preview).toMatchObject({
     giveRole: "Coach",
     email: address,
-    pending: true,
   });
   const roles = async () =>
     (

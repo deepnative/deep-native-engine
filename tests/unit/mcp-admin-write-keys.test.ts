@@ -149,8 +149,18 @@ it("MCPADMW-02 allowing with changes is stored and recorded only for a key that 
   expect(query.mock.calls.at(-1)![1]).toEqual([cookieHash(key)]);
   // The allowance's own setting, read under the same fence as the session.
   expect(sql).toContain("SELECT g.can_change FROM agent_key_administration g");
-  expect(sql.match(/authorized_staff_profiles/g)).toHaveLength(2);
-  expect(sql.match(/g\.ended_at IS NULL/g)).toHaveLength(2);
+  expect(sql).toContain("SELECT g.allowed_at FROM agent_key_administration g");
+  expect(sql.match(/authorized_staff_profiles/g)).toHaveLength(3);
+  expect(sql.match(/g\.ended_at IS NULL/g)).toHaveLength(3);
+  // Which allowance it is: allowing again starts another.
+  expect(
+    await open({
+      canChange: true,
+      administrator: live,
+      administratorChanges: true,
+      administratorSince: new Date(1234),
+    }),
+  ).toMatchObject({ administratorSince: "1234" });
 });
 
 it("MCPADMW-05 an administrator change is recorded first in both records, only under a live allowance with changes, and its outcome once", async () => {
@@ -407,6 +417,33 @@ it("MCPADMW-01 MCPADMW-05 the endpoint gives administrator write tools only unde
   // The store said the session is over: said in the administrator's words.
   expect(second.content[0].text).toBe(ADMIN_CHANGES_ENDED);
   expect(finish).toHaveBeenCalledWith("admin-row", "refused");
+
+  // A code belongs to the allowance it was given under: after End and
+  // Allow again, the same key's earlier code is not accepted.
+  const recorded = beginAdministrator.mock.calls.length;
+  opened = { ...opened, administratorSince: "1" };
+  const earlier = (await rpc("tools/call", mark)).body.result;
+  opened = { ...opened, administratorSince: "2" };
+  const later = (
+    await rpc("tools/call", {
+      ...mark,
+      arguments: {
+        invoiceId,
+        confirmationCode: earlier.structuredContent.confirmationCode,
+      },
+    })
+  ).body.result;
+  expect(later.isError).toBe(true);
+  expect(beginAdministrator).toHaveBeenCalledTimes(recorded);
+  // An allowance that says changes, for a key that can't make any: none.
+  opened = {
+    canChange: false,
+    administratorToken: staff,
+    administratorChanges: true,
+  };
+  expect(await names(rpc)).toEqual([...MCP_TOOL_NAMES, ...ADMIN_TOOL_NAMES]);
+  expect((await rpc("tools/call", mark)).body.error.code).toBe(-32602);
+  opened = { ...opened, canChange: true };
 
   // A site with no record of changes, or no stores for them, changes nothing.
   expect(await names(await serve())).toEqual([
