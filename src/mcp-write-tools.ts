@@ -40,9 +40,11 @@ export interface ChangeContext {
   confirmations: Confirmations;
   /** Seconds this key must wait before another change, or 0. */
   slowed?: (keyId: string) => number;
+  /** #932: what a key that may no longer change this is told. */
+  denied?: string;
 }
 
-const says = (text: string): ToolResult => ({
+export const says = (text: string): ToolResult => ({
   isError: true,
   content: [{ type: "text", text }],
 });
@@ -71,36 +73,42 @@ const REQUEST_NEEDS =
 const STALE_RECIPIENT =
   "Nothing was requested: these hours were saved before your billing details were last changed. Save the hours again with save_coaching_hours, so the request goes to your current billing details, then request the invoice.";
 
-type Outcome =
-  { kind: "ready"; value: Record<string, unknown> } | { kind: string };
-type Prepared<B> = ToolResult | { summary: Record<string, unknown>; bound: B };
-interface WriteTool<B> extends ToolDescription {
+export type Outcome =
+  | { kind: "ready"; value: Record<string, unknown> }
+  /** #932: a refusal the store explained; nothing changed. */
+  | { kind: "explained"; text: string }
+  | { kind: string };
+export type Prepared<B> =
+  ToolResult | { summary: Record<string, unknown>; bound: B };
+export interface WriteTool<B, S = ChangeStores> extends ToolDescription {
   twoStep: boolean;
   types: Record<string, "string" | "integer">;
+  /** #932: checks arguments `types` can't describe, such as a list. */
+  accepts?(args: Record<string, unknown>): boolean;
   /** Reads what the form shows and changes nothing. */
   prepare(
-    stores: ChangeStores,
+    stores: S,
     token: string,
     args: Record<string, unknown>,
   ): Promise<Prepared<B>>;
   /** The form's own store call, with what `prepare` read. */
-  apply(stores: ChangeStores, token: string, bound: B): Promise<Outcome>;
+  apply(stores: S, token: string, bound: B): Promise<Outcome>;
 }
 
-const changing = (destructive: boolean) => ({
+export const changing = (destructive: boolean) => ({
   readOnlyHint: false,
   destructiveHint: destructive,
   idempotentHint: false,
   openWorldHint: false,
 });
-const CODE = {
+export const CODE = {
   confirmationCode: {
     type: "string",
     description:
       "Leave out on the first call. The first call changes nothing and returns this code with what would change; send it back with the same arguments to go ahead.",
   },
 };
-const TWO_CALLS =
+export const TWO_CALLS =
   "Takes two calls: the first changes nothing and returns what would change and a confirmationCode; show that to the person, then call again with the same arguments and the code.";
 const PERIOD = {
   type: "string",
@@ -659,7 +667,7 @@ async function change(
   if (begun.kind !== "ready")
     return says(
       begun.kind === "denied"
-        ? NOT_CHANGED.denied
+        ? (context.denied ?? NOT_CHANGED.denied)
         : "Nothing was changed: the change could not be recorded. Try again shortly.",
     );
   let result: Outcome;
@@ -677,14 +685,17 @@ async function change(
         : "refused",
   );
   if ("value" in result) return data({ changed: true, ...result.value });
+  if ("text" in result) return says(result.text);
+  if (result.kind === "denied")
+    return says(context.denied ?? NOT_CHANGED.denied);
   return says(
     NOT_CHANGED[result.kind as keyof typeof NOT_CHANGED] ?? NOT_CHANGED.invalid,
   );
 }
 
-async function run(
-  item: WriteTool<unknown>,
-  stores: ChangeStores,
+export async function run<S>(
+  item: WriteTool<unknown, S>,
+  stores: S,
   token: string,
   args: Record<string, unknown>,
   context: ChangeContext,
@@ -701,7 +712,8 @@ async function run(
       return held ? item.apply(stores, token, held.bound) : { kind: "code" };
     });
   }
-  if (!exactly(args, item.types)) return refused("invalid");
+  if (item.accepts ? !item.accepts(args) : !exactly(args, item.types))
+    return refused("invalid");
   const prepared = await item.prepare(stores, token, args);
   if (!("bound" in prepared)) return prepared;
   if (!item.twoStep)

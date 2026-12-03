@@ -1,6 +1,6 @@
 # Agent access (MCP)
 
-A student can let an AI agent they run, such as Claude or Codex, read their own account through the [Model Context Protocol](https://modelcontextprotocol.io), and, if they choose, change it: billing details, coaching hours, invoice requests, course proposals and course enrolment. An administrator can also let their own agent read what the administration pages show, for as long as their administrator session lasts. These are the first three slices of [#915](https://github.com/deepnative/deep-native-engine/issues/915): agent keys and read-only student tools ([#916](https://github.com/deepnative/deep-native-engine/issues/916)), time-limited administrator read tools ([#920](https://github.com/deepnative/deep-native-engine/issues/920)), and student write tools ([#929](https://github.com/deepnative/deep-native-engine/issues/929)). No administrator action can be taken through MCP yet.
+A student can let an AI agent they run, such as Claude or Codex, read their own account through the [Model Context Protocol](https://modelcontextprotocol.io), and, if they choose, change it: billing details, coaching hours, invoice requests, course proposals and course enrolment. An administrator can also let their own agent read what the administration pages show, and, if they choose, make the changes the Invoices, Students and Roles pages make, for as long as their administrator session lasts. These are slices of [#915](https://github.com/deepnative/deep-native-engine/issues/915): agent keys and read-only student tools ([#916](https://github.com/deepnative/deep-native-engine/issues/916)), time-limited administrator read tools ([#920](https://github.com/deepnative/deep-native-engine/issues/920)), student write tools ([#929](https://github.com/deepnative/deep-native-engine/issues/929)) and the first administrator write tools ([#932](https://github.com/deepnative/deep-native-engine/issues/932)). Coaching administration (rates, billing periods, terms, hours and issuing invoices) can't be done through MCP yet.
 
 It is off unless the site is started with `DNE_MCP=enabled`. The hosted site does not set it; switching it on there is a separate owner decision (#915, decision 7).
 
@@ -68,9 +68,9 @@ A key is a student key until you allow it. To let your own agent read the admini
 
 1. Create a key as above.
 2. Choose **Enter administration**, then open **Agent access** (Administration links to it).
-3. Press **Allow administrator tools for** the key. The page says when that ends.
+3. Press **Allow administrator tools for** the key. The page says when that ends. To let the key also make administrator changes, tick **Also let this key make administrator changes** first. The box is offered only for a key you created with **This key can also make changes**, and it is unticked every time.
 
-Allowing lasts only as long as the administrator session in that browser: at most eight hours from when you entered. It stops at once when you press **End administrator tools**, choose **End administration**, sign out, revoke the key or lose the Admin role. Entering administration again does not bring it back; you allow the key again. Each allow, and each ending from the page, is recorded in Change history with who did it and the latest time it could last. The key's name is not recorded, because Change history is kept after an account is deleted.
+Allowing lasts only as long as the administrator session in that browser: at most eight hours from when you entered. It stops at once when you press **End administrator tools**, choose **End administration**, sign out, revoke the key or lose the Admin role. Entering administration again does not bring it back; you allow the key again. Each allow, and each ending from the page, is recorded in Change history with who did it, the latest time it could last and whether it included changes. The key's name is not recorded, because Change history is kept after an account is deleted.
 
 An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key, makes the allowance longer or ends it; only the page does.
 
@@ -84,7 +84,35 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_list_roles`           | Roles: who holds Admin and Coach, by name and masked email hint                   |
 | `admin_list_changes`         | Change history, 30 entries a page                                                 |
 
-These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change anything, whether or not the key can make changes to your own account.
+These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change anything.
+
+### Administrator changes
+
+A key allowed with **Also let this key make administrator changes** ticked also has these tools, until the allowance ends. Each does what the named form does, as you, and is refused where the form would be refused. To take the ability away without ending the allowance, allow the key again without the box.
+
+| Tool                           | The form it stands in for                             |
+| ------------------------------ | ----------------------------------------------------- |
+| `admin_record_payment`         | Invoice → Record a payment                            |
+| `admin_record_refund`          | Invoice → Record a refund                             |
+| `admin_reverse_payment`        | Invoice → Reverse a payment recorded by mistake       |
+| `admin_void_invoice`           | Invoice → Void                                        |
+| `admin_send_invoice_email`     | Invoice → Send, or Send again to an address you name  |
+| `admin_mark_invoice_sent`      | Invoice → Mark as sent                                |
+| `admin_propose_course_billing` | Invoices → propose course billing to a student        |
+| `admin_end_course_plan`        | Invoices → withdraw a proposal or cancel an agreement |
+| `admin_generate_due_invoices`  | Invoices → Generate due invoices                      |
+| `admin_archive_student`        | Student → Archive                                     |
+| `admin_unarchive_student`      | Student → Unarchive                                   |
+| `admin_rename_student`         | Student → display name                                |
+| `admin_give_coach_role`        | Roles → Give a role (Coach only)                      |
+| `admin_remove_coach_role`      | Roles → Remove (Coach only)                           |
+| `admin_set_student_coaches`    | Student → Coaches                                     |
+
+**Every one takes two calls**, as described above for a student's key: the first changes nothing and answers with the invoice, student or role concerned, what would change and a code; the second, with the same arguments and the code, does it.
+
+**Two records.** Each change is written to your own Agent access record and to Change history before it is tried, and only while the allowance, made with changes, is still live. So ending administrator tools, ending administration, signing out, revoking the key or losing the Admin role stops a change that was already previewed. A change that went through then has two lines in Change history: the usual one (payment recorded, invoice voided and so on, with its reason) and one saying you used an agent key, which action and how it ended. A refused one has only the second. A change that had already started when you ended the allowance is finished, not cut off part-way; nothing new starts. A code given before you ended administrator tools is not accepted after you allow the key again. That line doesn't name the key, because Change history is kept after an account is deleted.
+
+**What an agent can't do.** No tool deletes a student, gives or removes the Admin role, enters or ends administration, allows a key or changes what a key may do. Those stay in the browser. An invoice email goes to the invoice's own billing recipient; only an invoice whose delivery is unconfirmed can be sent to another address, as on the page. Recording a payment or refund moves no money.
 
 ## How it is kept safe
 
@@ -92,6 +120,7 @@ These are listed only while the key is allowed. Otherwise their names are unknow
 - **Only a fingerprint is stored.** The `agent_keys` table holds the SHA-256 of each key, never the key.
 - **The existing checks still run.** Each tool calls the same store method as the student's own page, which authorizes the student itself. No store was changed. A write tool reads the record first and sends the revision it read, as the form does, so an out-of-date change is refused the same way.
 - **Writing is a property of the key, set once.** Only the Create a key form, behind your sign-in and its CSRF token, makes a key that can make changes. No tool creates a key or changes what a key may do, and keys made before this existed stay read-only.
+- **Administrator changes need three separate choices by the same person.** The key was created able to make changes, administration is open in the browser, and the allow form's box was ticked for that key. Each is a form behind sign-in and its CSRF token. The record that must be written before any administrator change checks all three again, in one statement, under the same fence the administrator pages read.
 - **Administrator authority is borrowed, never created.** A key never creates an administrator session or a staff account and stores no credential. An allowed key points at the administrator session its owner opened in the browser. On each call the key check confirms that session is not ended or expired, and then every administrator store runs the same check it runs for the browser. So the eight-hour limit, End administration, sign-out and the `platform_admin` boundary apply to the key exactly as they apply to the browser.
 - **Only the owner's own browser can allow a key.** It takes the member's session, the administrator session that same browser opened for the same account, the page's CSRF token and one of that member's working keys, in one request.
 - **Same-site and CSRF checks are unchanged** for every page. `/mcp` takes only `POST` with a key, refuses a request carrying another site's `Origin`, limits each key to 120 calls a minute and bodies to 64 KB. After 30 refused keys from one address in a minute, that address is answered `429` before the database is read.
@@ -104,4 +133,4 @@ These are listed only while the key is allowed. Otherwise their names are unknow
 
 ## Not yet
 
-Every administrator action, support requests, and saying "through an agent" in the administrators' Change history are later work on #915. (Cancelling future billing already adds its usual Change history entry naming the student; that entry does not yet say an agent was used. Your own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Coaching administration (rates, billing periods and items, terms, agreed changes, changing or returning hours, issuing invoices), support requests and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

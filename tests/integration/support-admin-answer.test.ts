@@ -84,7 +84,8 @@ it("ADMSUP-01 an administrator takes one open request until their own session en
     expires_at: f.expires,
   });
   expect(+row.starts_at).toBeGreaterThanOrEqual(before - 5000);
-  expect(+row.starts_at).toBeLessThanOrEqual(Date.now());
+  // #933: the database's clock, not this process's, so allow the same skew.
+  expect(+row.starts_at).toBeLessThanOrEqual(Date.now() + 5000);
   expect(await events("grant-created")).toBe(1);
   const list = await support.operatorWorklist(f.adminToken);
   expect(list.kind).toBe("ready");

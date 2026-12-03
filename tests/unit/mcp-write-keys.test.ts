@@ -59,6 +59,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   current: true,
   administratorUntil: null,
   canChange: false,
+  administratorChanges: false,
   ...over,
 });
 const change = (over: Partial<AgentChangeEntry> = {}): AgentChangeEntry => ({
@@ -167,7 +168,8 @@ it("MCPWRITE-05 a change is recorded first, only for a working key that can make
   expect(await log.begin(keyId, "request_invoice")).toEqual({
     kind: "unavailable",
   });
-  fail = "UPDATE";
+  // #932: one statement fills in both records' outcome.
+  fail = "WITH listed AS (UPDATE";
   await expect(log.finish(begun.id, "refused")).resolves.toBeUndefined();
 });
 
@@ -222,7 +224,7 @@ it("MCPWRITE-01 MCPWRITE-02 Agent access offers the box unticked, says which key
       }),
     ),
   ).toContain("can read and change your account until");
-  // An administrator is also told the administrator tools never change anything.
+  // An administrator is told an allowed key changes nothing unless they tick it.
   expect(
     text(
       agentKeysPage(
@@ -234,7 +236,7 @@ it("MCPWRITE-01 MCPWRITE-02 Agent access offers the box unticked, says which key
         new Date(),
       ),
     ),
-  ).toContain("the administrator tools never change anything");
+  ).toContain("It changes nothing unless you tick the box when you allow it");
 });
 
 it("MCPWRITE-01 the create form makes a key that can make changes only when its box is ticked", async () => {
@@ -322,7 +324,7 @@ it("MCPWRITE-01 MCPWRITE-05 the endpoint gives write tools only to a key that ca
     name: "save_billing_details",
     arguments: { name: "A", email: "a@example.invalid", company: "C" },
   };
-  const rpc = await serve({ begin, finish }, 2);
+  const rpc = await serve({ begin, beginAdministrator: begin, finish }, 2);
   expect(await names(rpc)).toEqual(MCP_TOOL_NAMES);
   expect((await rpc("tools/call", billing)).body.error.code).toBe(-32602);
   expect(save).not.toHaveBeenCalled();

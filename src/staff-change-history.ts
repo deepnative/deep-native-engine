@@ -1,3 +1,4 @@
+import { ADMIN_WRITE_TOOL_TITLES } from "./mcp-admin-write-tools.ts";
 import type { PoolClient } from "pg";
 import { escape } from "./views.ts";
 
@@ -87,7 +88,7 @@ export const logInvoiceChange = (
   );
 
 export type ChangeEntry = {
-  source: "billing" | "role" | "student" | "launch" | "agent";
+  source: "billing" | "role" | "student" | "launch" | "agent" | "agentchange";
   action: string;
   at: Date;
   /** The administrator; `actorFound` is false once their member account is gone. */
@@ -135,9 +136,16 @@ WITH events AS (
     FROM launch_cleanup_runs
   UNION ALL
   -- #920: an agent key allowed to use administrator tools, or that ended.
-  SELECT 'agent',id,occurred_at,actor_id,action,NULL,NULL,NULL,NULL,NULL,
+  -- #932: the role column says whether the allowance included changes.
+  SELECT 'agent',id,occurred_at,actor_id,action,CASE WHEN changes THEN 'changes' END,NULL,NULL,NULL,NULL,
     to_char(until AT TIME ZONE 'UTC','"until" YYYY-MM-DD HH24:MI "UTC"'),NULL,NULL
     FROM agent_key_administration_events
+  UNION ALL
+  -- #932: a change an administrator's agent key made. The action is the
+  -- tool and the reason column is how it ended.
+  SELECT 'agentchange',id,occurred_at,actor_id,tool,NULL,NULL,NULL,NULL,NULL,
+    outcome,NULL,NULL
+    FROM agent_administrator_change_events
 )
 SELECT e.source,e.id::text AS id,e.action,e.occurred_at AS at,e.role,e.month,
   e.amount_cents::integer AS "amountCents",e.reason,
@@ -162,7 +170,7 @@ WHERE $1::timestamptz IS NULL OR (e.occurred_at,e.source,e.id)<($1::timestamptz,
 ORDER BY e.occurred_at DESC,e.source DESC,e.id DESC LIMIT $4`;
 
 const CURSOR =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student|launch|agent)\|(\d{1,18})$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(billing|role|student|launch|agent|agentchange)\|(\d{1,18})$/;
 
 function position(before: string | undefined) {
   if (before === undefined) return [null, null, null];
@@ -230,6 +238,13 @@ function invoiceNumber(entry: ChangeEntry) {
     ? ` <a href="/operator/invoices/${escape(entry.invoiceId)}">${number}</a>`
     : ` ${number}`;
 }
+/** #932: how a change made with an agent key ended. */
+const AGENT_OUTCOMES: Record<string, string> = {
+  changed: "Done",
+  refused: "Refused; nothing changed",
+  uncertain: "The outcome is uncertain",
+  started: "The outcome was not recorded",
+};
 const AGREED: Record<string, string> = {
   agreed_early_release: "an early release",
   agreed_refund: "a refund",
@@ -246,7 +261,11 @@ export function changeText(entry: ChangeEntry) {
   if (entry.source === "agent")
     return entry.action === "ended"
       ? `${actorText(entry)} ended administrator tools for one of their agent keys.`
-      : `${actorText(entry)} allowed one of their agent keys to use administrator tools, ${escape(String(entry.reason))}.`;
+      : `${actorText(entry)} allowed one of their agent keys to use administrator tools${entry.role === "changes" ? " and make administrator changes" : ""}, ${escape(String(entry.reason))}.`;
+  // #932: the change itself is listed by its own entry; this one says an
+  // agent key was used for it. No key name: this entry outlives the account.
+  if (entry.source === "agentchange")
+    return `${actorText(entry)} used one of their agent keys: ${escape(ADMIN_WRITE_TOOL_TITLES[entry.action] ?? entry.action)}. ${AGENT_OUTCOMES[entry.reason ?? ""] ?? AGENT_OUTCOMES.started}.`;
   // #873 HISTORY-01: a student cancelling their own plan acted themselves.
   if (entry.source === "billing" && entry.action.endsWith("_plan_cancelled"))
     return `${personText(entry)} cancelled their ${entry.action.startsWith("monthly") ? "monthly" : "one-time"} course plan${money(entry.amountCents)}.`;
@@ -349,5 +368,5 @@ export function changeHistoryBody(
     history.older
       ? `<p><a href="/operator/changes?before=${encodeURIComponent(history.older)}">Older entries</a></p>`
       : ""
-  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving, deleting and renaming students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, billing items and students' billing details, opening and closing billing periods, entering, changing and returning hours, issuing, emailing, marking as sent and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, and an administrator allowing one of their agent keys to use administrator tools or ending that.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
+  }</section><section class="portal-card" aria-labelledby="change-covers"><h2 id="change-covers">What this covers</h2><p>Roles and coach assignments, archiving, deleting and renaming students, offering, withdrawing and cancelling plans, saving coaching terms, recording agreed changes, setting coaching rates, billing items and students' billing details, opening and closing billing periods, entering, changing and returning hours, issuing, emailing, marking as sent and voiding invoices, recording payments and refunds, and reversing a payment recorded by mistake. It also lists a student cancelling their own course plan, an administrator allowing one of their agent keys to use administrator tools or ending that, and each change made with such a key.</p><p>It doesn't list anything else members do themselves, or invoices the scheduled run creates. It doesn't list time-limited staff access to a member's work. Members see that under When staff opened my work.</p><p>The one-time launch cleanup (#892) is listed with its counts.</p><p>Signed test events on sample invoices are listed as test events. No staff member acted on them and no money moved. Emailing a sample invoice is simulated, and no email goes out.</p><p>Issuing invoices, returning hours and setting rates are listed only from when this history began. Older records didn't say who did them. Entries made before December 2026 have no invoice number or reason, and emails, coaching terms, agreed changes and cancelled plans are listed only from then.</p></section></div>`;
 }

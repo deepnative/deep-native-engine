@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import express, { type ErrorRequestHandler, type Express } from "express";
 import type { AgentChanges } from "./agent-changes.ts";
 import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
-import { confirmations } from "./mcp-confirmations.ts";
+import { confirmations, type Confirmations } from "./mcp-confirmations.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
 import { agentServer } from "./mcp-admin-tools.ts";
+import { ADMIN_CHANGES_ENDED } from "./mcp-admin-write-tools.ts";
 import type { McpStores } from "./mcp-tools.ts";
 import { visitorAddress } from "./visitor-address.ts";
 
@@ -21,6 +22,19 @@ const ADDRESSES = 10_000;
 const GOOD_MS = 10 * 60_000;
 
 /** A fixed one-minute window per key, kept in this process. */
+/** The same codes, held apart for one allowance of administrator tools. */
+const within = (held: Confirmations, allowance: string): Confirmations => {
+  const owner = (keyId: string) => `${keyId}@${allowance}`;
+  return {
+    issue: (keyId, tool, args, bound) =>
+      held.issue(owner(keyId), tool, args, bound),
+    holds: (keyId, tool, args, code) =>
+      held.holds(owner(keyId), tool, args, code),
+    redeem: (keyId, tool, args, code) =>
+      held.redeem(owner(keyId), tool, args, code),
+  };
+};
+
 export function callLimiter(limit: number, now: () => number = Date.now) {
   const windows = new Map<string, { started: number; calls: number }>();
   /** Seconds to wait, or 0 when this call is admitted. */
@@ -167,6 +181,9 @@ export function mountMcp(
     res.locals.mcpAdministrator = opened.administratorToken;
     // #929: only a key its owner made able to make changes gets write tools.
     res.locals.mcpChanges = opened.canChange ? opened.keyId : undefined;
+    // #932: and administrator write tools only while its allowance says so.
+    res.locals.mcpAdministratorChanges = opened.administratorChanges;
+    res.locals.mcpAdministratorSince = opened.administratorSince;
     next();
   });
   app.post(MCP_PATH, express.raw({ type: () => true, limit: MCP_BODY_LIMIT }));
@@ -179,6 +196,8 @@ export function mountMcp(
       res.status(refusal.status).json(refusal.body);
       return;
     }
+    const changes = options.changes,
+      keyId = res.locals.mcpChanges as string | undefined;
     const reply = await answer(
       message,
       {
@@ -191,12 +210,38 @@ export function mountMcp(
         options.stores.admin ?? {},
         res.locals.mcpToken as string,
         res.locals.mcpAdministrator as string | undefined,
-        options.changes && res.locals.mcpChanges
+        changes && keyId
           ? {
-              keyId: res.locals.mcpChanges as string,
-              log: options.changes,
+              keyId,
+              log: changes,
               confirmations: held,
               slowed: slowedChange,
+            }
+          : undefined,
+        changes && keyId && res.locals.mcpAdministratorChanges === true
+          ? {
+              // The invoice email links to this site, as the page's does.
+              stores: {
+                ...options.stores.adminChanges,
+                origin: options.origin,
+              },
+              context: {
+                keyId,
+                // The record is written only under the live allowance.
+                log: {
+                  begin: changes.beginAdministrator,
+                  beginAdministrator: changes.beginAdministrator,
+                  finish: changes.finish,
+                },
+                // A code belongs to the allowance it was given under: ending
+                // administrator tools and allowing again starts afresh.
+                confirmations: within(
+                  held,
+                  res.locals.mcpAdministratorSince as string,
+                ),
+                slowed: slowedChange,
+                denied: ADMIN_CHANGES_ENDED,
+              },
             }
           : undefined,
       ),

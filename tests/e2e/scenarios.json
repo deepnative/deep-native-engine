@@ -3216,6 +3216,15 @@
       "expected": "A key made without the box has the eight read tools only and a write tool's name is unknown to it; the page says which key is read only and which can make changes; the second key lists eight write tools; My account shows the saved company and Coaching hours the saved hours; the first request_invoice call requests nothing and states the hours, rate and subtotal; a made-up code and a used code are refused; the confirmed call leaves the period awaiting review with Recall request offered; Agent access lists the three changes newest first with the key's name; after revoking the key is refused and the record of changes stays; no sideways scroll",
       "issues": [915, 929],
       "critical": false
+    },
+    {
+      "id": "L369",
+      "actor": "Administrator letting their own AI agent make administrator changes, and that agent",
+      "preconditions": "A dedicated synthetic PostgreSQL database created and dropped by the journey, one invented student and one invented member holding the Admin role, both created through the ordinary start form, port0 server with DNE_MCP enabled in sample invoice mode, 375px wide; the agent is a separate client with no cookie; desktop/mobile Chromium",
+      "steps": "#932 MCPADMW-01..06: the administrator creates an agent key that can make changes, enters administration and allows the key without the box; the agent names a write tool; the administrator ends that, ticks \"Also let this key make administrator changes\" by keyboard and allows again; the agent lists tools, finds the student, calls admin_rename_student without a code, with a made-up code, with the code it was given and with that code again; the administrator opens the student's page, Change history and Agent access; the agent previews another rename; the administrator ends administration; the agent confirms it",
+      "expected": "Allowed without the box the page says the key reads only and a write tool's name is unknown; the box is unticked each time; once ticked the page says the key can also make administrator changes and the agent lists fifteen write tools, none of which deletes a student, changes the Admin role or enters administration; the first rename call changes nothing and states both names; a made-up code and a used code are refused; the confirmed call renames the student; Change history has the usual rename line and one saying the administrator used an agent key, the action and Done, without the key's name; after End administration the tools are unknown and the previewed rename does nothing; no sideways scroll",
+      "issues": [915, 932],
+      "critical": false
     }
   ],
   "fullMvp": [

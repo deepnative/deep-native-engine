@@ -2,6 +2,11 @@ import type { AccountRoleAdmin } from "./account-role-admin.ts";
 import type { AdministratorEntry } from "./administrator-entry.ts";
 import type { CoachingAgreedChangesStore } from "./coaching-agreed-changes.ts";
 import type { CoachingTermsStore } from "./coaching-terms.ts";
+import {
+  holderReference,
+  withAdministratorChanges,
+  type AdminChangeStores,
+} from "./mcp-admin-write-tools.ts";
 import { withChanges, type ChangeContext } from "./mcp-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
 import {
@@ -234,10 +239,13 @@ const TOOLS: AdminTool[] = [
       );
       if (result.kind !== "ready")
         return refusal(result.kind, args.studentReference !== undefined);
-      const { invoices, summary, coachingPending, openPlans } = result.value;
+      const { invoices, summary, coachingPending, openPlans, courses } =
+        result.value;
       return data({
         invoices,
         summary,
+        // #932: what a course proposal can be made from.
+        proposableCourses: courses,
         hoursAwaitingReview: coachingPending.map(({ ownerId, ...waiting }) => ({
           studentReference: ownerId,
           ...waiting,
@@ -321,8 +329,10 @@ const TOOLS: AdminTool[] = [
       const result = await stores.roles.roles(token);
       if (result.kind !== "ready") return refusal(result.kind);
       return data({
-        // What the page shows: names and the hint, never an email or its hash.
+        // What the page shows: names and the hint, never an email or its
+        // hash. #932: the reference only names the holder to another tool.
         holders: result.value.holders.map((holder) => ({
+          holderReference: holderReference(holder.emailHash),
           roles: holder.roles,
           people: holder.people.map((person) => person.name ?? "Name needed"),
           emailHint: holder.hint,
@@ -375,15 +385,20 @@ export function agentServer(
   administratorToken: string | undefined,
   /** #929: present only for a key its owner made able to make changes. */
   changes?: ChangeContext,
+  /**
+   * #932: present only while the key's allowance includes administrator
+   * changes. Its record is written only under that allowance.
+   */
+  administratorChanges?: { stores: AdminChangeStores; context: ChangeContext },
 ): McpServer {
   const reads = studentServer(stores, token),
     student = changes
       ? withChanges(reads, stores.changes ?? {}, token, changes)
       : reads;
   if (!administratorToken) return student;
-  return {
+  const reading: McpServer = {
     info: student.info,
-    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records; the admin_ tools cannot change anything.`,
+    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records${administratorChanges ? "." : "; the admin_ tools cannot change anything."}`,
     tools: [
       ...student.tools,
       ...TOOLS.map(
@@ -405,4 +420,12 @@ export function agentServer(
         .catch(() => refused("unavailable"));
     },
   };
+  return administratorChanges
+    ? withAdministratorChanges(
+        reading,
+        administratorChanges.stores,
+        administratorToken,
+        administratorChanges.context,
+      )
+    : reading;
 }
