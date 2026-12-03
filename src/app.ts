@@ -725,6 +725,13 @@ export function app(
           invoices: options.simpleInvoices,
           programs: options.programs,
         },
+        // #932: called only while a key's allowance includes changes.
+        adminChanges: {
+          invoices: options.simpleInvoices,
+          studentAccounts: options.studentAccounts,
+          roles: options.roleAdmin,
+          invoiceSender: options.invoiceSender,
+        },
         // #920: read only by a key its owner allowed from administration.
         admin: {
           administration: options.administratorEntry,

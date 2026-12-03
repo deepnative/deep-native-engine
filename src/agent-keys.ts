@@ -43,6 +43,8 @@ export interface AgentKeyEntry {
   administratorUntil: Date | null;
   /** #929: its owner chose, as it was created, that it can make changes. */
   canChange: boolean;
+  /** #932: the allowance also lets it make administrator changes. */
+  administratorChanges: boolean;
 }
 /** #929: one change an agent's key was used to make, as its owner reads it. */
 export interface AgentChangeEntry {
@@ -88,6 +90,8 @@ export type AgentKeyOpened =
       administratorToken?: string;
       /** #929: whether its owner made it a key that can make changes. */
       canChange: boolean;
+      /** #932: whether the live allowance includes administrator changes. */
+      administratorChanges?: boolean;
     }
   | { kind: "denied" | "unavailable" };
 export interface AgentKeys {
@@ -106,12 +110,14 @@ export interface AgentKeys {
   /**
    * #920: let one of the member's working keys use administrator tools for as
    * long as the administrator session in this browser lasts. Only a browser
-   * request can call this; no tool does.
+   * request can call this; no tool does. #932: `changes` also lets the key
+   * make administrator changes, and only for a key that can make changes.
    */
   allowAdministrator(
     memberToken: string,
     staffCredential: string,
     id: unknown,
+    changes?: boolean,
   ): Promise<AgentKeyAllowed>;
   endAdministrator(memberToken: string, id: unknown): Promise<AgentKeyChange>;
   /** Check a presented key and return the value the stores find its owner by. */
@@ -136,20 +142,30 @@ const MEMBER = `SELECT p.id FROM principals p
    AND p.expires_at>clock_timestamp() LIMIT 1 FOR SHARE`;
 const WORKSPACE = `SELECT 1 FROM workspaces w
  WHERE w.owner_principal_id=$1 AND w.deleting_at IS NULL FOR UPDATE`;
+/**
+ * #920: the allowance `g` of key `k`, while the administrator session it
+ * points at is live under the fence every administrator page reads: the
+ * Admin role, the member's sign-in in that browser, and the session itself.
+ * `member` is the SQL for the key owner's id.
+ */
+export const LIVE_ALLOWANCE = (member: string) =>
+  `FROM agent_key_administration g
+     JOIN administrator_sessions a ON a.staff_id=g.staff_id
+       AND a.member_id=${member}
+       AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
+     JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
+       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+    WHERE g.key_id=k.id AND g.ended_at IS NULL
+      AND EXISTS(SELECT 1 FROM authorized_staff_profiles f
+       WHERE f.principal_id=s.id AND f.role='platform_admin')`;
+const LISTED_ALLOWANCE = `${LIVE_ALLOWANCE("k.principal_id")}
+      AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`;
 const COLUMNS = `k.id,k.name,k.created_at AS "createdAt",k.expires_at AS "expiresAt",
    k.revoked_at AS "revokedAt",k.last_used_at AS "lastUsedAt",
    k.can_change AS "canChange",
    (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current,
-   (SELECT LEAST(a.expires_at,s.expires_at) FROM agent_key_administration g
-     JOIN administrator_sessions a ON a.staff_id=g.staff_id
-       AND a.member_id=k.principal_id
-       AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
-     JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
-       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-    WHERE g.key_id=k.id AND g.ended_at IS NULL AND k.revoked_at IS NULL
-      AND k.expires_at>clock_timestamp()
-      AND EXISTS(SELECT 1 FROM authorized_staff_profiles f
-       WHERE f.principal_id=s.id AND f.role='platform_admin')) AS "administratorUntil"`;
+   (SELECT LEAST(a.expires_at,s.expires_at) ${LISTED_ALLOWANCE}) AS "administratorUntil",
+   COALESCE((SELECT g.can_change AND k.can_change ${LISTED_ALLOWANCE}),false) AS "administratorChanges"`;
 // Working keys first, so one can always be seen and revoked.
 const LIST = `SELECT ${COLUMNS} FROM agent_keys k WHERE k.principal_id=$1
  ORDER BY current DESC,k.created_at DESC,k.id DESC LIMIT ${AGENT_KEY_LIMIT + AGENT_KEY_ENDED_KEPT}`;
@@ -186,16 +202,8 @@ const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
  FROM principals p
  WHERE k.key_hash=$1 AND ${WORKING_KEY}
  RETURNING k.id,p.token_hash AS account,k.can_change AS "canChange",
-   (SELECT s.token_hash FROM agent_key_administration g
-     JOIN administrator_sessions a ON a.staff_id=g.staff_id AND a.member_id=p.id
-       AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
-     JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
-       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-    WHERE g.key_id=k.id AND g.ended_at IS NULL
-      -- The fence every administrator page reads: the Admin role, the
-      -- member's sign-in in that browser, and the session itself.
-      AND EXISTS(SELECT 1 FROM authorized_staff_profiles f
-       WHERE f.principal_id=s.id AND f.role='platform_admin')) AS administrator`;
+   (SELECT s.token_hash ${LIVE_ALLOWANCE("p.id")}) AS administrator,
+   (SELECT g.can_change ${LIVE_ALLOWANCE("p.id")}) AS "administratorChanges"`;
 // #920: the administrator session this browser holds for this member. The
 // same fence every administrator page reads decides whether it still counts.
 const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expires_at) AS until
@@ -205,11 +213,11 @@ const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expi
  JOIN authorized_staff_profiles f ON f.principal_id=s.id AND f.role='platform_admin'
  WHERE s.token_hash=$1 AND a.member_id=$2 AND a.member_token_hash=$3
    AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()`;
-const WORKING = `SELECT 1 FROM agent_keys k WHERE k.id=$1 AND k.principal_id=$2
+const WORKING = `SELECT k.can_change AS "canChange" FROM agent_keys k WHERE k.id=$1 AND k.principal_id=$2
    AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp() FOR UPDATE`;
-const ALLOW = `INSERT INTO agent_key_administration(key_id,staff_id) VALUES($1,$2)
+const ALLOW = `INSERT INTO agent_key_administration(key_id,staff_id,can_change) VALUES($1,$2,$3)
  ON CONFLICT(key_id) DO UPDATE SET staff_id=excluded.staff_id,
-   allowed_at=clock_timestamp(),ended_at=NULL`;
+   allowed_at=clock_timestamp(),ended_at=NULL,can_change=excluded.can_change`;
 const END = `UPDATE agent_key_administration g SET ended_at=clock_timestamp()
  FROM agent_keys k WHERE g.key_id=$1 AND k.id=g.key_id AND k.principal_id=$2
    AND g.ended_at IS NULL
@@ -219,8 +227,8 @@ const CHANGES = `SELECT e.key_name AS "keyName",e.tool,e.outcome,e.occurred_at A
  FROM agent_change_events e WHERE e.principal_id=$1
  ORDER BY e.occurred_at DESC,e.id DESC LIMIT ${AGENT_CHANGES_LISTED}`;
 // Kept after the account is deleted, so it never holds the key's name.
-const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,until)
- VALUES($1,$2,$3)`;
+const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,until,changes)
+ VALUES($1,$2,$3,$4)`;
 
 class Denied extends Error {}
 
@@ -302,7 +310,12 @@ export function agentKeyStore(
         changes: (await client.query<AgentChangeEntry>(CHANGES, [memberId]))
           .rows,
       })),
-    async allowAdministrator(memberToken, staffCredential, id) {
+    async allowAdministrator(
+      memberToken,
+      staffCredential,
+      id,
+      changes = false,
+    ) {
       if (typeof id !== "string" || !UUID.test(id)) return { kind: "invalid" };
       if (!TOKEN.test(staffCredential)) return { kind: "no-administration" };
       return withMember(pool, memberToken, async (client, memberId) => {
@@ -313,10 +326,19 @@ export function agentKeyStore(
           staffCredential,
         );
         if (!session) return { kind: "no-administration" as const };
-        const key = (await client.query(WORKING, [id, memberId])).rows[0];
+        const key = (
+          await client.query<{ canChange: boolean }>(WORKING, [id, memberId])
+        ).rows[0];
         if (!key) return { kind: "not-found" as const };
-        await client.query(ALLOW, [id, session.staffId]);
-        await client.query(EVENT, [session.staffId, "allowed", session.until]);
+        // #932 MCPADMW-02: a key made read-only never makes changes.
+        if (changes && !key.canChange) return { kind: "invalid" as const };
+        await client.query(ALLOW, [id, session.staffId, changes === true]);
+        await client.query(EVENT, [
+          session.staffId,
+          "allowed",
+          session.until,
+          changes === true,
+        ]);
         return { kind: "ready" as const };
       });
     },
@@ -331,7 +353,7 @@ export function agentKeyStore(
         ).rows[0];
         // Already ended, or someone else's key: nothing changes.
         if (ended) {
-          await client.query(EVENT, [ended.staffId, "ended", null]);
+          await client.query(EVENT, [ended.staffId, "ended", null, false]);
           forget(cookieHash(administratorToken(ended.keyHash)));
         }
         return { kind: "ready" as const };
@@ -373,7 +395,8 @@ export function agentKeyStore(
           const ended = (
             await client.query<{ staffId: string }>(END, [id, memberId])
           ).rows[0];
-          if (ended) await client.query(EVENT, [ended.staffId, "ended", null]);
+          if (ended)
+            await client.query(EVENT, [ended.staffId, "ended", null, false]);
           forget(cookieHash(storeToken(revoked.key_hash)));
           forget(cookieHash(administratorToken(revoked.key_hash)));
         }
@@ -394,6 +417,7 @@ export function agentKeyStore(
             account: string;
             administrator?: string | null;
             canChange?: boolean;
+            administratorChanges?: boolean | null;
           }>(OPEN, [keyHash])
         ).rows[0];
         if (!row) {
@@ -420,6 +444,9 @@ export function agentKeyStore(
           keyId: row.id,
           administratorToken: administrator,
           canChange: row.canChange === true,
+          // #932: both the key and this allowance must say so.
+          administratorChanges:
+            row.canChange === true && row.administratorChanges === true,
         };
       } catch {
         forget(browser);

@@ -120,11 +120,17 @@ export function mountAgentKeys(
   // only passed on.
   app.post(`${AGENT_KEYS_PATH}/:id/administrator`, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!fields(req, [])) return send(res, agentKeysRefusal("invalid"));
+    // #932 MCPADMW-02: administrator changes only when this box is ticked.
+    if (
+      !fields(req, ["changes"]) ||
+      !["yes", undefined].includes(req.body.changes)
+    )
+      return send(res, agentKeysRefusal("invalid"));
     const result = await keys.allowAdministrator(
       token(res),
       administrator(req) ?? "",
       req.params.id,
+      req.body.changes === "yes",
     );
     if (result.kind === "ready") return res.redirect(303, AGENT_KEYS_PATH);
     if (result.kind === "denied") return res.redirect(303, "/");

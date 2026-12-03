@@ -54,6 +54,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   current: true,
   administratorUntil: null,
   canChange: false,
+  administratorChanges: false,
   ...over,
 });
 

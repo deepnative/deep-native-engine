@@ -5,6 +5,7 @@ import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
 import { confirmations } from "./mcp-confirmations.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
 import { agentServer } from "./mcp-admin-tools.ts";
+import { ADMIN_CHANGES_ENDED } from "./mcp-admin-write-tools.ts";
 import type { McpStores } from "./mcp-tools.ts";
 import { visitorAddress } from "./visitor-address.ts";
 
@@ -167,6 +168,8 @@ export function mountMcp(
     res.locals.mcpAdministrator = opened.administratorToken;
     // #929: only a key its owner made able to make changes gets write tools.
     res.locals.mcpChanges = opened.canChange ? opened.keyId : undefined;
+    // #932: and administrator write tools only while its allowance says so.
+    res.locals.mcpAdministratorChanges = opened.administratorChanges;
     next();
   });
   app.post(MCP_PATH, express.raw({ type: () => true, limit: MCP_BODY_LIMIT }));
@@ -179,6 +182,8 @@ export function mountMcp(
       res.status(refusal.status).json(refusal.body);
       return;
     }
+    const changes = options.changes,
+      keyId = res.locals.mcpChanges as string | undefined;
     const reply = await answer(
       message,
       {
@@ -191,12 +196,33 @@ export function mountMcp(
         options.stores.admin ?? {},
         res.locals.mcpToken as string,
         res.locals.mcpAdministrator as string | undefined,
-        options.changes && res.locals.mcpChanges
+        changes && keyId
           ? {
-              keyId: res.locals.mcpChanges as string,
-              log: options.changes,
+              keyId,
+              log: changes,
               confirmations: held,
               slowed: slowedChange,
+            }
+          : undefined,
+        changes && keyId && res.locals.mcpAdministratorChanges === true
+          ? {
+              // The invoice email links to this site, as the page's does.
+              stores: {
+                ...options.stores.adminChanges,
+                origin: options.origin,
+              },
+              context: {
+                keyId,
+                // The record is written only under the live allowance.
+                log: {
+                  begin: changes.beginAdministrator,
+                  beginAdministrator: changes.beginAdministrator,
+                  finish: changes.finish,
+                },
+                confirmations: held,
+                slowed: slowedChange,
+                denied: ADMIN_CHANGES_ENDED,
+              },
             }
           : undefined,
       ),

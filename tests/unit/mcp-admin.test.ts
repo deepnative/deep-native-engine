@@ -1,3 +1,4 @@
+import { holderReference } from "../../src/mcp-admin-write-tools.ts";
 import type { Server } from "node:http";
 import express from "express";
 import type { Pool } from "pg";
@@ -77,6 +78,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   current: true,
   administratorUntil: null,
   canChange: false,
+  administratorChanges: false,
   ...over,
 });
 
@@ -351,6 +353,8 @@ it("MCPADM-02 each administrator tool calls its page's store method as the admin
   expect(roles.structuredContent).toEqual({
     holders: [
       {
+        // #932: a reference made from the fingerprint, never the fingerprint.
+        holderReference: holderReference("f".repeat(64)),
         roles: ["admin"],
         people: ["Invented Owner", "Name needed"],
         emailHint: "ow…@example.test",
@@ -481,7 +485,7 @@ it("MCPADM-02 MCPADM-04 allowing needs this browser's own administrator session 
   const { pool, query } = fakePool((sql) => {
     if (sql.includes("FROM administrator_sessions a"))
       return { rows: session ? [session] : [] };
-    if (sql.startsWith("SELECT 1 FROM agent_keys k"))
+    if (sql.startsWith('SELECT k.can_change AS "canChange" FROM agent_keys k'))
       return { rows: key ? [key] : [] };
     return memberRow(sql);
   });
@@ -526,12 +530,12 @@ it("MCPADM-02 MCPADM-04 allowing needs this browser's own administrator session 
   const allowed = query.mock.calls.find(([sql]) =>
     sql.includes("INSERT INTO agent_key_administration("),
   )!;
-  expect(allowed[1]).toEqual([keyId, staffId]);
+  expect(allowed[1]).toEqual([keyId, staffId, false]);
   // AC5: Change history gets the latest end, and never the key's name.
   const logged = query.mock.calls.find(([sql]) =>
     sql.includes("INSERT INTO agent_key_administration_events"),
   )!;
-  expect(logged[1]).toEqual([staffId, "allowed", until]);
+  expect(logged[1]).toEqual([staffId, "allowed", until, false]);
   expect(sqls.at(-1)).toBe("COMMIT");
 });
 
@@ -568,7 +572,7 @@ it("MCPADM-03 End now ends only the member's own allowance, records it, and is f
     query.mock.calls.find(([sql]) =>
       sql.includes("INSERT INTO agent_key_administration_events"),
     )![1],
-  ).toEqual([staffId, "ended", null]);
+  ).toEqual([staffId, "ended", null, false]);
   // The stores no longer find the administrator by the key's value.
   expect(hash(opened.administratorToken)).toBe(
     cookieHash(opened.administratorToken),
@@ -743,13 +747,23 @@ it("MCPADM-02 MCPADM-04 the allow and end forms pass this browser's administrato
     .send({ csrf: "csrf" });
   expect(done.status).toBe(303);
   expect(done.headers.location).toBe("/account/agent-keys");
-  expect(keys.allowAdministrator).toHaveBeenCalledWith(member, staff, keyId);
+  expect(keys.allowAdministrator).toHaveBeenCalledWith(
+    member,
+    staff,
+    keyId,
+    false,
+  );
 
   // No administrator cookie: the store is asked with nothing, and refuses.
   kinds.push("no-administration");
   const none = await agent.post(allow).type("form").send({ csrf: "csrf" });
   expect(none.status).toBe(403);
-  expect(keys.allowAdministrator).toHaveBeenLastCalledWith(member, "", keyId);
+  expect(keys.allowAdministrator).toHaveBeenLastCalledWith(
+    member,
+    "",
+    keyId,
+    false,
+  );
   expect(text(none.text)).toContain("Enter administration first");
   expect(text(none.text)).toContain("Nothing changed");
 
@@ -946,7 +960,7 @@ it("MCPADM-03 revoking a key with administrator tools allowed ends and records t
     query.mock.calls.find(([sql]) =>
       sql.includes("INSERT INTO agent_key_administration_events"),
     )![1],
-  ).toEqual([staffId, "ended", null]);
+  ).toEqual([staffId, "ended", null, false]);
 });
 
 it("AC5 Change history says when a key was allowed administrator tools and when that was ended", () => {
