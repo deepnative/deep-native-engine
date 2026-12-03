@@ -8,6 +8,7 @@ import {
 } from "../../src/simple-invoice-store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 
 // #854 Part 1: the Invoices page's totals and status views come from SQL over
 // every invoice, not from the 100 rows the list shows. Invented people only.
@@ -81,6 +82,7 @@ async function issued(
 }
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,
@@ -152,7 +154,8 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
   expect(value.summary).toEqual({
     outstandingCents: 0,
     sampleOutstandingCents: 72000,
-    all: 3,
+    // #924 VOIDHIDE-01: a voided invoice is counted only under Void.
+    all: 2,
     unpaid: 1,
     notSent: 1,
     paid: 1,
@@ -163,7 +166,7 @@ it("SUMMARY854-01 counts outstanding money and each status across one student's 
     overdue1to30Cents: 0,
     overdueOver30Cents: 0,
   });
-  expect(value.invoices.map((i) => i.id)).toEqual([m.voided, m.paid, m.unpaid]);
+  expect(value.invoices.map((i) => i.id)).toEqual([m.paid, m.unpaid]);
   expect(value.invoices.find((i) => i.id === m.unpaid)).toMatchObject({
     issuedOn: "2026-11-14",
     sample: true,
@@ -194,7 +197,8 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
     delivery: "sending",
   });
   const expected = {
-    all: [partly, m.voided, m.paid, m.unpaid],
+    // #924 VOIDHIDE-01: All and Unpaid leave the voided invoice out.
+    all: [partly, m.paid, m.unpaid],
     unpaid: [partly, m.unpaid],
     overdue: [],
     "not-sent": [partly, m.unpaid],
@@ -208,7 +212,7 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
     expect(value.summary).toMatchObject({
       outstandingCents: 0,
       sampleOutstandingCents: 79500,
-      all: 4,
+      all: 3,
       unpaid: 2,
       notSent: 2,
       paid: 1,
@@ -217,7 +221,8 @@ it("SUMMARY854-02 each status view returns only its own invoices with the same t
   }
   // Every student's invoices are counted when no student is chosen.
   const everyone = ready(await invoices.adminOverview(admin)).summary;
-  expect(everyone.all).toBeGreaterThanOrEqual(7);
+  expect(everyone.all).toBeGreaterThanOrEqual(5);
+  expect(everyone.void).toBeGreaterThanOrEqual(2);
   expect(everyone.sampleOutstandingCents).toBeGreaterThanOrEqual(72000 + 79500);
 });
 it("SUMMARY854-03 counts every unpaid invoice even when the list shows only 100", async () => {
@@ -287,8 +292,12 @@ it("TERMS856-20 splits outstanding money by age: not yet due, 1–30 and over 30
   expect(row(m.forty).overdueDays).toBe(40);
   expect(row(m.dueToday)).toMatchObject({ dueOn: today, overdueDays: null });
   expect(row(m.old)).toMatchObject({ dueOn: null, overdueDays: null });
-  for (const id of [m.sample, m.voided, m.paid])
-    expect(row(id).overdueDays).toBeNull();
+  for (const id of [m.sample, m.paid]) expect(row(id).overdueDays).toBeNull();
+  // #924 VOIDHIDE-01: the voided one is listed only under Void, never overdue.
+  expect(value.invoices.some((i) => i.id === m.voided)).toBe(false);
+  expect(
+    ready(await invoices.adminOverview(admin, m.id, "void")).invoices,
+  ).toEqual([expect.objectContaining({ id: m.voided, overdueDays: null })]);
 });
 it("TERMS856-21 the Overdue view lists only overdue invoices, and Unpaid still includes them", async () => {
   const m = await aging();
@@ -332,7 +341,7 @@ it("NOEMAILUI-05/06 with no sender an unsent past-due invoice is overdue; with a
   expect(row(m.unsent)).toMatchObject({ dueOn: daysAgo(20), overdueDays: 20 });
   expect(row(m.uncertain).overdueDays).toBe(20);
   // Due today, no due date, sample, void and paid are still never overdue.
-  for (const id of [m.dueToday, m.old, m.sample, m.voided, m.paid])
+  for (const id of [m.dueToday, m.old, m.sample, m.paid])
     expect(row(id).overdueDays).toBeNull();
   expect(value.summary).toMatchObject({
     overdue: 5,
@@ -357,4 +366,28 @@ it("NOEMAILUI-05/06 with no sender an unsent past-due invoice is overdue; with a
       (i) => i.id === m.unsent,
     )!.overdueDays,
   ).toBeNull();
+});
+// #924 (owner, 3 December 2026): voided invoices are kept for the tax record
+// but listed only under Void; nothing is deleted.
+it("VOIDHIDE-01/02 a voided invoice is not in All or Unpaid but is in Void, and still opens", async () => {
+  const m = await threeInvoices();
+  const ids = async (view?: "all" | "unpaid" | "void") =>
+    ready(await invoices.adminOverview(admin, m.id, view)).invoices.map(
+      (i) => i.id,
+    );
+  expect(await ids()).not.toContain(m.voided);
+  expect(await ids("all")).not.toContain(m.voided);
+  expect(await ids("unpaid")).not.toContain(m.voided);
+  expect(await ids("void")).toEqual([m.voided]);
+  expect(
+    ready(await invoices.adminOverview(admin, m.id)).summary,
+  ).toMatchObject({ all: 2, unpaid: 1, void: 1 });
+  // Its record is kept and opens for the administrator.
+  expect(ready(await invoices.invoice(admin, m.voided, true))).toMatchObject({
+    id: m.voided,
+  });
+  expect(
+    (await pool.query("SELECT 1 FROM simple_invoices WHERE id=$1", [m.voided]))
+      .rowCount,
+  ).toBe(1);
 });

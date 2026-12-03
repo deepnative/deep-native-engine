@@ -62,6 +62,9 @@ const value = {
   adminIssue: null,
   billing: { schedules: [], version: 0, nextStart: null },
   sample: true,
+  // #923: the student may change hours in this period; default periods.
+  open: true,
+  ownPeriods: null,
 };
 const contractor = (over: Record<string, unknown>) => ({
   id,
@@ -152,6 +155,42 @@ function fixture(
     setBillingItem: vi
       .fn()
       .mockResolvedValue(ready({ item: "Invented item", revision: 1 })),
+    // #923: the company-wide periods and opening one.
+    billingPeriods: vi.fn().mockResolvedValue(
+      ready({
+        date: "2026-12-01",
+        current: "2026-11-29",
+        periods: [
+          {
+            key: "2026-12-13",
+            start: "2026-12-13",
+            end: "2026-12-26",
+            days: 14,
+            started: false,
+            open: true,
+          },
+          {
+            key: "2026-11-29",
+            start: "2026-11-29",
+            end: "2026-12-12",
+            days: 14,
+            started: true,
+            open: false,
+          },
+          {
+            key: "2026-11-01",
+            start: "2026-11-01",
+            end: "2026-11-14",
+            days: 14,
+            started: true,
+            open: true,
+          },
+        ],
+      }),
+    ),
+    setPeriodOpen: vi
+      .fn()
+      .mockResolvedValue(ready({ start: "2026-11-15", open: true })),
     // #921: the student's billing details on their admin page.
     studentBilling: vi.fn().mockResolvedValue(
       ready({
@@ -3025,6 +3064,8 @@ it("#844 ADMINFORMS-01 the administrator's student page keeps issuing and the ra
     "Return for correction",
     "Change this student’s hours",
     "Billing period: calendar month",
+    // #923: where this student's periods are opened.
+    "Periods open for hours",
   ]);
   expect(html).not.toContain("<details open");
   const outside = html.replace(/<details[\s\S]*?<\/details>/g, "");
@@ -4167,7 +4208,7 @@ it("WEEK-01 a student with no setting picks a year, then a started two-week peri
   expect(page).not.toContain('class="month-nav"');
   expect(page).toContain('name="hours" type="number" min="0" max="336"');
   expect(page).toContain(
-    "You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator can change the length; periods you already saved stay as they are.",
+    "You report your hours for each two weeks, Sunday to Saturday, and its invoice can be issued once the period has ended. Your administrator opens each period for hours and can change the length; periods you already saved stay as they are.",
   );
   expect(page).not.toContain("Your administrator set your billing period");
   // The administrator's form keeps 2 weeks, from the next period.
@@ -4572,4 +4613,169 @@ it("NOEMAILUI-03 with no sender the coaching dashboard and student page show no 
     `<a href="/operator/invoices/${id}">DN-2026-0007</a> · CAD 1.00</li>`,
   );
   expect(page).not.toContain("Not sent");
+});
+
+// #923 (owner, 3 December 2026): students enter hours only in billing
+// periods an administrator opened.
+it("PERIODOPEN-01/03 a student reads a closed period's hours with no form, and is told when no period is open", async () => {
+  const f = fixture();
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, open: false, entry: { ...entry, state: "submitted" } }),
+  );
+  const closed = mainHtml((await f.get("/account/coaching")).text);
+  expect(closed).toContain(
+    '<p class="notice" role="status">This period is closed, so its hours can’t be changed here. They stay under Saved periods. If they need correcting, ask your administrator.</p>',
+  );
+  expect(closed).not.toContain('id="hours-form"');
+  expect(closed).not.toContain("Recall request");
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, period: null, entry: null, years: [2026] }),
+  );
+  expect(mainHtml((await f.get("/account/coaching")).text)).toContain(
+    '<h2>No billing period is open</h2><p role="status">Your administrator opens each billing period before hours can be entered for it.',
+  );
+});
+it("PERIODOPEN-01/04 the administrator's student page says whether a period is open and where the student's periods are opened", async () => {
+  const f = fixture();
+  const period = {
+    key: "2026-11-15",
+    start: "2026-11-15",
+    end: "2026-11-28",
+    days: 14,
+  };
+  f.service.coachingOverview.mockResolvedValue(
+    ready({ ...value, month: "2026-11-15", period, open: false }),
+  );
+  let html = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(html).toContain(
+    '<p class="period-open">Closed: the student can’t add or change hours for this period. You can still change the hours and issue its invoice.</p>',
+  );
+  expect(html).toContain(
+    'This student reports on the company-wide two-week periods. Open or close them on <a href="/operator/billing-periods">Billing periods</a>.',
+  );
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      month: "2026-11-15",
+      period,
+      open: true,
+      ownPeriods: [
+        { ...period, started: true, open: true },
+        {
+          key: "2026-11-29",
+          start: "2026-11-29",
+          end: "2026-12-12",
+          days: 14,
+          started: false,
+          open: false,
+        },
+      ],
+    }),
+  );
+  html = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(html).toContain(
+    '<p class="period-open">Open: the student can enter and change hours for this period.</p>',
+  );
+  expect(html).toContain(
+    `<form method="post" action="/operator/coaching/${id}/period-open">`,
+  );
+  expect(html).toContain(
+    '<td data-label="Period">15 – 28 Nov 2026</td><td data-label="Students">Open</td>',
+  );
+  expect(html).toContain(
+    '<input type="hidden" name="open" value="false"><button class="secondary" aria-label="Close 15 – 28 Nov 2026">Close</button>',
+  );
+  expect(html).toContain(
+    '<input type="hidden" name="open" value="true"><button class="" aria-label="Open 29 Nov – 12 Dec 2026">Open</button>',
+  );
+  // An archived student's periods are listed with no buttons.
+  f.service.coachingOverview.mockResolvedValue(
+    ready({
+      ...value,
+      archived: true,
+      ownPeriods: [{ ...period, started: true, open: true }],
+    }),
+  );
+  html = mainHtml((await f.get(`/operator/coaching/${id}`)).text);
+  expect(html).toContain(
+    '<td data-label="Students">Open</td><td data-label="Change"></td>',
+  );
+});
+it("PERIODOPEN-02/05 Billing periods lists the company-wide periods with Open and Close, and its forms post the change", async () => {
+  const f = fixture();
+  const html = mainHtml((await f.get("/operator/billing-periods")).text);
+  expect(html).toContain("<h1>Billing periods</h1>");
+  expect(html).toContain(
+    '<td data-label="Period">13 – 26 Dec 2026</td><td data-label="Students">Open from its first day</td>',
+  );
+  expect(html).toContain(
+    '<td data-label="Period">29 Nov – 12 Dec 2026 (current)</td><td data-label="Students">Closed</td>',
+  );
+  expect(html).toContain(
+    '<form method="post" action="/operator/billing-periods">',
+  );
+  expect(html).toContain('href="/operator/changes">Change history</a>');
+  // The dashboard links to it.
+  expect((await f.get("/operator/coaching")).text).toContain(
+    'on <a href="/operator/billing-periods">Billing periods</a>',
+  );
+  let r = await f.post("/operator/billing-periods", {
+    start: "2026-11-15",
+    open: "true",
+    revision: undefined,
+  });
+  expect(r.status).toBe(303);
+  expect(r.headers.location).toBe("/operator/billing-periods");
+  expect(f.service.setPeriodOpen).toHaveBeenLastCalledWith(token, {
+    start: "2026-11-15",
+    open: true,
+    operationId: id,
+  });
+  r = await f.post(`/operator/coaching/${id}/period-open`, {
+    start: "2026-11-15",
+    open: "false",
+  });
+  expect(r.headers.location).toBe(`/operator/coaching/${id}#open-periods`);
+  expect(f.service.setPeriodOpen).toHaveBeenLastCalledWith(token, {
+    ownerId: id,
+    start: "2026-11-15",
+    open: false,
+    operationId: id,
+  });
+  // Refusals change nothing and say so.
+  r = await f.post("/operator/billing-periods", {
+    start: "2026-11-15",
+    open: "yes",
+  });
+  expect(r.status).toBe(422);
+  expect(r.text).toContain("The period was not opened or closed.");
+  f.service.setPeriodOpen.mockResolvedValueOnce({ kind: "invalid" });
+  r = await f.post("/operator/billing-periods", {
+    start: "2026-11-16",
+    open: "true",
+  });
+  expect(r.status).toBe(422);
+  expect(r.text).toContain("The period was not opened or closed.");
+  r = await f.post("/operator/billing-periods", {
+    start: "2026-11-15",
+    open: "true",
+    extra: "x",
+  });
+  expect(r.status).toBe(403);
+  expect(r.text).toContain(
+    '<a href="/operator/coaching">Return to coaching hours</a>',
+  );
+  f.service.billingPeriods.mockResolvedValueOnce({ kind: "denied" });
+  expect((await f.get("/operator/billing-periods")).status).toBe(403);
+  expect((await f.get("/operator/billing-periods?x=1")).status).toBe(403);
+  const off = fixture(true);
+  expect((await off.get("/operator/billing-periods")).status).toBe(503);
+  expect(
+    (
+      await off.post("/operator/billing-periods", {
+        start: "2026-11-15",
+        open: "true",
+      })
+    ).status,
+  ).toBe(503);
 });

@@ -1384,3 +1384,26 @@ it("ITEM-04 a billing item change reads as one sentence naming the new item, wit
     "Ada &lt;b&gt; set the billing item for Mei to “AI &lt;engineering&gt; coaching”.",
   );
 });
+it("PERIODOPEN-02/03/04 #923 Change history says who opened or closed a billing period, company-wide or for one student", () => {
+  const entry = (action: string, personFound = false) =>
+    changeText({
+      ...changeEntry,
+      source: "billing",
+      action,
+      personFound,
+      personName: personFound ? "Mei" : null,
+      month: "2026-11-15",
+    });
+  expect(entry("period_opened")).toBe(
+    "Ada &lt;b&gt; opened the billing period starting 2026-11-15 for students.",
+  );
+  expect(entry("period_closed")).toBe(
+    "Ada &lt;b&gt; closed the billing period starting 2026-11-15 for students.",
+  );
+  expect(entry("student_period_opened", true)).toBe(
+    "Ada &lt;b&gt; opened the billing period starting 2026-11-15 for Mei.",
+  );
+  expect(entry("student_period_closed", true)).toBe(
+    "Ada &lt;b&gt; closed the billing period starting 2026-11-15 for Mei.",
+  );
+});

@@ -305,6 +305,7 @@ export async function migrate(pool: Pool) {
       "152-agent-keys.sql",
       "153-agent-key-administration.sql",
       "154-invoice-resend-admin-billing.sql",
+      "155-billing-period-openings.sql",
     ].map((name) =>
       readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
     ),

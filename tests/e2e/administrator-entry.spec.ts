@@ -6,6 +6,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { expectReadableAtNarrowWidth } from "../support/narrow-readability.ts";
 import { listenLoopback, closeLoopback } from "../support/loopback-server.ts";
 import { app } from "../../src/app.ts";
@@ -48,6 +49,8 @@ test.beforeEach(async () => {
   url.pathname = "/" + name;
   pool = new Pool({ connectionString: url.href });
   await migrate(pool);
+  // #923: the coaching periods these journeys save hours in are open.
+  await openStartedPeriods(pool);
   await test.info().attach("administrator-owned-database", {
     body: JSON.stringify(resource),
     contentType: "application/json",

@@ -21,6 +21,7 @@ import { readInvoiceReconciliation } from "../../src/invoice-reconciliation.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 
 const pool = testPool(),
   members = store(pool),
@@ -159,6 +160,7 @@ beforeAll(async () => {
   await migrate(pool);
   // A lane shares one database; an earlier file may already have imported it.
   await pool.query("TRUNCATE content_versions CASCADE");
+  await openStartedPeriods(pool);
   await seedDraftPack(pool);
   const token = randomBytes(32).toString("hex");
   const editor = randomBytes(32).toString("hex"),

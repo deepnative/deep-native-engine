@@ -8,6 +8,7 @@ import { type TermsResult } from "../../src/coaching-terms.ts";
 import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { memberExportStore } from "../../src/member-export.ts";
@@ -106,6 +107,7 @@ const text = (html: string) =>
 let admin: Awaited<ReturnType<typeof staff>>;
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = await staff();
 });
 afterAll(() => pool.end());

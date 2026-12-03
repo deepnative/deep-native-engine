@@ -3189,6 +3189,15 @@
       "expected": "The failed send leaves the invoice Unconfirmed with Send again or Mark as sent; the corrected email shows on the student's page and My account, and Change history names the field but not the address; Send again is prefilled with the corrected address, warns of a second email and sends once; the invoice is Sent, the timeline lists both attempts with their addresses, and the issued document keeps its recipient; no sideways scroll",
       "issues": [858, 921],
       "critical": false
+    },
+    {
+      "id": "L366",
+      "actor": "Platform administrator and a student on the company-wide two-week periods",
+      "preconditions": "Dedicated synthetic PostgreSQL database with billing periods as at release (only 1-14 Nov 2026 open), port0 server in sample invoice mode, one invented member created through the ordinary start form with billing details saved, a local platform administrator; desktop/mobile Chromium",
+      "steps": "#923 PERIODOPEN-01/02/03, #924 VOIDHIDE-01/02: the administrator sets the student's rate; the student opens Coaching; the administrator opens 15-28 Nov 2026 on Billing periods from More; the student picks it and saves a draft; the administrator closes it; the student opens it from Saved periods; the administrator issues the draft's invoice, reads Change history, voids the invoice, then opens Invoices All, Unpaid and Void, and the invoice and its PDF from Void",
+      "expected": "Only 1-14 Nov is offered at first; after opening, 15-28 Nov is offered and saves; after closing it is no longer offered and the student sees its hours read only with no hours form; the administrator's page says it is closed and the invoice still issues; Change history lists the open and the close; the voided invoice is not counted or listed under All or Unpaid and is under Void, and its page and PDF still open; no sideways scroll",
+      "issues": [923, 924],
+      "critical": false
     }
   ],
   "fullMvp": [

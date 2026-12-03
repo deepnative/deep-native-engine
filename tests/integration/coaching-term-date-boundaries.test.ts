@@ -11,6 +11,7 @@ import {
 import { simpleInvoiceStore } from "../../src/simple-invoice-store.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 
@@ -132,6 +133,7 @@ const count = async (id: string) =>
 let admin: string;
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

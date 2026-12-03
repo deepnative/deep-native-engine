@@ -12,6 +12,7 @@ import { addDays, dayLabel } from "../../src/coaching-values.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 
 // #856 (owner's choice): an administrator issues the invoice from a student's
@@ -112,6 +113,7 @@ const state = async (id: string, key = month) =>
   ).rows[0];
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = randomBytes(32).toString("hex");
   await auth.provisionStaff(
     admin,

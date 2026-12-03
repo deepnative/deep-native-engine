@@ -167,7 +167,7 @@ it("ADMINNAV-01/HIDE-01 an administrator's staff page is More tools: the menu, p
     "Staff session",
   ]);
   expect(main).toContain(
-    '<section class="admin-section"><h2>Reports</h2><ul class="more-tools"><li><a href="/operator/coaching">Coaching hours by month</a></li><li><a href="/operator/invoice-reconciliation">Invoice and cash reconciliation</a></li><li><a href="/operator/diagnostics">Diagnostics</a></li></ul></section>',
+    '<section class="admin-section"><h2>Reports</h2><ul class="more-tools"><li><a href="/operator/coaching">Coaching hours by month</a></li><li><a href="/operator/billing-periods">Billing periods</a></li><li><a href="/operator/invoice-reconciliation">Invoice and cash reconciliation</a></li><li><a href="/operator/diagnostics">Diagnostics</a></li></ul></section>',
   );
   // No second link to what the menu holds, and no circle report pages: an
   // administrator has no per-circle grant, so those would answer 403.

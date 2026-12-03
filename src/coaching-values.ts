@@ -336,3 +336,58 @@ export function monthNav(
     next = shift(1);
   return `<nav class="month-nav" aria-label="Months"><a href="${base}?month=${prev}${extra}">‹ ${periodLabel({ key: prev })}</a>${next <= today ? `<a href="${base}?month=${next}${extra}">${periodLabel({ key: next })} ›</a>` : ""}</nav>`;
 }
+
+// #923 (owner, 3 December 2026): students enter hours only in periods an
+// administrator has opened. Company-wide two-week periods are opened on the
+// Billing periods page; a student's own row (set on their page) takes
+// precedence for that student. A period with no row is closed.
+
+/** Whether an administrator opened or closed one period start. */
+export interface PeriodOpening {
+  start: string;
+  /** True for a row set for this one student; false for the company-wide row. */
+  own: boolean;
+  open: boolean;
+}
+/** True when `p` is one of the company-wide default two-week periods. */
+export function companyPeriod(p: { key: string; start: string; end: string }) {
+  return (
+    p.key.length === 10 &&
+    p.start >= DEFAULT_PERIODS_FROM &&
+    daysBetween(DEFAULT_PERIODS_FROM, p.start) % DEFAULT_PERIOD_DAYS === 0 &&
+    daysBetween(p.start, p.end) + 1 === DEFAULT_PERIOD_DAYS
+  );
+}
+/**
+ * Whether a student may add or change hours in `p`: their own opening if an
+ * administrator set one (a calendar month by its first day), else the
+ * company-wide one for a default period.
+ */
+export function periodOpen(
+  openings: PeriodOpening[],
+  p: { key: string; start: string; end: string },
+) {
+  const own = openings.find((o) => o.own && o.start === p.start);
+  if (own) return own.open;
+  return (
+    companyPeriod(p) &&
+    openings.some((o) => !o.own && o.start === p.start && o.open)
+  );
+}
+/** The periods after `date`'s period, oldest first, `count` of them. */
+export function periodsAfter(
+  schedules: BillingSchedule[],
+  date: string,
+  count: number,
+) {
+  const periods: CoachingPeriod[] = [];
+  // Once one period has started, every later day is in a period.
+  let p = periodContaining(schedules, date);
+  while (p && periods.length < count) {
+    p = periodContaining(schedules, addDays(p.end, 1))!;
+    periods.push(p);
+  }
+  return periods;
+}
+/** How many periods not yet started an administrator can open ahead. */
+export const PERIODS_AHEAD = 6;

@@ -10,6 +10,7 @@ import {
 } from "../../src/coaching-terms.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import { testPool } from "../support/database.ts";
+import { openStartedPeriods } from "../support/billing-periods.ts";
 import { withLoopback } from "../support/loopback-server.ts";
 import { authorizationStore } from "../support/administrator-fixture.ts";
 import { memberExportStore } from "../../src/member-export.ts";
@@ -112,6 +113,7 @@ const text = (html: string) =>
 let admin: string;
 beforeAll(async () => {
   await migrate(pool);
+  await openStartedPeriods(pool);
   admin = await staff();
 });
 afterAll(() => pool.end());
