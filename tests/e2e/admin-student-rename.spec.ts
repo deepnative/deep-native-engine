@@ -5,7 +5,7 @@ import { reviewedContentFixture } from "../support/reviewed-content-browser.ts";
 // name. Synthetic staff credentials stay out of traces; every name is invented.
 test.use({ trace: "off" });
 
-test("[L365] ADMINNAME-01/02 an administrator renames a student; the student list, the student's My account and Change history show it", async ({
+test("[L366] ADMINNAME-01/02 an administrator renames a student; the student list, the student's My account and Change history show it", async ({
   browser,
 }, info) => {
   const f = await reviewedContentFixture(browser, info, {

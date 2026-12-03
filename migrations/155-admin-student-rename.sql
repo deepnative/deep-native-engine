@@ -11,5 +11,5 @@ ALTER TABLE student_account_events ADD CONSTRAINT student_account_events_action_
 ALTER TABLE student_account_events DROP CONSTRAINT IF EXISTS student_account_events_check;
 ALTER TABLE student_account_events ADD CONSTRAINT student_account_events_check
  CHECK(action IN ('unarchived','renamed') OR reason IS NOT NULL);
-INSERT INTO schema_migrations(version) VALUES(154) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(155) ON CONFLICT DO NOTHING;
 COMMIT;

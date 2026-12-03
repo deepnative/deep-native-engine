@@ -39,7 +39,13 @@ function site(enabled = true) {
           }
         : { kind: "denied" as const },
     ),
-    list: vi.fn(async () => ({ kind: "ready" as const, value: [] })),
+    list: vi.fn(async () => ({
+      kind: "ready" as const,
+      value: [],
+      administration: null,
+    })),
+    allowAdministrator: vi.fn(),
+    endAdministrator: vi.fn(),
     create: vi.fn(),
     revoke: vi.fn(),
   };

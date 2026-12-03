@@ -41,7 +41,9 @@ function fakePool(handler: Handler, connect?: () => Promise<unknown>) {
   return { pool, query, release };
 }
 const memberRow = (sql: string) =>
-  sql.includes("p.kind='member'") ? { rows: [{ id: memberId }] } : undefined;
+  sql.includes("p.kind='member'") || sql.includes("FROM workspaces w")
+    ? { rows: [{ id: memberId }] }
+    : undefined;
 const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   id: keyId,
   name: "Laptop",
@@ -50,6 +52,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   revokedAt: null,
   lastUsedAt: null,
   current: true,
+  administratorUntil: null,
   ...over,
 });
 
@@ -83,7 +86,11 @@ it("MCP-07 the store lists, creates up to the limit and revokes only for the sig
   expect(await store.revoke(token, 7)).toEqual({ kind: "invalid" });
   expect(query).not.toHaveBeenCalled();
 
-  expect(await store.list(token)).toEqual({ kind: "ready", value: [entry()] });
+  expect(await store.list(token)).toEqual({
+    kind: "ready",
+    value: [entry()],
+    administration: null,
+  });
   expect(
     query.mock.calls.find(([sql]) => sql.includes("p.kind='member'"))![1],
   ).toEqual([hash(token)]);
@@ -123,6 +130,21 @@ it("MCP-07 the store says denied without a member and unavailable when the datab
     kind: "denied",
   });
   expect(none.query.mock.calls.at(-1)![0]).toBe("ROLLBACK");
+  // A member whose account is being deleted has no workspace to act in.
+  const leaving = fakePool((sql) =>
+    sql.includes("p.kind='member'") ? { rows: [{ id: memberId }] } : undefined,
+  );
+  expect(await agentKeyStore(leaving.pool).list(token)).toEqual({
+    kind: "denied",
+  });
+  // The member is locked before the workspace, as everywhere else.
+  const order = leaving.query.mock.calls.map(([sql]) => sql as string);
+  expect(
+    order.findIndex((sql) => sql.includes("p.kind='member'")),
+  ).toBeLessThan(order.findIndex((sql) => sql.includes("FROM workspaces w")));
+  expect(order.find((sql) => sql.includes("p.kind='member'"))).toContain(
+    "FOR SHARE",
+  );
 
   const down = fakePool(
     () => undefined,
@@ -281,7 +303,13 @@ async function site(keys: AgentKeys | undefined) {
   return server;
 }
 const fakeKeys = (over: Partial<AgentKeys> = {}): AgentKeys => ({
-  list: async () => ({ kind: "ready", value: [entry()] }),
+  list: async () => ({
+    kind: "ready",
+    value: [entry()],
+    administration: null,
+  }),
+  allowAdministrator: async () => ({ kind: "ready" }),
+  endAdministrator: async () => ({ kind: "ready" }),
   create: async (_token, name) => ({
     kind: "ready",
     key: `dne_agent_${"c".repeat(64)}`,
