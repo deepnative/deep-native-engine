@@ -127,7 +127,7 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 **What an agent can't do.** No tool deletes a student, gives or removes the Admin role, enters or ends administration, allows a key or changes what a key may do. Those stay in the browser. An invoice email goes to the invoice's own billing recipient; only an invoice whose delivery is unconfirmed can be sent to another address, as on the page. Recording a payment or refund moves no money.
 
-**Issuing invoices.** An issue tool's first call states the hours, rate, subtotal, tax and total. Where the site works out the tax, a typed tax is refused; where it doesn't, `taxCents` is required. Issuing never emails the invoice: that is `admin_send_invoice_email`, its own two calls.
+**Issuing invoices.** An issue tool's first call states what would be invoiced: for hours, the hours, rate, subtotal, tax and total; for coaching terms, the version, its dates, price, tax and total, who is billed, and any earlier version with overlapping dates that is already invoiced. An invoice from a draft is not issued if the rate or the hours changed after that first call. Where the site works out the tax, a typed tax is refused; where it doesn't, `taxCents` is required. Issuing never emails the invoice: that is `admin_send_invoice_email`, its own two calls.
 
 ## How it is kept safe
 

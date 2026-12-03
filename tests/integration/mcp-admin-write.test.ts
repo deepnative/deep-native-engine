@@ -1337,6 +1337,62 @@ it("MCPCOACH-04 an agent changes hours, returns a request and issues invoices fr
     "admin_return_hours:changed",
     "admin_issue_hours_invoice:changed",
   ]);
+  // PERIOD832-03: the period that holds today has not ended, so the page
+  // offers no invoice for it and neither does the tool.
+  const current = (
+    (await tool(key, "admin_list_billing_periods")).structuredContent as {
+      currentPeriod: string;
+    }
+  ).currentPeriod;
+  const early = await member("Invented Student Jo");
+  ready(
+    await invoices.setCoachingRate(credential, {
+      ownerId: early.id,
+      effectiveMonth: current.slice(0, 7),
+      cents: 12000,
+      expectedVersion: 0,
+      operationId: randomUUID(),
+    }),
+  );
+  ready(
+    await invoices.saveCoaching(early.token, {
+      month: current,
+      minutes: 60,
+      expectedRevision: 0,
+      operationId: randomUUID(),
+      name: "Invented student",
+      email: "student@example.invalid",
+      company: "Invented Co",
+    }),
+  );
+  expect(
+    (
+      await tool(key, "admin_issue_invoice_from_draft", {
+        studentReference: early.id,
+        period: current,
+        reason: "Too soon",
+        taxCents: 0,
+      })
+    ).content[0]!.text,
+  ).toContain("that period ends on");
+  // An archived student's page has no forms; the tools say to unarchive.
+  await twice(key, "admin_archive_student", {
+    studentReference: early.id,
+    reason: "Left the programme",
+  });
+  expect(
+    (
+      await tool(key, "admin_change_hours", {
+        studentReference: early.id,
+        period: current,
+        minutes: 30,
+        reason: "After archiving",
+      })
+    ).content[0]!.text,
+  ).toContain("that student is archived");
+  expect(
+    (await coachingPage(credential, early.id, current)).entry!.minutes,
+  ).toBe(60);
 });
 
 it("MCPCOACH-05 MCPCOACH-06 an agent saves coaching terms, records an agreed change and issues the terms invoice; ending administration stops a previewed one", async () => {

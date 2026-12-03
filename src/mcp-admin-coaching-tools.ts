@@ -58,6 +58,7 @@ export type CoachingInvoiceMethods =
   | "issueCoaching"
   | "issueCoachingFromDraft"
   | "issueCoachingTerms"
+  | "coachingTermsInvoice"
   | "tax"
   | "sample";
 export interface AdminCoachingStores {
@@ -112,12 +113,26 @@ async function page(
   token: string,
   id: unknown,
   period?: string,
+  /** Return is the one form the page keeps for an archived student. */
+  whenArchived = false,
 ): Promise<ToolResult | { v: Overview }> {
   if (typeof id !== "string") return refused("invalid");
   if (!stores.invoices) return refused("not-set-up");
   const read = await stores.invoices.coachingOverview(token, period, id);
-  return read.kind === "ready" ? { v: read.value } : unread(read.kind, true);
+  if (read.kind !== "ready") return unread(read.kind, true);
+  if (read.value.archived && !whenArchived)
+    return says(
+      "Nothing was changed: that student is archived, so their rates, periods, hours, terms and invoices can't be changed. Unarchive them first with admin_unarchive_student.",
+    );
+  return { v: read.value };
 }
+/** As the page: a period is invoiced only after its last day. */
+const notEnded = (v: Overview, today: string) =>
+  v.period && v.period.end >= today
+    ? says(
+        `Nothing was changed: that period ends on ${v.period.end}. Its invoice can be issued from the day after.`,
+      )
+    : null;
 const who = (v: Overview) => ({
   studentReference: v.ownerId,
   student: v.displayName,
@@ -297,15 +312,25 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       if (!("v" in read)) return read;
       const { v } = read,
         fixed = custom ? days! : LENGTHS[length]!,
-        startsOn = args.startsOn as string | undefined;
+        startsOn = args.startsOn as string | undefined,
+        first = v.billing.defaulted;
+      // On the company-wide periods the form asks when the student's own
+      // first period starts; once they have their own, only the length.
+      if (first !== (startsOn !== undefined))
+        return says(
+          first
+            ? "Nothing was changed: this student is on the company-wide periods, so say when their own first period starts with `startsOn`."
+            : "Nothing was changed: this student's own periods have been set, so only the length changes, from the next period. Leave `startsOn` out.",
+        );
       return {
         summary: {
           ...who(v),
-          current: v.billing.schedules,
-          changeWouldStartOn: v.billing.nextStart,
+          current: first ? "the company-wide periods" : v.billing.schedules,
+          ...(first
+            ? { firstPeriodStartsOn: startsOn }
+            : { changeWouldStartOn: v.billing.nextStart }),
           newLength: length,
           ...(custom ? { days } : {}),
-          ...(startsOn === undefined ? {} : { startsOn }),
         },
         bound: {
           ownerId: v.ownerId,
@@ -574,6 +599,14 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       if (!("v" in read)) return read;
       const { v } = read,
         reason = (args.reason as string).trim();
+      if (v.entry?.state === "invoiced")
+        return says(
+          "Nothing was changed: those hours are invoiced. To correct them, void the unpaid invoice first, then return the hours.",
+        );
+      if ((v.entry?.minutes ?? 0) === minutes)
+        return says(
+          "Nothing was changed: that is the figure already saved for the period.",
+        );
       return {
         summary: {
           ...who(v),
@@ -581,6 +614,15 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
           state: v.entry?.state ?? null,
           currentMinutes: v.entry?.minutes ?? null,
           newMinutes: minutes,
+          rateCents: v.rate?.cents ?? null,
+          subtotalAtThisRateCents: v.rate
+            ? coachingSubtotal(minutes, v.rate.cents)
+            : null,
+          ...(v.entry
+            ? {}
+            : {
+                note: "No hours are saved for this period. Entering them requests the invoice at once, as the student's own request would, at the rate in effect.",
+              }),
           reason,
         },
         bound: {
@@ -628,12 +670,15 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
         token,
         args.studentReference,
         args.period,
+        true,
       );
       if (!("v" in read)) return read;
       const { v } = read,
         reason = (args.reason as string).trim();
       if (!v.entry) return says(NO_HOURS);
-      if (v.entry.state !== "submitted") return says(NOT_REQUESTED);
+      // As the page: anything but a draft. The store returns issued hours
+      // only once their invoice is void and unpaid.
+      if (v.entry.state === "draft") return says(NOT_REQUESTED);
       return {
         summary: {
           ...who(v),
@@ -694,6 +739,9 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
         return says(
           "Nothing was changed: that request can't be invoiced as it stands (a zero total, or it was requested in a different billing mode). Return it with admin_return_hours.",
         );
+      // PERIOD832-03: a defined period, after its last day.
+      const early = v.month.length === 10 ? notEnded(v, v.date) : null;
+      if (early) return early;
       const chosen = issueChoice(stores, args);
       if (!("choice" in chosen)) return chosen;
       return {
@@ -718,7 +766,11 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
     apply: async (stores, token, bound) =>
       issued(await stores.invoices!.issueCoaching(token, bound)),
   }),
-  tool<Parameters<SimpleInvoiceStore["issueCoachingFromDraft"]>[1]>({
+  tool<
+    Parameters<SimpleInvoiceStore["issueCoachingFromDraft"]>[1] & {
+      stated: { minutes: number; rateCents: number };
+    }
+  >({
     name: "admin_issue_invoice_from_draft",
     title: "Issue an invoice from a saved draft",
     description: `Administrator: issue the invoice from hours one student saved but did not request an invoice for, as the student's page does. Only after the period has ended, with a reason. The invoice is not emailed; use admin_send_invoice_email. ${TWO_CALLS}`,
@@ -761,10 +813,12 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       const subtotalCents = v.rate
         ? coachingSubtotal(v.entry.minutes, v.rate.cents)
         : null;
-      if (!v.rate || subtotalCents === null)
+      if (!v.rate || !subtotalCents)
         return says(
-          "Nothing was changed: there is no hourly rate for that period, so there is no amount to invoice. Set it with admin_set_hourly_rate.",
+          "Nothing was changed: there is no amount to invoice for that period: no hourly rate (set it with admin_set_hourly_rate) or no hours.",
         );
+      const early = notEnded(v, v.toronto);
+      if (early) return early;
       const chosen = issueChoice(stores, args);
       if (!("choice" in chosen)) return chosen;
       const reason = (args.reason as string).trim();
@@ -786,11 +840,32 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
           operationId: randomUUID(),
           reason,
           ...chosen.choice,
+          stated: { minutes: v.entry.minutes, rateCents: v.rate.cents },
         },
       };
     },
-    apply: async (stores, token, bound) =>
-      issued(await stores.invoices!.issueCoachingFromDraft(token, bound)),
+    async apply(stores, token, { stated: previewed, ...input }) {
+      // The store invoices at the rate in effect when it runs. If the rate
+      // or the hours moved since the preview, the person confirmed other
+      // figures, so nothing is issued.
+      const now = await stores.invoices!.coachingOverview(
+        token,
+        input.month,
+        input.ownerId,
+      );
+      if (now.kind !== "ready") return now;
+      if (
+        now.value.rate?.cents !== previewed.rateCents ||
+        now.value.entry?.minutes !== previewed.minutes
+      )
+        return {
+          kind: "explained",
+          text: "Nothing was changed: the hourly rate or the hours changed since the first call. Call again without a code to see the figures now.",
+        };
+      return issued(
+        await stores.invoices!.issueCoachingFromDraft(token, input),
+      );
+    },
   }),
   tool<Parameters<CoachingTermsStore["save"]>[1]>({
     name: "admin_save_coaching_terms",
@@ -967,22 +1042,22 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
     async prepare(stores, token, args) {
       const read = await page(stores, token, args.studentReference);
       if (!("v" in read)) return read;
-      if (!stores.coachingTerms) return refused("not-set-up");
-      const current = await stores.coachingTerms.forStudent(
+      // What the package page's invoice card reads.
+      const card = await stores.invoices!.coachingTermsInvoice(
         token,
         read.v.ownerId,
       );
-      if (current.kind !== "ready") return unread(current.kind, true);
-      const terms = current.value;
+      if (card.kind !== "ready") return unread(card.kind, true);
+      const { terms, recipient, invoiceId, earlier } = card.value;
       if (!terms)
         return says(
           "Nothing was changed: that student has no coaching terms to invoice. Save them with admin_save_coaching_terms.",
         );
-      // The invoice goes to the saved billing details; without them the
-      // package page offers no invoice.
-      const to = await stores.invoices!.studentBilling(token, read.v.ownerId);
-      if (to.kind !== "ready") return unread(to.kind, true);
-      if (!to.value)
+      if (invoiceId)
+        return says(
+          `Nothing was changed: terms version ${terms.version} is already invoiced (invoice ${invoiceId}). To issue it again, void that invoice first.`,
+        );
+      if (!recipient)
         return says(
           "Nothing was changed: that student has no billing details to invoice. Save them with admin_set_student_billing_details.",
         );
@@ -991,10 +1066,20 @@ export const COACHING_TOOLS: Tool<unknown>[] = [
       return {
         summary: {
           ...who(read.v),
-          billedTo: to.value.name,
+          billedTo: recipient,
           termsVersion: terms.version,
+          termsFrom: terms.startsOn,
+          termsTo: terms.endsOn,
           priceCents: terms.priceCents,
           ...stated(stores, terms.priceCents, chosen.choice),
+          // TERMSINV318-08: a corrected version must not look unbilled.
+          ...(earlier.length
+            ? {
+                alreadyInvoicedForOverlappingDates: earlier,
+                warning:
+                  "An earlier terms version covering overlapping dates is already invoiced. Issue another invoice only if the student owes both; to replace the earlier one, void it first.",
+              }
+            : {}),
         },
         bound: {
           ownerId: read.v.ownerId,

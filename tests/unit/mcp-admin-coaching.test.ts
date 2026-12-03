@@ -54,7 +54,7 @@ const overview = (over: Record<string, unknown> = {}) => ({
   entry: entry(),
   billing: {
     schedules: [{ unit: "days", days: 14, startsOn: "2026-11-01" }],
-    defaulted: true,
+    defaulted: false,
     version: 3,
     nextStart: "2026-11-29",
   },
@@ -69,6 +69,9 @@ const overview = (over: Record<string, unknown> = {}) => ({
     },
   ],
   overrides: [],
+  archived: false,
+  date: "2026-12-05",
+  toronto: "2026-12-05",
   sample: false,
   ...over,
 });
@@ -78,6 +81,22 @@ function stores(over: Record<string, unknown> = {}) {
       tax: { label: "HST", rateBasisPoints: 1300 },
       sample: false,
       coachingOverview: ready(overview()),
+      coachingTermsInvoice: ready({
+        terms: {
+          id: "t",
+          version: 2,
+          priceCents: 150000,
+          startsOn: "2026-11-01",
+          endsOn: "2027-01-31",
+        },
+        recipient: {
+          name: "Invented Payer",
+          email: "old@example.invalid",
+          company: "Invented Co",
+        },
+        invoiceId: null,
+        earlier: [],
+      }),
       studentBilling: ready({
         name: "Invented Payer",
         email: "old@example.invalid",
@@ -330,6 +349,28 @@ it("MCPCOACH-02 the hourly rate, billing period, billing item and billing detail
     unit: "days",
     days: 14,
   });
+  // Once a student has their own periods only the length changes.
+  expect(
+    text(
+      await call("admin_set_billing_period", {
+        ...student,
+        length: "month",
+        startsOn: "2026-12-01",
+      }),
+    ),
+  ).toContain("Leave `startsOn` out");
+  // On the company-wide periods the form asks for their first day.
+  const defaulted = overview();
+  defaulted.billing.defaulted = true;
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "ready",
+    value: defaulted,
+  } as never);
+  expect(
+    text(
+      await call("admin_set_billing_period", { ...student, length: "month" }),
+    ),
+  ).toContain("with `startsOn`");
   const monthly = await schedule({ length: "month", startsOn: "2026-12-01" });
   expect(monthly.sent).toEqual({
     ownerId: studentId,
@@ -338,7 +379,16 @@ it("MCPCOACH-02 the hourly rate, billing period, billing item and billing detail
     expectedVersion: 3,
     operationId: uuid,
   });
-  expect(monthly.preview).toMatchObject({ startsOn: "2026-12-01" });
+  expect(monthly.preview).toEqual({
+    ...who,
+    current: "the company-wide periods",
+    firstPeriodStartsOn: "2026-12-01",
+    newLength: "month",
+  });
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "ready",
+    value: overview(),
+  } as never);
   const custom = await schedule({ length: "custom", days: 10 });
   expect(custom.sent).toMatchObject({ unit: "days", days: 10 });
   expect(custom.preview).toMatchObject({ newLength: "custom", days: 10 });
@@ -512,8 +562,35 @@ it("MCPCOACH-04 hours are changed and returned with a reason, against the revisi
     state: "submitted",
     currentMinutes: 150,
     newMinutes: 120,
+    rateCents: 8000,
+    subtotalAtThisRateCents: 16000,
     reason: "Agreed by email",
   });
+  // The figure already saved, and hours already invoiced: nothing to do.
+  expect(
+    text(
+      await call("admin_change_hours", {
+        ...student,
+        period,
+        minutes: 150,
+        reason: "x",
+      }),
+    ),
+  ).toContain("already saved");
+  fakes.invoices.coachingOverview.mockResolvedValueOnce({
+    kind: "ready",
+    value: overview({ entry: entry({ state: "invoiced" }) }),
+  } as never);
+  expect(
+    text(
+      await call("admin_change_hours", {
+        ...student,
+        period,
+        minutes: 60,
+        reason: "x",
+      }),
+    ),
+  ).toContain("are invoiced");
   expect(fakes.invoices.coachingOverview).toHaveBeenCalledWith(
     adminToken,
     period,
@@ -541,7 +618,22 @@ it("MCPCOACH-04 hours are changed and returned with a reason, against the revisi
     minutes: 60,
     reason: "Entered for them",
   });
-  expect(entered.preview).toMatchObject({ state: null, currentMinutes: null });
+  expect(entered.preview).toMatchObject({
+    state: null,
+    currentMinutes: null,
+    note: expect.stringContaining("requests the invoice at once"),
+  });
+  // No hours saved and none entered, and no rate to work an amount from.
+  expect(
+    text(
+      await call("admin_change_hours", {
+        ...student,
+        period,
+        minutes: 0,
+        reason: "x",
+      }),
+    ),
+  ).toContain("already saved");
   expect(
     fakes.invoices.overrideCoachingHours.mock.calls.at(-1)![1],
   ).toMatchObject({ expectedRevision: 0 });
@@ -845,8 +937,14 @@ it("MCPCOACH-05 terms are saved as a new version, an agreed change is recorded a
   const invoice = await twice("admin_issue_terms_invoice", student);
   expect(invoice.preview).toEqual({
     ...who,
-    billedTo: "Invented Payer",
+    billedTo: {
+      name: "Invented Payer",
+      email: "old@example.invalid",
+      company: "Invented Co",
+    },
     termsVersion: 2,
+    termsFrom: "2026-11-01",
+    termsTo: "2027-01-31",
     priceCents: 150000,
     taxCents: 19500,
     totalCents: 169500,
@@ -863,15 +961,38 @@ it("MCPCOACH-05 terms are saved as a new version, an agreed change is recorded a
     { ...student, taxCents: 5 },
     { ...student, paymentTerms: "later" },
   ]);
-  // No billing details saved: nobody to invoice.
-  fakes.invoices.studentBilling.mockResolvedValueOnce({
-    kind: "ready",
-    value: null,
-  } as never);
-  expect(text(await call("admin_issue_terms_invoice", student))).toContain(
-    "no billing details",
+  // What the package page's card says instead of offering the form.
+  const card = async (over: Record<string, unknown>) => {
+    const value = (
+      (await stores().invoices.coachingTermsInvoice()) as unknown as {
+        value: Record<string, unknown>;
+      }
+    ).value;
+    fakes.invoices.coachingTermsInvoice.mockResolvedValueOnce({
+      kind: "ready",
+      value: { ...value, ...over },
+    } as never);
+    return call("admin_issue_terms_invoice", student);
+  };
+  expect(text(await card({ recipient: null }))).toContain("no billing details");
+  expect(text(await card({ invoiceId: "inv-1" }))).toContain(
+    "already invoiced (invoice inv-1)",
   );
-  fakes.invoices.studentBilling.mockResolvedValueOnce({
+  expect(text(await card({ terms: null }))).toContain("no coaching terms");
+  // TERMSINV318-08: an earlier version with overlapping dates is named.
+  const earlier = [
+    {
+      version: 1,
+      startsOn: "2026-11-01",
+      endsOn: "2026-12-31",
+      invoiceId: "inv-0",
+    },
+  ];
+  expect(body(await card({ earlier })).willChange).toMatchObject({
+    alreadyInvoicedForOverlappingDates: earlier,
+    warning: expect.stringContaining("only if the student owes both"),
+  });
+  fakes.invoices.coachingTermsInvoice.mockResolvedValueOnce({
     kind: "denied",
   } as never);
   expect((await call("admin_issue_terms_invoice", student)).isError).toBe(true);
@@ -886,13 +1007,9 @@ it("MCPCOACH-05 terms are saved as a new version, an agreed change is recorded a
   expect(fakes.coachingTerms.save.mock.calls.at(-1)![1]).toMatchObject({
     expectedVersion: 0,
   });
-  expect(text(await call("admin_issue_terms_invoice", student))).toContain(
-    "no coaching terms",
-  );
   fakes.coachingTerms.forStudent.mockResolvedValue({
     kind: "not-found",
   } as never);
-  expect((await call("admin_issue_terms_invoice", student)).isError).toBe(true);
   expect((await call("admin_save_coaching_terms", terms)).isError).toBe(true);
 });
 
@@ -939,9 +1056,6 @@ it("MCPCOACH-06 a site without these stores, a student who is gone and an ended 
         reason: "b",
       }),
     ),
-  ).toContain("isn't set up");
-  expect(
-    text(await partial.call("admin_issue_terms_invoice", student)),
   ).toContain("isn't set up");
 
   const { call, fakes, changes } = setup();
@@ -1082,4 +1196,87 @@ it("MCPCOACH-06 every tool that names a student stops at a page it can't read, a
       await partial.call("admin_save_coaching_terms", { ...student, ...terms }),
     ),
   ).toContain("isn't set up");
+});
+
+it("MCPCOACH-04 MCPCOACH-06 an archived student, a period not yet ended, a draft with no amount and figures that moved after the preview each change nothing", async () => {
+  const { fakes, call } = setup();
+  const reads = (over: Record<string, unknown>) =>
+    fakes.invoices.coachingOverview.mockResolvedValue({
+      kind: "ready",
+      value: overview(over),
+    } as never);
+  const draft = entry({ state: "draft", snapshot: null });
+  const fromDraft = { ...student, period, reason: "They asked" };
+  // The page offers an archived student no form but Return.
+  reads({ archived: true });
+  for (const [name, args] of [
+    ["admin_set_hourly_rate", { rateCents: 9000, effectiveMonth: "2026-12" }],
+    ["admin_change_hours", { period, minutes: 60, reason: "x" }],
+    ["admin_issue_hours_invoice", { period }],
+  ] as const)
+    expect(text(await call(name, { ...student, ...args }))).toContain(
+      "that student is archived",
+    );
+  const returned = await call("admin_return_hours", {
+    ...student,
+    period,
+    reason: "Archived by mistake",
+  });
+  expect(returned.isError, text(returned)).toBeUndefined();
+  // PERIOD832-03: a period is invoiced only after its last day.
+  reads({ date: "2026-11-28", toronto: "2026-11-28" });
+  expect(
+    text(await call("admin_issue_hours_invoice", { ...student, period })),
+  ).toContain("that period ends on 2026-11-28");
+  // A calendar month has no such rule on the page's request form.
+  reads({ month: "2026-11", date: "2026-11-28" });
+  expect(
+    (await call("admin_issue_hours_invoice", { ...student, period: "2026-11" }))
+      .isError,
+  ).toBeUndefined();
+  reads({ entry: draft, date: "2026-11-28", toronto: "2026-11-28" });
+  expect(
+    text(await call("admin_issue_invoice_from_draft", fromDraft)),
+  ).toContain("that period ends on 2026-11-28");
+  // No rate, or no hours: nothing to invoice.
+  for (const over of [
+    { entry: draft, rate: null },
+    { entry: entry({ state: "draft", snapshot: null, minutes: 0 }) },
+  ]) {
+    reads(over);
+    expect(
+      text(await call("admin_issue_invoice_from_draft", fromDraft)),
+    ).toContain("there is no amount to invoice");
+  }
+  // The rate, the hours or the page itself moved between the two calls.
+  for (const [later, says] of [
+    [{ entry: draft, rate: { cents: 9000 } }, "changed since the first call"],
+    [{ entry: entry({ state: "draft", minutes: 60 }) }, "changed since"],
+    [{ entry: null }, "changed since the first call"],
+    [{ entry: draft, rate: null }, "changed since the first call"],
+  ] as const) {
+    reads({ entry: draft });
+    const first = await call("admin_issue_invoice_from_draft", fromDraft);
+    reads(later);
+    const second = await call("admin_issue_invoice_from_draft", {
+      ...fromDraft,
+      confirmationCode: body(first).confirmationCode,
+    });
+    expect(second.isError).toBe(true);
+    expect(text(second)).toContain(says);
+  }
+  reads({ entry: draft });
+  const first = await call("admin_issue_invoice_from_draft", fromDraft);
+  fakes.invoices.coachingOverview.mockResolvedValue({
+    kind: "not-found",
+  } as never);
+  expect(
+    (
+      await call("admin_issue_invoice_from_draft", {
+        ...fromDraft,
+        confirmationCode: body(first).confirmationCode,
+      })
+    ).isError,
+  ).toBe(true);
+  expect(fakes.invoices.issueCoachingFromDraft).not.toHaveBeenCalled();
 });
