@@ -731,7 +731,9 @@ afterEach(async () => {
 async function site(keys: Partial<AgentKeys> = {}, callsPerMinute?: number) {
   const web = express();
   const open = vi.fn<AgentKeys["open"]>(async (presented) =>
-    presented === key ? { kind: "ready", token, keyId, canChange: false } : { kind: "denied" },
+    presented === key
+      ? { kind: "ready", token, keyId, canChange: false }
+      : { kind: "denied" },
   );
   const s = stores();
   mountMcp(web, {
