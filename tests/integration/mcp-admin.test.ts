@@ -10,6 +10,7 @@ import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts
 import { coachingTermsStore } from "../../src/coaching-terms.ts";
 import { ADMIN_TOOL_NAMES } from "../../src/mcp-admin-tools.ts";
 import { MCP_TOOL_NAMES } from "../../src/mcp-tools.ts";
+import { cookieHash } from "../../src/member-sessions.ts";
 import {
   memberEmailAccess,
   signOutMember,
@@ -182,8 +183,8 @@ const allowances = async (id: string) =>
       [id],
     )
   ).rows;
-const ENDED =
-  "Administrator tools aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.";
+const ENDED_OR_GONE =
+  "This can't be read. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
 
 /** A student with one issued sample coaching invoice for the last period. */
 async function invoicedStudent(credential: string, name: string) {
@@ -306,8 +307,20 @@ it("MCPADM-01 MCPADM-04 a key is never an administrator until its owner allows i
       )
     ).status,
   ).toBe(400);
-  // A second browser of the same administrator, with no administration of
-  // its own, can't use the first browser's credential either.
+  // A second browser of the same administrator, signed in but with no
+  // administration of its own, can't use the first browser's credential.
+  const second = randomBytes(32).toString("hex");
+  await pool.query(
+    "INSERT INTO member_sessions(token_hash,principal_id,expires_at) VALUES($1,$2,clock_timestamp()+INTERVAL '1 hour')",
+    [cookieHash(second), owner.id],
+  );
+  const there = await page("/account/agent-keys", second, credential);
+  expect(there.status).toBe(200);
+  expect(there.text).toContain("Laptop");
+  expect(there.text).not.toContain("Allow administrator tools");
+  const other = await form(path, second, credential);
+  expect(other.status).toBe(403);
+  expect(other.text).toContain("Enter administration first");
   expect(await allowances(id)).toEqual([]);
   expect(await allowances(theirs.id)).toEqual([]);
   expect(await allowed(key)).toBe(false);
@@ -462,21 +475,29 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
   await allow();
   expect(await allowed(key)).toBe(true);
 
-  // The Admin role is removed while the session rows are still live: the
-  // stores' own check refuses each call.
+  // The Admin role is removed while the session rows are still live. The
+  // stores' own check refuses the value the stores were finding the
+  // administrator by, and the next key check drops the tools.
+  const before = await keys.open(key);
+  if (before.kind !== "ready" || !before.administratorToken)
+    throw Error("No administrator value");
+  expect((await entry.console!(before.administratorToken)).kind).toBe("ready");
   await pool.query(
     "DELETE FROM account_roles WHERE email_hash=$1 AND role='admin'",
     [owner.emailHash],
   );
-  const refused = (await tool(key, "admin_list_students")).result!;
-  expect(refused.isError).toBe(true);
-  expect(refused.content[0]!.text).toBe(ENDED);
+  expect(await entry.console!(before.administratorToken)).toEqual({
+    kind: "denied",
+  });
+  expect(await invoices.adminOverview(before.administratorToken)).toEqual({
+    kind: "denied",
+  });
+  expect(await allowed(key)).toBe(false);
+  for (const name of ADMIN_TOOL_NAMES)
+    expect((await tool(key, name)).error?.code).toBe(-32602);
   expect(
-    (await tool(key, "admin_list_invoices")).result!.content[0]!.text,
-  ).toBe(ENDED);
-  expect((await tool(key, "admin_list_roles")).result!.content[0]!.text).toBe(
-    ENDED,
-  );
+    (await page("/account/agent-keys", owner.token, credential)).text,
+  ).not.toContain("Administrator tools are allowed until");
   // And it can't be allowed again without the role.
   expect((await form(path, owner.token, credential)).status).toBe(403);
   await pool.query(
@@ -486,6 +507,14 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
   expect(
     (await tool(key, "admin_list_students")).result!.isError,
   ).toBeUndefined();
+  // A student reference that isn't a live account says so, not only "ended".
+  const gone = (
+    await tool(key, "admin_list_invoices", {
+      studentReference: randomUUID(),
+    })
+  ).result!;
+  expect(gone.isError).toBe(true);
+  expect(gone.content[0]!.text).toBe(ENDED_OR_GONE);
 
   // The administrator session runs out.
   await pool.query(
@@ -520,6 +549,12 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
     (await form(`/account/agent-keys/${spare.id}/revoke`, owner.token)).status,
   ).toBe(303);
   expect((await mcp(spare.key, "tools/list", {})).status).toBe(401);
+  expect(await allowances(spare.id)).toEqual([{ live: false }]);
+  expect(
+    (await page("/operator/changes", owner.token, credential)).text,
+  ).toContain(
+    "Invented Owner Ode ended administrator tools for an agent key: Spare.",
+  );
 
   // Signing out ends the key, and the administrator session with it.
   expect(await signOutMember(pool, owner.token, true)).toBe("signed_out");

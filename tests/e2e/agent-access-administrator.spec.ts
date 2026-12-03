@@ -22,7 +22,7 @@ test.afterAll(async () => control.end());
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test("[L364] MCPADM-01..06 an administrator allows their agent key from the browser, the agent reads Students with it, and End administration stops it, at 375px wide", async ({
+test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key from the browser, the agent reads Students with it, and End administration stops it, at 375px wide", async ({
   page,
 }) => {
   const storage = await mkdtemp(join(tmpdir(), "dne-agent-admin-"));

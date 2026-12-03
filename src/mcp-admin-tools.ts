@@ -43,10 +43,21 @@ export interface AdminMcpStores {
 
 const ENDED =
   "Administrator tools aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.";
-/** A store's refusal in plain words; `denied` means the allowance is over. */
-function refusal(kind: string): ToolResult {
+const ENDED_OR_GONE =
+  "This can't be read. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
+/** The Students page's own limit on a search. */
+const SEARCH_MAX = 120;
+/**
+ * A store's refusal in plain words. `denied` means the allowance is over,
+ * or, when the call named a student, that the student's account is not live:
+ * the stores give one answer for both.
+ */
+function refusal(kind: string, namedStudent = false): ToolResult {
   if (kind === "denied")
-    return { isError: true, content: [{ type: "text", text: ENDED }] };
+    return {
+      isError: true,
+      content: [{ type: "text", text: namedStudent ? ENDED_OR_GONE : ENDED }],
+    };
   return refused(
     kind === "invalid" || kind === "not-found" || kind === "conflict"
       ? kind
@@ -78,7 +89,8 @@ const TOOLS: AdminTool[] = [
         page: { type: "integer", description: "Page number, from 1." },
         search: {
           type: "string",
-          description: "Part of a name, or one student reference.",
+          description:
+            "Part of a name, or one student reference. At most 120 characters.",
         },
         archived: {
           type: "boolean",
@@ -94,7 +106,8 @@ const TOOLS: AdminTool[] = [
           page: "integer",
           search: "string",
           archived: "boolean",
-        })
+        }) ||
+        ((args.search as string | undefined)?.length ?? 0) > SEARCH_MAX
       )
         return refused("invalid");
       if (!stores.administration?.console) return refused("not-set-up");
@@ -106,10 +119,15 @@ const TOOLS: AdminTool[] = [
       if (result.kind !== "ready") return refusal(result.kind);
       const v = result.value;
       return data({
-        students: v.members.map(({ id, coaching, ...student }) => ({
-          studentReference: id,
-          ...student,
-          earlier: coaching ?? null,
+        // The columns of the Students table, and nothing else the store read.
+        students: v.members.map((m) => ({
+          studentReference: m.id,
+          displayName: m.displayName ?? null,
+          joined: m.joined,
+          rateCents: m.rateCents ?? null,
+          thisMonth: m.thisMonth ?? null,
+          lastMonth: m.lastMonth ?? null,
+          earlier: m.coaching ?? null,
         })),
         months: v.months,
         total: v.total,
@@ -166,7 +184,7 @@ const TOOLS: AdminTool[] = [
         student,
         args.year as number | undefined,
       );
-      if (result.kind !== "ready") return refusal(result.kind);
+      if (result.kind !== "ready") return refusal(result.kind, true);
       return data({
         studentReference: result.value.ownerId,
         displayName: result.value.displayName,
@@ -213,7 +231,8 @@ const TOOLS: AdminTool[] = [
         (args.view ?? "all") as InvoiceView,
         (args.page as number | undefined) ?? 1,
       );
-      if (result.kind !== "ready") return refusal(result.kind);
+      if (result.kind !== "ready")
+        return refusal(result.kind, args.studentReference !== undefined);
       const { invoices, summary, coachingPending, openPlans } = result.value;
       return data({
         invoices,

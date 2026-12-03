@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import express, { type ErrorRequestHandler, type Express } from "express";
 import { agentKeyShaped, type AgentKeys } from "./agent-keys.ts";
 import { answer, parseFailure } from "./mcp-protocol.ts";
@@ -13,6 +14,7 @@ export const MCP_CALLS_PER_MINUTE = 120;
 export const MCP_REFUSALS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
 const ADDRESSES = 10_000;
+const GOOD_MS = 10 * 60_000;
 
 /** A fixed one-minute window per key, kept in this process. */
 export function callLimiter(limit: number, now: () => number = Date.now) {
@@ -33,10 +35,15 @@ export function callLimiter(limit: number, now: () => number = Date.now) {
 
 /**
  * #920 MCPADM-05: once an address has presented `limit` refused, well-formed
- * keys in a minute, it is answered before the database until the minute passes.
+ * keys in a minute, it is answered before the database until the minute
+ * passes. A key that opened in the last ten minutes is still let through, so
+ * the limit protects the database and never a neighbour's working agent.
  */
 export function refusalLimiter(limit: number, now: () => number = Date.now) {
   const windows = new Map<string, { started: number; refusals: number }>();
+  // Fingerprints of keys that opened lately: someone else's refused keys from
+  // a shared address must not lock a working agent out.
+  const good = new Map<string, number>();
   const live = (address: string) => {
     const window = windows.get(address);
     if (window && now() - window.started < WINDOW_MS) return window;
@@ -50,6 +57,16 @@ export function refusalLimiter(limit: number, now: () => number = Date.now) {
       return window && window.refusals >= limit
         ? Math.ceil((window.started + WINDOW_MS - now()) / 1000)
         : 0;
+    },
+    /** A key that just opened is let through a block on its address. */
+    known(fingerprint: string) {
+      const at = good.get(fingerprint);
+      return at !== undefined && now() - at < GOOD_MS;
+    },
+    opened(fingerprint: string) {
+      good.delete(fingerprint);
+      good.set(fingerprint, now());
+      if (good.size > ADDRESSES) good.delete(good.keys().next().value!);
     },
     refused(address: string) {
       const window = live(address) ?? { started: now(), refusals: 0 };
@@ -109,8 +126,11 @@ export function mountMcp(
       req.socket.remoteAddress,
       req.get("x-forwarded-for"),
     ).key;
+    const fingerprint = createHash("sha256")
+      .update(presented?.[1] ?? "")
+      .digest("hex");
     const blocked = refusals.blocked(address);
-    if (blocked) {
+    if (blocked && !refusals.known(fingerprint)) {
       slowed(res, blocked);
       return;
     }
@@ -126,6 +146,7 @@ export function mountMcp(
       });
       return;
     }
+    refusals.opened(fingerprint);
     const wait = admitted(opened.keyId);
     if (wait) {
       slowed(res, wait);

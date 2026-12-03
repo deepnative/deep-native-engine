@@ -106,20 +106,26 @@ export function agentKeyName(value: unknown): string | null {
     : null;
 }
 
+// The member is locked before their workspace, the order every other
+// transaction on the account uses (see migration 130).
 const MEMBER = `SELECT p.id FROM principals p
- JOIN workspaces w ON w.owner_principal_id=p.id AND w.deleting_at IS NULL
  WHERE p.token_hash=$1 AND p.kind='member' AND p.revoked_at IS NULL
-   AND p.expires_at>clock_timestamp() LIMIT 1 FOR UPDATE OF w`;
+   AND p.expires_at>clock_timestamp() LIMIT 1 FOR SHARE`;
+const WORKSPACE = `SELECT 1 FROM workspaces w
+ WHERE w.owner_principal_id=$1 AND w.deleting_at IS NULL FOR UPDATE`;
 const COLUMNS = `k.id,k.name,k.created_at AS "createdAt",k.expires_at AS "expiresAt",
    k.revoked_at AS "revokedAt",k.last_used_at AS "lastUsedAt",
    (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current,
    (SELECT LEAST(a.expires_at,s.expires_at) FROM agent_key_administration g
      JOIN administrator_sessions a ON a.staff_id=g.staff_id
+       AND a.member_id=k.principal_id
        AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
-     JOIN principals s ON s.id=g.staff_id AND s.revoked_at IS NULL
-       AND s.expires_at>clock_timestamp()
+     JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
+       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
     WHERE g.key_id=k.id AND g.ended_at IS NULL AND k.revoked_at IS NULL
-      AND k.expires_at>clock_timestamp()) AS "administratorUntil"`;
+      AND k.expires_at>clock_timestamp()
+      AND EXISTS(SELECT 1 FROM authorized_staff_profiles f
+       WHERE f.principal_id=s.id AND f.role='platform_admin')) AS "administratorUntil"`;
 // Working keys first, so one can always be seen and revoked.
 const LIST = `SELECT ${COLUMNS} FROM agent_keys k WHERE k.principal_id=$1
  ORDER BY current DESC,k.created_at DESC,k.id DESC LIMIT ${AGENT_KEY_LIMIT + AGENT_KEY_ENDED_KEPT}`;
@@ -159,7 +165,11 @@ const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
        AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
      JOIN principals s ON s.id=g.staff_id AND s.kind='staff'
        AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-    WHERE g.key_id=k.id AND g.ended_at IS NULL) AS administrator`;
+    WHERE g.key_id=k.id AND g.ended_at IS NULL
+      -- The fence every administrator page reads: the Admin role, the
+      -- member's sign-in in that browser, and the session itself.
+      AND EXISTS(SELECT 1 FROM authorized_staff_profiles f
+       WHERE f.principal_id=s.id AND f.role='platform_admin')) AS administrator`;
 // #920: the administrator session this browser holds for this member. The
 // same fence every administrator page reads decides whether it still counts.
 const ADMINISTRATION = `SELECT a.staff_id AS "staffId",LEAST(a.expires_at,s.expires_at) AS until
@@ -202,6 +212,8 @@ async function withMember<T extends { kind: string }>(
       await client.query<{ id: string }>(MEMBER, [hash(memberToken)])
     ).rows[0];
     if (!member) throw new Denied();
+    if (!(await client.query(WORKSPACE, [member.id])).rows.length)
+      throw new Denied();
     result = await work(client, member.id);
     await client.query("COMMIT");
     committed = true;
@@ -331,6 +343,20 @@ export function agentKeyStore(
         ).rows[0];
         // An already revoked key, or someone else's, changes nothing.
         if (revoked) {
+          // #920: a revoked key's allowance is ended and recorded with it.
+          const ended = (
+            await client.query<{ staffId: string; name: string }>(END, [
+              id,
+              memberId,
+            ])
+          ).rows[0];
+          if (ended)
+            await client.query(EVENT, [
+              ended.staffId,
+              "ended",
+              ended.name,
+              null,
+            ]);
           forget(cookieHash(storeToken(revoked.key_hash)));
           forget(cookieHash(administratorToken(revoked.key_hash)));
         }

@@ -64,7 +64,9 @@ function fakePool(handler: Handler) {
   };
 }
 const memberRow = (sql: string) =>
-  sql.includes("p.kind='member'") ? { rows: [{ id: memberId }] } : undefined;
+  sql.includes("p.kind='member'") || sql.includes("FROM workspaces w")
+    ? { rows: [{ id: memberId }] }
+    : undefined;
 const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   id: keyId,
   name: "Laptop",
@@ -241,14 +243,21 @@ it("MCPADM-02 each administrator tool calls its page's store method as the admin
     undefined,
     { page: 2, search: "Inv", archived: true },
   );
+  // Only the Students table's columns: no starting point or goal.
+  expect(
+    (students.structuredContent as { students: unknown[] }).students,
+  ).toEqual([
+    {
+      studentReference: studentId,
+      displayName: "Invented Student",
+      joined: new Date("2026-11-01T00:00:00Z"),
+      rateCents: 9000,
+      thisMonth: null,
+      lastMonth: null,
+      earlier: null,
+    },
+  ]);
   expect(students.structuredContent).toMatchObject({
-    students: [
-      {
-        studentReference: studentId,
-        displayName: "Invented Student",
-        rateCents: 9000,
-      },
-    ],
     total: 1,
     page: 1,
     awaitingReview: [{ studentReference: studentId, minutes: 90 }],
@@ -345,6 +354,7 @@ it("MCPADM-02 an administrator tool refuses bad arguments, a missing area and a 
   for (const [name, args] of [
     ["admin_list_students", { page: "2" }],
     ["admin_list_students", { ownerId: studentId }],
+    ["admin_list_students", { search: "x".repeat(121) }],
     ["admin_get_student_coaching", {}],
     ["admin_get_student_coaching", { studentReference: 7 }],
     ["admin_list_invoices", { view: 7 }],
@@ -391,10 +401,17 @@ it("MCPADM-02 an administrator tool refuses bad arguments, a missing area and a 
     text: "Administrator tools aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.",
   };
   expect(await said("admin_list_students")).toMatchObject(ended);
+  // With a student named, the stores' one refusal may mean either thing.
+  const either = {
+    text: "This can't be read. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.",
+  };
   expect(
     await said("admin_get_student_coaching", { studentReference: studentId }),
-  ).toMatchObject(ended);
+  ).toMatchObject(either);
   expect(await said("admin_list_invoices")).toMatchObject(ended);
+  expect(
+    await said("admin_list_invoices", { studentReference: studentId }),
+  ).toMatchObject(either);
   expect(await said("admin_get_invoice", { invoiceId })).toMatchObject({
     text: "Nothing was found with that reference.",
   });
@@ -776,11 +793,20 @@ it("MCPADM-05 unknown keys from one address are answered before the database aft
   expect(limiter.blocked("a")).toBe(1);
   now = 60_000;
   expect(limiter.blocked("a")).toBe(0);
+  // A key that opened lately is let through a block; an old one isn't.
+  expect(limiter.known("k")).toBe(false);
+  limiter.opened("k");
+  expect(limiter.known("k")).toBe(true);
+  now += 10 * 60_000;
+  expect(limiter.known("k")).toBe(false);
   // Only so many addresses are remembered; the oldest is let go.
   const many = refusalLimiter(1, () => 0);
   for (let i = 0; i <= 10_000; i++) many.refused(`address-${i}`);
   expect(many.blocked("address-0")).toBe(0);
   expect(many.blocked("address-10000")).toBe(60);
+  for (let i = 0; i <= 10_000; i++) many.opened(`key-${i}`);
+  expect(many.known("key-0")).toBe(false);
+  expect(many.known("key-10000")).toBe(true);
 
   const open = vi.fn(async (key: unknown) =>
     key === "good"
@@ -810,8 +836,9 @@ it("MCPADM-05 unknown keys from one address are answered before the database aft
   expect(slowed.status).toBe(429);
   expect(Number(slowed.headers["retry-after"])).toBeGreaterThan(0);
   expect(open).toHaveBeenCalledTimes(5);
-  // Until the minute passes even a good key waits: the address is slowed.
+  // A key not seen working lately waits with the address.
   expect((await post("good")).status).toBe(429);
+  expect(open).toHaveBeenCalledTimes(5);
 });
 
 it("MCPADM-02 the endpoint hands the administrator value to the tools only when the key check returned one", async () => {
@@ -857,6 +884,51 @@ it("MCPADM-02 the endpoint hands the administrator value to the tools only when 
     search: undefined,
     archived: undefined,
   });
+});
+
+it("MCPADM-05 a key that was working is not locked out by someone else's refused keys from the same address", async () => {
+  const working = `dne_agent_${"1".repeat(64)}`;
+  const open = vi.fn(async (key: unknown) =>
+    key === working
+      ? { kind: "ready" as const, token: member, keyId }
+      : { kind: "denied" as const },
+  );
+  const app = express();
+  mountMcp(app, {
+    keys: { open } as unknown as AgentKeys,
+    origin,
+    stores: members,
+    refusalsPerMinute: 1,
+  });
+  const server = await listenLoopback(app);
+  servers.push(server);
+  const post = (key: string) =>
+    request(server)
+      .post("/mcp")
+      .set("Authorization", `Bearer ${key}`)
+      .send({ jsonrpc: "2.0", id: 1, method: "ping" });
+  expect((await post(working)).status).toBe(200);
+  expect((await post(`dne_agent_${"0".repeat(64)}`)).status).toBe(401);
+  expect((await post(`dne_agent_${"2".repeat(64)}`)).status).toBe(429);
+  expect((await post(working)).status).toBe(200);
+});
+
+it("MCPADM-03 revoking a key with administrator tools allowed ends and records that too", async () => {
+  const { pool, query } = fakePool((sql) => {
+    if (sql.startsWith("UPDATE agent_keys SET revoked_at"))
+      return { rows: [{ key_hash: "f".repeat(64) }] };
+    if (sql.startsWith("UPDATE agent_key_administration g SET ended_at"))
+      return { rows: [{ staffId, name: "Laptop", keyHash: "f".repeat(64) }] };
+    return memberRow(sql);
+  });
+  expect(await agentKeyStore(pool, secret).revoke(member, keyId)).toEqual({
+    kind: "ready",
+  });
+  expect(
+    query.mock.calls.find(([sql]) =>
+      sql.includes("INSERT INTO agent_key_administration_events"),
+    )![1],
+  ).toEqual([staffId, "ended", "Laptop", null]);
 });
 
 it("AC5 Change history says when a key was allowed administrator tools and when that was ended", () => {
