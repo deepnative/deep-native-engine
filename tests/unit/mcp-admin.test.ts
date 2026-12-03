@@ -76,6 +76,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   lastUsedAt: null,
   current: true,
   administratorUntil: null,
+  canChange: false,
   ...over,
 });
 
@@ -632,6 +633,7 @@ it("MCPADM-02 the list says whether this browser has administration open and whi
   expect(await store.list(member, staff)).toEqual({
     kind: "ready",
     value: [entry({ administratorUntil: until })],
+    changes: [],
     administration: until,
   });
   query.mockClear();
@@ -826,7 +828,7 @@ it("MCPADM-05 unknown keys from one address are answered before the database aft
 
   const open = vi.fn(async (key: unknown) =>
     key === "good"
-      ? { kind: "ready" as const, token: member, keyId }
+      ? { kind: "ready" as const, token: member, keyId, canChange: false }
       : { kind: "denied" as const },
   );
   const app = express();
@@ -906,7 +908,7 @@ it("MCPADM-05 a key that was working is not locked out by someone else's refused
   const working = `dne_agent_${"1".repeat(64)}`;
   const open = vi.fn(async (key: unknown) =>
     key === working
-      ? { kind: "ready" as const, token: member, keyId }
+      ? { kind: "ready" as const, token: member, keyId, canChange: false }
       : { kind: "denied" as const },
   );
   const app = express();

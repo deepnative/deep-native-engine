@@ -4,6 +4,7 @@ import type { CoachingTermsStore } from "./coaching-terms.ts";
 import type { MemberExportStore } from "./member-export.ts";
 import type { AdminMcpStores } from "./mcp-admin-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
+import type { ChangeStores } from "./mcp-write-tools.ts";
 import { publicProgramReceipt, type ProgramStore } from "./program-values.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
 import type {
@@ -33,6 +34,8 @@ export interface McpStores {
   pdf?: typeof invoicePdf;
   /** #920: what an allowed key reads as its owner's administrator session. */
   admin?: AdminMcpStores;
+  /** #929: what a key that can make changes calls to change its owner's account. */
+  changes?: ChangeStores;
 }
 
 const REFUSALS = {

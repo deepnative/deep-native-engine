@@ -41,13 +41,26 @@ export interface AgentKeyEntry {
   current: boolean;
   /** #920: administrator tools are allowed for this key until then. */
   administratorUntil: Date | null;
+  /** #929: its owner chose, as it was created, that it can make changes. */
+  canChange: boolean;
 }
+/** #929: one change an agent's key was used to make, as its owner reads it. */
+export interface AgentChangeEntry {
+  keyName: string;
+  tool: string;
+  outcome: "started" | "changed" | "refused" | "uncertain";
+  occurredAt: Date;
+}
+/** #929: how many of the latest changes Agent access lists. */
+export const AGENT_CHANGES_LISTED = 20;
 export type AgentKeyList =
   | {
       kind: "ready";
       value: AgentKeyEntry[];
       /** #920: when this browser's administrator session ends, if it has one. */
       administration: Date | null;
+      /** #929: the latest changes this member's agents made, newest first. */
+      changes: AgentChangeEntry[];
     }
   | { kind: "denied" | "unavailable" };
 export type AgentKeyCreated =
@@ -73,12 +86,22 @@ export type AgentKeyOpened =
       keyId: string;
       /** #920: what the stores find the administrator session by, if allowed. */
       administratorToken?: string;
+      /** #929: whether its owner made it a key that can make changes. */
+      canChange: boolean;
     }
   | { kind: "denied" | "unavailable" };
 export interface AgentKeys {
   /** The signed-in member's own keys, newest first. Never the key itself. */
   list(memberToken: string, staffCredential?: string): Promise<AgentKeyList>;
-  create(memberToken: string, name: unknown): Promise<AgentKeyCreated>;
+  /**
+   * #929: `canChange` makes a key that can also make changes. Only this
+   * form decides that; nothing changes it afterwards and no tool can.
+   */
+  create(
+    memberToken: string,
+    name: unknown,
+    canChange?: boolean,
+  ): Promise<AgentKeyCreated>;
   revoke(memberToken: string, id: unknown): Promise<AgentKeyChange>;
   /**
    * #920: let one of the member's working keys use administrator tools for as
@@ -115,6 +138,7 @@ const WORKSPACE = `SELECT 1 FROM workspaces w
  WHERE w.owner_principal_id=$1 AND w.deleting_at IS NULL FOR UPDATE`;
 const COLUMNS = `k.id,k.name,k.created_at AS "createdAt",k.expires_at AS "expiresAt",
    k.revoked_at AS "revokedAt",k.last_used_at AS "lastUsedAt",
+   k.can_change AS "canChange",
    (k.revoked_at IS NULL AND k.expires_at>clock_timestamp()) AS current,
    (SELECT LEAST(a.expires_at,s.expires_at) FROM agent_key_administration g
      JOIN administrator_sessions a ON a.staff_id=g.staff_id
@@ -132,8 +156,8 @@ const LIST = `SELECT ${COLUMNS} FROM agent_keys k WHERE k.principal_id=$1
 const CURRENT = `SELECT count(*)::integer AS current FROM agent_keys k
  WHERE k.principal_id=$1 AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`;
 const CREATE = `WITH k AS (
-   INSERT INTO agent_keys(id,principal_id,name,key_hash,account_hash,created_at,expires_at)
-   SELECT $2,p.id,$3,$4,p.token_hash,t.now,t.now+make_interval(days=>$5)
+   INSERT INTO agent_keys(id,principal_id,name,key_hash,account_hash,created_at,expires_at,can_change)
+   SELECT $2,p.id,$3,$4,p.token_hash,t.now,t.now+make_interval(days=>$5),$6
    FROM principals p,(SELECT clock_timestamp() AS now) t WHERE p.id=$1 RETURNING *)
  SELECT ${COLUMNS} FROM k`;
 // Only the newest ended keys are kept, so the list stays whole and bounded.
@@ -149,17 +173,19 @@ const REVOKE = `UPDATE agent_keys SET revoked_at=clock_timestamp()
 // live session. Before that the one browser holds the account value itself,
 // and signing out replaces it, so the key must have been made under the
 // value the account still has.
-const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
- FROM principals p
- WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
+/** Key `k` works and its owner `p` is still a signed-in member. */
+export const WORKING_KEY = `k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
    AND p.id=k.principal_id AND p.kind='member' AND p.revoked_at IS NULL
    AND p.expires_at>clock_timestamp()
    AND EXISTS(SELECT 1 FROM workspaces w WHERE w.owner_principal_id=p.id AND w.deleting_at IS NULL)
    AND CASE WHEN p.separate_sessions
      THEN EXISTS(SELECT 1 FROM member_sessions s
        WHERE s.principal_id=p.id AND s.expires_at>clock_timestamp())
-     ELSE k.account_hash=p.token_hash END
- RETURNING k.id,p.token_hash AS account,
+     ELSE k.account_hash=p.token_hash END`;
+const OPEN = `UPDATE agent_keys k SET last_used_at=clock_timestamp()
+ FROM principals p
+ WHERE k.key_hash=$1 AND ${WORKING_KEY}
+ RETURNING k.id,p.token_hash AS account,k.can_change AS "canChange",
    (SELECT s.token_hash FROM agent_key_administration g
      JOIN administrator_sessions a ON a.staff_id=g.staff_id AND a.member_id=p.id
        AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
@@ -188,6 +214,10 @@ const END = `UPDATE agent_key_administration g SET ended_at=clock_timestamp()
  FROM agent_keys k WHERE g.key_id=$1 AND k.id=g.key_id AND k.principal_id=$2
    AND g.ended_at IS NULL
  RETURNING g.staff_id AS "staffId",k.key_hash AS "keyHash"`;
+// #929: what the owner reads on Agent access; the rows go with the account.
+const CHANGES = `SELECT e.key_name AS "keyName",e.tool,e.outcome,e.occurred_at AS "occurredAt"
+ FROM agent_change_events e WHERE e.principal_id=$1
+ ORDER BY e.occurred_at DESC,e.id DESC LIMIT ${AGENT_CHANGES_LISTED}`;
 // Kept after the account is deleted, so it never holds the key's name.
 const EVENT = `INSERT INTO agent_key_administration_events(actor_id,action,until)
  VALUES($1,$2,$3)`;
@@ -269,6 +299,8 @@ export function agentKeyStore(
         administration:
           (await administration(client, memberToken, memberId, staffCredential))
             ?.until ?? null,
+        changes: (await client.query<AgentChangeEntry>(CHANGES, [memberId]))
+          .rows,
       })),
     async allowAdministrator(memberToken, staffCredential, id) {
       if (typeof id !== "string" || !UUID.test(id)) return { kind: "invalid" };
@@ -305,7 +337,7 @@ export function agentKeyStore(
         return { kind: "ready" as const };
       });
     },
-    async create(memberToken, value) {
+    async create(memberToken, value, canChange = false) {
       const name = agentKeyName(value);
       if (!name) return { kind: "invalid" };
       const key = AGENT_KEY_PREFIX + randomBytes(32).toString("hex");
@@ -322,6 +354,7 @@ export function agentKeyStore(
             name,
             cookieHash(key),
             AGENT_KEY_DAYS,
+            canChange === true,
           ])
         ).rows[0]!;
         await client.query(PRUNE, [memberId, AGENT_KEY_ENDED_KEPT]);
@@ -360,6 +393,7 @@ export function agentKeyStore(
             id: string;
             account: string;
             administrator?: string | null;
+            canChange?: boolean;
           }>(OPEN, [keyHash])
         ).rows[0];
         if (!row) {
@@ -372,7 +406,12 @@ export function agentKeyStore(
         // session, and each store still checks that session itself.
         if (!row.administrator) {
           forget(staffBrowser);
-          return { kind: "ready", token, keyId: row.id };
+          return {
+            kind: "ready",
+            token,
+            keyId: row.id,
+            canChange: row.canChange === true,
+          };
         }
         remember([[staffBrowser, row.administrator]]);
         return {
@@ -380,6 +419,7 @@ export function agentKeyStore(
           token,
           keyId: row.id,
           administratorToken: administrator,
+          canChange: row.canChange === true,
         };
       } catch {
         forget(browser);

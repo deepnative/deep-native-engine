@@ -53,6 +53,7 @@ const entry = (over: Partial<AgentKeyEntry> = {}): AgentKeyEntry => ({
   lastUsedAt: null,
   current: true,
   administratorUntil: null,
+  canChange: false,
   ...over,
 });
 
@@ -90,6 +91,7 @@ it("MCP-07 the store lists, creates up to the limit and revokes only for the sig
     kind: "ready",
     value: [entry()],
     administration: null,
+    changes: [],
   });
   expect(
     query.mock.calls.find(([sql]) => sql.includes("p.kind='member'"))![1],
@@ -109,6 +111,8 @@ it("MCP-07 the store lists, creates up to the limit and revokes only for the sig
     "Desk",
     cookieHash(created.key),
     30,
+    // #929: a key is read-only unless its owner chose otherwise.
+    false,
   ]);
   expect(JSON.stringify(query.mock.calls)).not.toContain(created.key);
 
@@ -234,7 +238,7 @@ it("MCP-07 the page explains keys, shows a new key once, and lists working and e
   const none = text(agentKeysPage([], "csrf-token", origin));
   expect(none).toContain("You have no working keys.");
   expect(none).toContain("Create a key for 30 days");
-  expect(none).toContain("can't change anything");
+  expect(none).toContain("A key only reads unless you tick the box");
   expect(none).not.toContain("Ended");
   expect(none).not.toContain("dne_agent_");
 
@@ -307,6 +311,7 @@ const fakeKeys = (over: Partial<AgentKeys> = {}): AgentKeys => ({
     kind: "ready",
     value: [entry()],
     administration: null,
+    changes: [],
   }),
   allowAdministrator: async () => ({ kind: "ready" }),
   endAdministrator: async () => ({ kind: "ready" }),
@@ -340,7 +345,7 @@ it("MCP-06 MCP-07 the Agent access forms create and revoke, and say plainly what
   expect(made.status).toBe(200);
   expect(made.headers["cache-control"]).toBe("no-store");
   expect(made.text).toContain(`dne_agent_${"c".repeat(64)}`);
-  expect(create).toHaveBeenCalledWith(token, "Desk");
+  expect(create).toHaveBeenCalledWith(token, "Desk", false);
   // Unknown fields and repeated fields are refused before the store.
   for (const body of ["name=Desk&other=1", "name=a&name=b"])
     expect(

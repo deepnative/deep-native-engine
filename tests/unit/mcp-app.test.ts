@@ -36,6 +36,7 @@ function site(enabled = true) {
             kind: "ready" as const,
             token: "d".repeat(64),
             keyId: "22222222-2222-4222-8222-222222222222",
+            canChange: false,
           }
         : { kind: "denied" as const },
     ),
@@ -43,6 +44,7 @@ function site(enabled = true) {
       kind: "ready" as const,
       value: [],
       administration: null,
+      changes: [],
     })),
     allowAdministrator: vi.fn(),
     endAdministrator: vi.fn(),

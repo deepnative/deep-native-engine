@@ -731,7 +731,7 @@ afterEach(async () => {
 async function site(keys: Partial<AgentKeys> = {}, callsPerMinute?: number) {
   const web = express();
   const open = vi.fn<AgentKeys["open"]>(async (presented) =>
-    presented === key ? { kind: "ready", token, keyId } : { kind: "denied" },
+    presented === key ? { kind: "ready", token, keyId, canChange: false } : { kind: "denied" },
   );
   const s = stores();
   mountMcp(web, {
@@ -905,7 +905,7 @@ it("MCP-03 the endpoint compares Origin with the site's address at the time of t
     late = { origin: "http://127.0.0.1:0" };
   mountMcp(web, {
     keys: {
-      open: async () => ({ kind: "ready", token, keyId }),
+      open: async () => ({ kind: "ready", token, keyId, canChange: false }),
     } as unknown as AgentKeys,
     get origin() {
       return late.origin;

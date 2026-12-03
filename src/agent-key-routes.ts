@@ -72,6 +72,7 @@ export function mountAgentKeys(
           fresh,
           problem,
           listed.kind === "ready" ? listed.administration : null,
+          listed.kind === "ready" ? listed.changes : [],
         ),
       );
   };
@@ -83,8 +84,17 @@ export function mountAgentKeys(
   });
   app.post(AGENT_KEYS_PATH, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!fields(req, ["name"])) return send(res, agentKeysRefusal("invalid"));
-    const result = await keys.create(token(res), req.body.name);
+    // #929 MCPWRITE-01: a key can make changes only when this box is ticked.
+    if (
+      !fields(req, ["name", "changes"]) ||
+      !["yes", undefined].includes(req.body.changes)
+    )
+      return send(res, agentKeysRefusal("invalid"));
+    const result = await keys.create(
+      token(res),
+      req.body.name,
+      req.body.changes === "yes",
+    );
     if (result.kind === "denied") return res.redirect(303, "/");
     if (result.kind === "unavailable")
       return send(res, agentKeysRefusal("unavailable"));
