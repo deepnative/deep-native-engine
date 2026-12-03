@@ -46,6 +46,8 @@ const says = (text: string): ToolResult => ({
   isError: true,
   content: [{ type: "text", text }],
 });
+const BAD_CODE =
+  "Nothing was changed: that confirmation code isn't valid for this call. A code works once, for five minutes, for the same tool and arguments it was given for. Call the tool without a code to get a new one.";
 const NOT_CHANGED = {
   denied: "This key can't change this account any more.",
   invalid:
@@ -59,13 +61,15 @@ const NOT_CHANGED = {
   closed: "Nothing was changed: the course isn't open for enrolment.",
   unavailable:
     "The outcome is uncertain. Read the record to see whether it changed before trying again.",
+  code: BAD_CODE,
 };
-const BAD_CODE =
-  "Nothing was changed: that confirmation code isn't valid for this call. A code works once, for five minutes, for the same tool and arguments it was given for. Call the tool without a code to get a new one.";
 const NEEDS_BILLING =
   "Nothing was changed: save your billing details first (save_billing_details). They are the name and invoice email printed on the invoice.";
 const REQUEST_NEEDS =
   "Nothing was requested: add your company name and invoice email with save_billing_details, then request the invoice.";
+
+const STALE_RECIPIENT =
+  "Nothing was requested: these hours were saved before your billing details were last changed. Save the hours again with save_coaching_hours, so the request goes to your current billing details, then request the invoice.";
 
 type Outcome =
   { kind: "ready"; value: Record<string, unknown> } | { kind: string };
@@ -250,15 +254,21 @@ const TOOLS: WriteTool<unknown>[] = [
               : profile?.email
                 ? profile
                 : null;
-      if (!known) return says(NEEDS_BILLING);
       return {
         summary: {},
         bound: {
           month: v.month,
           minutes: Number(args.hours) * 60 + Number(minutes),
-          name: known.name,
-          email: known.email,
-          company: known.company ?? "",
+          // As the form: a draft saves without an invoice email, under the
+          // student's own name until they give another.
+          name:
+            known?.name ||
+            entry?.name ||
+            profile?.name ||
+            v.displayName ||
+            "Student",
+          email: known?.email ?? "",
+          company: known?.company ?? "",
           expectedRevision: entry?.revision ?? 0,
           operationId: randomUUID(),
         },
@@ -322,9 +332,17 @@ const TOOLS: WriteTool<unknown>[] = [
       if (stores.billingProfiles) {
         const profile = await stores.billingProfiles.read(token);
         if (profile.kind !== "ready") return refused(profile.kind);
-        if (!profile.value?.company || !profile.value.email)
-          return says(REQUEST_NEEDS);
-      }
+        const to = profile.value;
+        if (!to?.company || !to.email) return says(REQUEST_NEEDS);
+        // The form saves the hours again with the billing details on My
+        // account before it requests. Here that is a separate, explicit step.
+        if (
+          entry.name !== to.name ||
+          entry.email !== to.email ||
+          (entry.company ?? "") !== to.company
+        )
+          return says(STALE_RECIPIENT);
+      } else if (!entry.company || !entry.email) return says(REQUEST_NEEDS);
       return {
         summary: {
           period: v.period,
@@ -531,8 +549,14 @@ const TOOLS: WriteTool<unknown>[] = [
       const mine = await stores.programs.mine(token);
       if (mine.kind !== "ready")
         return refused(mine.kind === "denied" ? "denied" : "unavailable");
-      if (mine.value && !mine.value.withdrawnAt)
-        return says("Nothing was changed: you are already enrolled.");
+      // As the page: a student with a receipt, withdrawn or not, isn't
+      // offered enrolment again.
+      if (mine.value)
+        return says(
+          mine.value.withdrawnAt
+            ? "Nothing was changed: you withdrew from this course, and it can't be joined again here. Ask your administrator."
+            : "Nothing was changed: you are already enrolled.",
+        );
       const offered = await stores.programs.overview();
       if (offered.kind !== "ready") return refused("unavailable");
       const { manifest, digest, revision, availability, remaining } =
@@ -568,6 +592,8 @@ const TOOLS: WriteTool<unknown>[] = [
         bound.intent,
       );
       if (result.kind !== "ready") return result;
+      // The store answers an earlier receipt as it is; that enrolled nobody.
+      if (result.value.withdrawnAt) return { kind: "closed" };
       return {
         kind: "ready",
         value: { enrolment: publicProgramReceipt(result.value) },
@@ -665,16 +691,15 @@ async function run(
 ): Promise<ToolResult> {
   const code = args.confirmationCode;
   if (item.twoStep && code !== undefined) {
-    const held = context.confirmations.redeem(
-      context.keyId,
-      item.name,
-      args,
-      code,
-    );
-    if (!held) return says(BAD_CODE);
-    return change(context, item.name, () =>
-      item.apply(stores, token, held.bound),
-    );
+    const { confirmations, keyId } = context;
+    if (!confirmations.holds(keyId, item.name, args, code))
+      return says(BAD_CODE);
+    // The code is spent only once the change is admitted and recorded, so a
+    // call that was slowed or couldn't be recorded can be made again.
+    return change(context, item.name, async () => {
+      const held = confirmations.redeem(keyId, item.name, args, code);
+      return held ? item.apply(stores, token, held.bound) : { kind: "code" };
+    });
   }
   if (!exactly(args, item.types)) return refused("invalid");
   const prepared = await item.prepare(stores, token, args);

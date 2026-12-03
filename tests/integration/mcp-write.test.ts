@@ -261,15 +261,24 @@ it("MCPWRITE-02 MCPWRITE-03 an agent saves billing details and draft hours, then
   const { key, id } = await createKey(m.token, "Desk", true);
   expect(await names(key)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
 
-  // Hours need a recipient first, as the page's form does.
+  // As on the page, a draft saves before there are billing details, but an
+  // invoice can't be requested until there are.
   const early = await tool(key, "save_coaching_hours", {
     period: week,
     hours: 2,
   });
-  expect(early.isError).toBe(true);
+  expect(early.structuredContent).toMatchObject({ changed: true });
+  const needs = await tool(key, "request_invoice", { period: week });
+  expect(needs.isError).toBe(true);
+  expect(needs.content[0]!.text).toContain("company name and invoice email");
   const saved = await tool(key, "save_billing_details", details);
   expect(saved.structuredContent).toEqual({ changed: true, ...details });
   expect(ready(await billing.read(m.token))).toMatchObject(details);
+  // The draft was saved before those details: it is saved again first, so
+  // the request can't go to an earlier recipient.
+  const stale = await tool(key, "request_invoice", { period: week });
+  expect(stale.isError).toBe(true);
+  expect(stale.content[0]!.text).toContain("Save the hours again");
 
   const draft = await tool(key, "save_coaching_hours", {
     period: week,
@@ -289,7 +298,7 @@ it("MCPWRITE-02 MCPWRITE-03 an agent saves billing details and draft hours, then
   });
   // Saving again replaces the draft, at the revision the tool just read.
   await tool(key, "save_coaching_hours", { period: week, hours: 3 });
-  expect(await hours(m.id, week)).toMatchObject({ minutes: 180, revision: 2 });
+  expect(await hours(m.id, week)).toMatchObject({ minutes: 180, revision: 3 });
   // The student's own page shows it.
   const shown = await page(`/account/coaching?month=${week}`, m.token);
   expect(shown.status).toBe(200);
@@ -362,6 +371,7 @@ it("MCPWRITE-02 MCPWRITE-03 an agent saves billing details and draft hours, then
 
   // Every change that reached a store is on the record, and on the page.
   expect(await recorded(id)).toEqual([
+    "save_coaching_hours:changed",
     "save_billing_details:changed",
     "save_coaching_hours:changed",
     "save_coaching_hours:changed",
@@ -469,6 +479,14 @@ it("MCPWRITE-05 a revoked, expired or signed-out key changes nothing, and a row 
     ),
   ).rejects.toThrow(/only take their outcome, once/);
 
+  // Old rows are removed as a new one is written.
+  await pool.query(
+    "INSERT INTO agent_change_events(id,principal_id,key_id,key_name,tool,outcome,occurred_at) VALUES($1,$2,$3,'Desk','save_coaching_hours','changed',clock_timestamp()-INTERVAL '91 days')",
+    [randomUUID(), m.id, id],
+  );
+  const rows = (await recorded(id)).length;
+  expect((await changes.begin(id, "save_coaching_hours")).kind).toBe("ready");
+  expect(await recorded(id)).toHaveLength(rows);
   // Expired: the key check and the record both refuse.
   await pool.query(
     "UPDATE agent_keys SET created_at=clock_timestamp()-INTERVAL '2 days',expires_at=clock_timestamp()-INTERVAL '1 day' WHERE id=$1",
@@ -498,14 +516,14 @@ it("MCPWRITE-05 a revoked, expired or signed-out key changes nothing, and a row 
   );
   expect(await recorded(id)).toHaveLength(before);
   expect(await hours(m.id, week)).toBeUndefined();
-  // The record goes with the account: its rows are removed with the member.
-  expect(
-    (
-      await pool.query<{ rule: string }>(
-        "SELECT confdeltype AS rule FROM pg_constraint WHERE conrelid='agent_change_events'::regclass AND contype='f'",
-      )
-    ).rows,
-  ).toEqual([{ rule: "c" }]);
+  // The record goes with the account, finished rows and unfinished alike.
+  const mine = () =>
+    pool.query("SELECT 1 FROM agent_change_events WHERE principal_id=$1", [
+      m.id,
+    ]);
+  expect((await mine()).rowCount).toBeGreaterThan(2);
+  await members.remove(m.id);
+  expect((await mine()).rowCount).toBe(0);
 });
 
 it("MCPWRITE-06 an agent accepts a proposal and cancels future billing in two calls each, and courses answer as their pages do", async () => {
@@ -616,6 +634,11 @@ it("MCPWRITE-06 an agent accepts a proposal and cancels future billing in two ca
     kind: "ready",
     value: { withdrawnAt: expect.any(String) },
   });
+  // As on the page, a student who withdrew isn't offered enrolment again.
+  const again = await tool(key, "enrol_in_course");
+  expect(again.isError).toBe(true);
+  expect(again.content[0]!.text).toContain("you withdrew from this course");
+  expect(again.structuredContent).toBeUndefined();
   expect(await recorded(id)).toEqual([
     "save_billing_details:changed",
     "accept_course_proposal:changed",

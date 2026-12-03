@@ -530,28 +530,54 @@ it("MCPWRITE-02 hours are saved with the recipient the page would use, and a mis
     minutes: 30,
     expectedRevision: 0,
   });
-  // No billing details anywhere, with and without that feature.
+  // No billing details anywhere: as the form, a draft saves without an
+  // invoice email, under the student's own name.
   const third = setup();
   third.fakes.invoices.coachingOverview.mockResolvedValue(
-    overview({ entry: null }),
+    overview({ entry: null, displayName: "Invented Sam" }),
   );
   third.fakes.billingProfiles.suggest.mockResolvedValue({
     kind: "ready",
     value: null,
   } as never);
-  expect(text(await third.call("save_coaching_hours", { hours: 1 }))).toContain(
-    "save_billing_details",
-  );
+  await third.call("save_coaching_hours", { hours: 1 });
+  expect(third.fakes.invoices.saveCoaching.mock.calls[0]![1]).toMatchObject({
+    name: "Invented Sam",
+    email: "",
+    company: "",
+  });
+  // Without that feature a draft keeps its own name; a first one has none.
   const fourth = setup();
   delete (fourth.fakes as Partial<Fakes>).billingProfiles;
   fourth.fakes.invoices.coachingOverview.mockResolvedValue(
     overview({ entry: { ...draft, email: "" } }),
   );
-  expect(
-    text(await fourth.call("save_coaching_hours", { hours: 1 })),
-  ).toContain("save_billing_details");
-  for (const each of [third, fourth])
-    expect(each.fakes.invoices.saveCoaching).not.toHaveBeenCalled();
+  await fourth.call("save_coaching_hours", { hours: 1 });
+  expect(fourth.fakes.invoices.saveCoaching.mock.calls[0]![1]).toMatchObject({
+    name: draft.name,
+    email: "",
+  });
+  fourth.fakes.invoices.coachingOverview.mockResolvedValue(
+    overview({ entry: null }),
+  );
+  await fourth.call("save_coaching_hours", { hours: 1 });
+  expect(fourth.fakes.invoices.saveCoaching.mock.calls[1]![1]).toMatchObject({
+    name: "Student",
+  });
+  // A suggested name with no email yet is used before the display name.
+  const fifth = setup();
+  fifth.fakes.invoices.coachingOverview.mockResolvedValue(
+    overview({ entry: null }),
+  );
+  fifth.fakes.billingProfiles.suggest.mockResolvedValue({
+    kind: "ready",
+    value: { name: "Suggested", email: "", company: null, revision: 0 },
+  } as never);
+  await fifth.call("save_coaching_hours", { hours: 1 });
+  expect(fifth.fakes.invoices.saveCoaching.mock.calls[0]![1]).toMatchObject({
+    name: "Suggested",
+    email: "",
+  });
 });
 
 it("AC3 a write tool refuses what its form would refuse, in words, and changes nothing", async () => {
@@ -1012,12 +1038,18 @@ it("MCPWRITE-04 a key holds a bounded number of codes; the oldest goes first", (
 it("AC3 without the billing details feature a request still previews, an acceptance asks for them, and the read tools still answer", async () => {
   const made = setup();
   delete (made.fakes as Partial<Fakes>).billingProfiles;
-  made.fakes.invoices.coachingOverview.mockResolvedValue(
-    overview({ entry: { ...draft, company: null } }),
-  );
   expect(
     body(await made.call("request_invoice", { period })).willChange,
-  ).toMatchObject({ billTo: { company: null } });
+  ).toMatchObject({ billTo: { company: profile.company } });
+  // The draft itself must name a company and an invoice email.
+  for (const missing of [{ company: null }, { email: "" }]) {
+    made.fakes.invoices.coachingOverview.mockResolvedValue(
+      overview({ entry: { ...draft, ...missing } }),
+    );
+    expect(text(await made.call("request_invoice", { period }))).toContain(
+      "company name and invoice email",
+    );
+  }
   expect(
     text(await made.call("accept_course_proposal", { proposalId: planId })),
   ).toContain("save_billing_details");
@@ -1049,4 +1081,143 @@ it("AC3 on a site with none of these features set up, a write tool says so and n
   })) as ToolResult;
   expect(text(answered)).toContain("isn't set up");
   expect(changes.begin).not.toHaveBeenCalled();
+});
+
+it("MCPWRITE-03 a request goes to the student's current billing details, or the hours are saved again first", async () => {
+  for (const changed of [
+    { name: "New Name" },
+    { email: "new@example.invalid" },
+    { company: "New Co" },
+  ]) {
+    const { fakes, held, call } = setup();
+    fakes.billingProfiles.read.mockResolvedValue({
+      kind: "ready",
+      value: { ...profile, ...changed },
+    });
+    const answered = await call("request_invoice", { period });
+    expect(answered.isError).toBe(true);
+    expect(text(answered)).toContain("Save the hours again");
+    expect(answered.structuredContent).toBeUndefined();
+    expect(held.holds(keyId, "request_invoice", { period }, "x")).toBe(false);
+  }
+});
+
+it("MCPWRITE-06 a student who withdrew isn't enrolled again, as on the page, and an earlier receipt is never reported as a change", async () => {
+  const gone = { ...receipt, withdrawnAt: "2026-12-02T00:00:00.000Z" };
+  const { fakes, changes, call } = setup();
+  const code = body(await call("enrol_in_course")).confirmationCode as string;
+  // Withdrawn between the two calls: the store answers the earlier receipt.
+  fakes.programs.enroll.mockResolvedValue({ kind: "ready", value: gone });
+  const answered = await call("enrol_in_course", { confirmationCode: code });
+  expect(answered.isError).toBe(true);
+  expect(text(answered)).toContain("isn't open for enrolment");
+  expect(changes.finish).toHaveBeenCalledWith("row", "refused");
+  // And the first call says so before any code is given.
+  fakes.programs.mine.mockResolvedValue({
+    kind: "ready",
+    value: gone,
+  } as never);
+  const refusedFirst = await call("enrol_in_course");
+  expect(text(refusedFirst)).toContain("you withdrew from this course");
+  expect(refusedFirst.structuredContent).toBeUndefined();
+});
+
+it("MCPWRITE-04 MCPWRITE-05 a code is spent only once its change is admitted and recorded", async () => {
+  let wait = 9;
+  const fakes = stores(),
+    changes = log({ kind: "unavailable" }),
+    held = confirmations();
+  const server = agentServer(
+    { ...base, changes: fakes as unknown as ChangeStores },
+    {},
+    token,
+    undefined,
+    {
+      keyId,
+      log: changes as unknown as AgentChanges,
+      confirmations: held,
+      slowed: () => wait,
+    },
+  );
+  const call = async (args: Record<string, unknown>) =>
+    (await server.call("request_invoice", args)) as ToolResult;
+  const confirmationCode = body(await call({ period }))
+    .confirmationCode as string;
+  // Slowed, then not recorded: nothing is requested and the code is kept.
+  expect(text(await call({ period, confirmationCode }))).toContain("Wait 9");
+  wait = 0;
+  expect(text(await call({ period, confirmationCode }))).toContain(
+    "could not be recorded",
+  );
+  expect(fakes.invoices.submitCoaching).not.toHaveBeenCalled();
+  changes.begin.mockResolvedValue({ kind: "ready", id: "row" });
+  expect(body(await call({ period, confirmationCode }))).toMatchObject({
+    changed: true,
+  });
+  expect(fakes.invoices.submitCoaching).toHaveBeenCalledTimes(1);
+
+  // Two calls with one code at the same moment: only one is applied, and
+  // the other is recorded as refused.
+  const racing = {
+    issue: held.issue,
+    holds: () => true,
+    redeem: () => null,
+  };
+  const second = agentServer(
+    { ...base, changes: fakes as unknown as ChangeStores },
+    {},
+    token,
+    undefined,
+    {
+      keyId,
+      log: changes as unknown as AgentChanges,
+      confirmations: racing,
+    },
+  );
+  const lost = (await second.call("request_invoice", {
+    period,
+    confirmationCode,
+  })) as ToolResult;
+  expect(text(lost)).toContain("confirmation code isn't valid");
+  expect(changes.finish).toHaveBeenLastCalledWith("row", "refused");
+  expect(fakes.invoices.submitCoaching).toHaveBeenCalledTimes(1);
+});
+
+it("MCPWRITE-01 a key that can make changes and is allowed administrator tools changes only its owner's account", async () => {
+  const adminToken = "9".repeat(64),
+    fakes = stores(),
+    changes = log(),
+    roles = vi.fn(async () => ({ kind: "ready", value: { roles: [] } }));
+  const server = agentServer(
+    { ...base, changes: fakes as unknown as ChangeStores },
+    { roles: { roles } } as never,
+    token,
+    adminToken,
+    {
+      keyId,
+      log: changes as unknown as AgentChanges,
+      confirmations: confirmations(),
+    },
+  );
+  const listed = server.tools.map((tool) => tool.name);
+  expect(listed.slice(0, 16)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
+  // Every tool that isn't read-only is one of the student's own.
+  expect(
+    server.tools
+      .filter((tool) => !tool.annotations.readOnlyHint)
+      .map((tool) => tool.name),
+  ).toEqual(WRITE_TOOL_NAMES);
+  expect(listed.slice(16).every((name) => name.startsWith("admin_"))).toBe(
+    true,
+  );
+  // A write goes to the stores as the member, never as the administrator.
+  await server.call("save_coaching_hours", { hours: 1 });
+  expect(fakes.invoices.saveCoaching.mock.calls[0]![0]).toBe(token);
+  for (const store of [
+    ...Object.values(fakes.invoices),
+    ...Object.values(fakes.billingProfiles),
+    ...Object.values(fakes.programs),
+  ])
+    for (const [as] of store.mock.calls) expect(as).not.toBe(adminToken);
+  expect(server.instructions).toContain("the admin_ tools cannot change");
 });

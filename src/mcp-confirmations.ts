@@ -30,6 +30,13 @@ export interface Confirmations {
     args: Record<string, unknown>,
     bound: unknown,
   ): { code: string; expiresInSeconds: number };
+  /** Whether `redeem` would accept this code now. Spends nothing. */
+  holds(
+    keyId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    code: unknown,
+  ): boolean;
   /** What the code's first call read, or null; a code that matches is spent. */
   redeem(
     keyId: string,
@@ -56,6 +63,27 @@ export function confirmations(
 ): Confirmations {
   // Keyed by the code's fingerprint, oldest first.
   const held = new Map<string, Held>();
+  const find = (
+    keyId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    code: unknown,
+  ) => {
+    if (typeof code !== "string") return null;
+    const id = sha(code),
+      item = held.get(id);
+    if (!item) return null;
+    if (item.expires <= now()) {
+      held.delete(id);
+      return null;
+    }
+    // Someone else's key, another tool or other arguments spend nothing.
+    return item.keyId === keyId &&
+      item.tool === tool &&
+      item.print === print(args)
+      ? { id, item }
+      : null;
+  };
   return {
     issue(keyId, tool, args, bound) {
       const at = now();
@@ -73,24 +101,12 @@ export function confirmations(
       });
       return { code, expiresInSeconds: CONFIRMATION_MINUTES * 60 };
     },
+    holds: (keyId, tool, args, code) => find(keyId, tool, args, code) !== null,
     redeem(keyId, tool, args, code) {
-      if (typeof code !== "string") return null;
-      const id = sha(code),
-        item = held.get(id);
-      if (!item) return null;
-      if (item.expires <= now()) {
-        held.delete(id);
-        return null;
-      }
-      // Someone else's key, another tool or other arguments spend nothing.
-      if (
-        item.keyId !== keyId ||
-        item.tool !== tool ||
-        item.print !== print(args)
-      )
-        return null;
-      held.delete(id);
-      return { bound: item.bound };
+      const found = find(keyId, tool, args, code);
+      if (!found) return null;
+      held.delete(found.id);
+      return { bound: found.item.bound };
     },
   };
 }

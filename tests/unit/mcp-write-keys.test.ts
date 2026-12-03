@@ -5,6 +5,7 @@ import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   AGENT_CHANGE_DAYS,
+  AGENT_CHANGES_KEPT,
   agentChangeLog,
   type AgentChanges,
 } from "../../src/agent-changes.ts";
@@ -144,7 +145,7 @@ it("MCPWRITE-05 a change is recorded first, only for a working key that can make
   expect(insert).toContain("(id,principal_id,key_id,key_name,tool)");
   expect(query.mock.calls[1]).toEqual([
     expect.stringContaining("DELETE FROM agent_change_events"),
-    [memberId, AGENT_CHANGE_DAYS],
+    [memberId, AGENT_CHANGE_DAYS, AGENT_CHANGES_KEPT],
   ]);
 
   await log.finish(begun.id, "changed");
