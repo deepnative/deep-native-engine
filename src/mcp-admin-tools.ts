@@ -20,6 +20,7 @@ import {
   studentServer,
   type McpStores,
 } from "./mcp-tools.ts";
+import { adminSupportReads, type SupportStores } from "./mcp-support-tools.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
 import type {
   InvoiceView,
@@ -43,6 +44,8 @@ export interface AdminMcpStores {
   coachingTerms?: Pick<CoachingTermsStore, "forStudent">;
   agreedChanges?: Pick<CoachingAgreedChangesStore, "forStudent">;
   roles?: Pick<AccountRoleAdmin, "roles" | "changes">;
+  /** #937: the support desk's stores. */
+  support?: SupportStores;
   /** Tests replace the PDF builder; the service uses the invoice page's. */
   pdf?: typeof invoicePdf;
 }
@@ -395,6 +398,8 @@ const TOOLS: AdminTool[] = [
       return data(result.value);
     },
   },
+  // #937: the support desk's pages.
+  ...adminSupportReads({ data, exactly, refused, READ_ONLY }),
 ];
 
 export const ADMIN_TOOL_NAMES = TOOLS.map((tool) => tool.name);

@@ -12,6 +12,7 @@ import {
   type AdminCoachingStores,
   type CoachingInvoiceMethods,
 } from "./mcp-admin-coaching-tools.ts";
+import { adminSupportWrites, type SupportStores } from "./mcp-support-tools.ts";
 import type { McpServer, ToolResult } from "./mcp-protocol.ts";
 import { exactly, refused } from "./mcp-tools.ts";
 import {
@@ -51,6 +52,8 @@ import type { StudentAccounts } from "./student-accounts.ts";
  */
 export { ADMIN_CHANGES_ENDED };
 export interface AdminChangeStores extends AdminCoachingStores {
+  /** #937: the support desk's stores. */
+  support?: SupportStores;
   invoices?: Pick<
     SimpleInvoiceStore,
     | CoachingInvoiceMethods
@@ -1161,6 +1164,14 @@ const TOOLS: Tool<unknown>[] = [
   }),
   // #935: the student's coaching page, its package page and Billing periods.
   ...COACHING_TOOLS,
+  // #937: the support desk.
+  ...adminSupportWrites({
+    refused,
+    CODE,
+    TWO_CALLS,
+    changing,
+    ended: ADMIN_CHANGES_ENDED,
+  }),
 ];
 
 export const ADMIN_WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -1181,7 +1192,7 @@ export function withAdministratorChanges(
 ): McpServer {
   return {
     info: server.info,
-    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices, course proposals, archiving and renaming students, the Coach role and students' coaches, and coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
+    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices, course proposals, archiving and renaming students, the Coach role and students' coaches, and coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices, and the support desk: taking, acknowledging, replying to, noting, resolving and revoking support requests. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
     tools: [
       ...server.tools,
       ...TOOLS.map(

@@ -5,6 +5,10 @@ import type { MemberExportStore } from "./member-export.ts";
 import type { AdminMcpStores } from "./mcp-admin-tools.ts";
 import type { AdminChangeStores } from "./mcp-admin-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
+import {
+  studentSupportReads,
+  type SupportStores,
+} from "./mcp-support-tools.ts";
 import type { ChangeStores } from "./mcp-write-tools.ts";
 import { publicProgramReceipt, type ProgramStore } from "./program-values.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
@@ -31,6 +35,8 @@ export interface McpStores {
   agreedChanges?: Pick<CoachingAgreedChangesStore, "own">;
   programs?: Pick<ProgramStore, "mine">;
   memberExport: MemberExportStore;
+  /** #937: the Support pages' stores. */
+  support?: SupportStores;
   /** Tests replace the PDF builder; the service uses the invoice page's. */
   pdf?: typeof invoicePdf;
   /** #920: what an allowed key reads as its owner's administrator session. */
@@ -376,6 +382,8 @@ export const STUDENT_TOOLS: Tool[] = [
       return data(result.payload as unknown as Record<string, unknown>);
     },
   },
+  // #937: the student's own support requests.
+  ...studentSupportReads({ data, exactly, refused, READ_ONLY }),
 ];
 
 export const MCP_TOOL_NAMES = STUDENT_TOOLS.map((tool) => tool.name);
@@ -389,7 +397,7 @@ export function studentServer(stores: McpStores, token: string): McpServer {
       version: "1",
     },
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses and saved records. They cannot change anything. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests and saved records. They cannot change anything. Amounts are Canadian dollars in cents.",
     tools: STUDENT_TOOLS.map(
       ({ name, title, description, inputSchema, annotations }) => ({
         name,
