@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import type { AgentChanges } from "../../src/agent-changes.ts";
-import { LEARNING_WORKSPACE_CONTENT } from "../../src/learning-workspace-pack.ts";
+import {
+  LEARNING_WORKSPACE_CONTENT,
+  learningWorkspacePack,
+} from "../../src/learning-workspace-pack.ts";
 import { agentServer } from "../../src/mcp-admin-tools.ts";
 import { confirmations } from "../../src/mcp-confirmations.ts";
 import type { NotebookStores } from "../../src/mcp-notebook-tools.ts";
@@ -43,7 +46,6 @@ const listed = {
   decisionSequence: 1,
   createdAt: when.toISOString(),
   savedAt: when.toISOString(),
-  deletedAt: null,
 };
 const state = { lesson: 1, step: 0, lessons: [], final: [] };
 const decision = {
@@ -169,10 +171,34 @@ it("MCPNOTE-01 a student's key lists their notebooks, opens one by id or by cour
       draftBasedOnDecisionSequence: 1,
       availability: "available",
       currentFeedback: { id: 1, text: "Invented feedback text" },
+      // The course's own number, which a feedback decision must carry.
+      feedbackCommentVersion: (await learningWorkspacePack()).routes.everyday
+        .feedback.commentVersion,
       state,
     },
   };
   expect(body(await call("get_notebook", { notebookId }))).toEqual(opened);
+  // A retained notebook whose course is gone, or is another course or
+  // version, has no such number.
+  for (const other of [
+    { availability: "source-unavailable" },
+    { contentId: "LRN-999" },
+    { contentVersion: 2 },
+  ]) {
+    fakes.read.mockResolvedValueOnce({
+      kind: "ok",
+      value: {
+        ...summary(),
+        state,
+        availability: "available",
+        currentArtifact: null,
+        ...other,
+      },
+    } as never);
+    expect(body(await call("get_notebook", { notebookId }))).toMatchObject({
+      notebook: { feedbackCommentVersion: null, currentFeedback: null },
+    });
+  }
   expect(fakes.read).toHaveBeenCalledWith(token, notebookId);
   expect(body(await call("get_notebook", { route: "everyday" }))).toEqual(
     opened,
@@ -249,6 +275,22 @@ it("MCPNOTE-01 a student's key lists their notebooks, opens one by id or by cour
 
 it("MCPNOTE-02 MCPNOTE-03 a key that can make changes starts a notebook, saves it and records a feedback decision in one call each, with the revision it read", async () => {
   const { fakes, changes, call } = setup(true);
+  // One is already started: nothing is changed or recorded.
+  const started = await fakes.find();
+  fakes.find.mockResolvedValue({ kind: "not-found" } as never);
+  fakes.find.mockResolvedValueOnce(started);
+  expect(body(await call("create_notebook", { route: "work" }))).toEqual({
+    changed: false,
+    alreadyStarted: true,
+    notebookId,
+    revision: 3,
+  });
+  fakes.find.mockResolvedValueOnce({ kind: "source-unavailable" } as never);
+  expect(text(await call("create_notebook", { route: "work" }))).toContain(
+    "isn't available to this account",
+  );
+  expect(changes.begin).not.toHaveBeenCalled();
+  expect(fakes.create).not.toHaveBeenCalled();
   expect(body(await call("create_notebook", { route: "work" }))).toEqual({
     changed: true,
     notebookId,
@@ -297,7 +339,10 @@ it("MCPNOTE-02 MCPNOTE-03 a key that can make changes starts a notebook, saves i
   expect(body(await call("save_notebook", saving))).toMatchObject({
     changed: true,
   });
-  // Refused before anything is recorded.
+  // Refused before anything is recorded. Nothing a notebook holds is nested
+  // as deeply as `deep`.
+  let deep: unknown = "x";
+  for (let level = 0; level < 20; level++) deep = [deep];
   changes.begin.mockClear();
   for (const [name, args] of [
     ["create_notebook", {}],
@@ -309,6 +354,8 @@ it("MCPNOTE-02 MCPNOTE-03 a key that can make changes starts a notebook, saves i
     ["save_notebook", { ...saving, state: "text" }],
     ["save_notebook", { ...saving, state: [] }],
     ["save_notebook", { ...saving, state: null }],
+    ["save_notebook", { ...saving, state: { deep } }],
+    ["record_feedback_decision", { ...deciding, decision: { deep } }],
     ["save_notebook", { notebookId, expectedRevision: 3, state }],
     ["save_notebook", { ...saving, extra: 1 }],
     ["record_feedback_decision", { ...deciding, decision: "revise" }],
@@ -378,13 +425,6 @@ it("MCPNOTE-04 deleting a notebook takes two calls and says its writing is erase
     expect((await call("delete_notebook", args))!.isError).toBe(true);
   // Already deleted, or not theirs.
   fakes.read.mockResolvedValueOnce({ kind: "deleted" } as never);
-  expect(text(await call("delete_notebook", { notebookId }))).toContain(
-    "was deleted",
-  );
-  fakes.read.mockResolvedValueOnce({
-    kind: "ok",
-    value: { ...summary({ deletedAt: when }), state },
-  } as never);
   expect(text(await call("delete_notebook", { notebookId }))).toContain(
     "was deleted",
   );

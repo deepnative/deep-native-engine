@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { LEARNING_WORKSPACE_CONTENT } from "./learning-workspace-pack.ts";
+import {
+  LEARNING_WORKSPACE_CONTENT,
+  resolveLearningWorkspaceBundle,
+} from "./learning-workspace-pack.ts";
 import type {
   LearningMutation,
   LearningSummary,
@@ -46,7 +49,7 @@ export type NotebookReadKit = Pick<
   typeof Reads,
   "data" | "exactly" | "refused" | "READ_ONLY"
 >;
-export type NotebookWriteKit = Pick<typeof Reads, "refused"> &
+export type NotebookWriteKit = Pick<typeof Reads, "data" | "refused"> &
   Pick<typeof Writes, "CODE" | "TWO_CALLS" | "changing">;
 interface ReadTool extends ToolDescription {
   run(
@@ -64,12 +67,18 @@ const says = (text: string): ToolResult => ({
   isError: true,
   content: [{ type: "text", text }],
 });
-const at = (value: Date | null) => (value ? value.toISOString() : null);
+const at = (value: Date) => value.toISOString();
 const DELETED = "That notebook was deleted, and its writing with it.";
 const NO_SOURCE =
-  "That notebook's course material isn't available to this account right now, so it can't be opened or saved.";
+  "The course material for that isn't available to this account right now, so a notebook can't be started or saved.";
 const TOO_LARGE =
-  "One call carries at most 64 KB. A notebook with more writing than that is saved in the browser.";
+  "One call carries at most 64 KB. More writing than that is saved in the browser.";
+/** A saved state is four levels deep; anything far deeper is not one. */
+const DEPTH = 8;
+const shallow = (value: unknown, left = DEPTH): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (left > 0 && Object.values(value).every((item) => shallow(item, left - 1)));
 const ROUTE = {
   type: "string",
   enum: [...LEARNING_VARIANTS],
@@ -106,7 +115,6 @@ const listed = (n: LearningSummary) => ({
   decisionSequence: n.decisionSequence,
   createdAt: at(n.createdAt),
   savedAt: at(n.savedAt),
-  deletedAt: at(n.deletedAt),
 });
 /** A read the store refused, in words. */
 function unread(kind: string, refused: NotebookReadKit["refused"]): ToolResult {
@@ -149,7 +157,7 @@ export function notebookReads({
       name: "list_notebooks",
       title: "My notebooks",
       description:
-        "The student's own learning notebooks, as their saved-notebooks page lists them: course, route, revision and when each was saved or deleted. Pass `nextCursor` back as `cursor` to read on.",
+        "The student's own learning notebooks, as their saved-notebooks page lists them: course, route, revision and when each was saved. A deleted notebook is not listed. Pass `nextCursor` back as `cursor` to read on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -179,7 +187,7 @@ export function notebookReads({
       name: "get_notebook",
       title: "One notebook",
       description:
-        "One of the student's own notebooks with its saved writing (`state`), its `revision` and the current feedback text. Give `notebookId`, or `route` for the notebook of that course route (null if none is started). Send `state` back, changed, to save_notebook.",
+        "One of the student's own notebooks with its saved writing (`state`), its `revision`, the current feedback text and the `feedbackCommentVersion` a feedback decision needs. Give `notebookId`, or `route` for the notebook of that course route (null if none is started). Send `state` back, changed, to save_notebook.",
       inputSchema: {
         type: "object",
         properties: { notebookId: NOTEBOOK, route: ROUTE },
@@ -205,6 +213,13 @@ export function notebookReads({
           return data({ notebook: null });
         if (result.kind !== "ok") return unread(result.kind, refused);
         const n = result.value;
+        // The course's own number for the comment a decision answers.
+        const bundle =
+          n.availability === "available" &&
+          n.contentId === LEARNING_WORKSPACE_CONTENT.id &&
+          n.contentVersion === LEARNING_WORKSPACE_CONTENT.version
+            ? await resolveLearningWorkspaceBundle(identity(n.variant))
+            : null;
         return data({
           notebook: {
             ...listed(n),
@@ -212,6 +227,8 @@ export function notebookReads({
             draftBasedOnDecisionSequence: n.draftBasedOnDecisionSequence,
             availability: n.availability,
             currentFeedback: n.currentArtifact,
+            feedbackCommentVersion:
+              bundle?.routes[n.variant].feedback.commentVersion ?? null,
             state: n.state as unknown as Record<string, unknown>,
           },
         });
@@ -274,6 +291,7 @@ const revision = (value: unknown) => learningInteger(value) && value >= 1;
 
 /** What a student's key that can make changes may do with their notebooks. */
 export function notebookWrites({
+  data,
   refused,
   CODE,
   TWO_CALLS,
@@ -284,7 +302,7 @@ export function notebookWrites({
       name: "create_notebook",
       title: "Start a notebook",
       description:
-        "Start the student's notebook for one course route, as opening that route does. If one is already started, nothing new is made; read it with get_notebook.",
+        "Start the student's notebook for one course route, as opening that route does. If one is already started, nothing is changed and the answer names it; read it with get_notebook.",
       inputSchema: {
         type: "object",
         properties: { route: ROUTE },
@@ -294,9 +312,18 @@ export function notebookWrites({
       annotations: changing(false),
       twoStep: false,
       types: { route: "string" },
-      async prepare(stores, _token, args) {
+      async prepare(stores, token, args) {
         if (!route(args.route)) return refused("invalid");
         if (!stores.notebooks) return refused("not-set-up");
+        const found = await stores.notebooks.find(token, identity(args.route));
+        if (found.kind === "ok")
+          return data({
+            changed: false,
+            alreadyStarted: true,
+            notebookId: found.value.id,
+            revision: found.value.revision,
+          });
+        if (found.kind !== "not-found") return unread(found.kind, refused);
         return {
           summary: {},
           bound: { ...identity(args.route), operationId: randomUUID() },
@@ -347,7 +374,8 @@ export function notebookWrites({
         learningUuid(args.notebookId) &&
         revision(args.expectedRevision) &&
         learningInteger(args.basedOnDecisionSequence) &&
-        plain(args.state),
+        plain(args.state) &&
+        shallow(args.state),
       async prepare(stores, _token, args) {
         if (!stores.notebooks) return refused("not-set-up");
         return {
@@ -372,8 +400,7 @@ export function notebookWrites({
     write<Deciding>({
       name: "record_feedback_decision",
       title: "Record a feedback decision",
-      description:
-        "Record the student's decision on the feedback in one of their notebooks (revise, decline or addressed), as the notebook does. The decision is added to the notebook's history and can't be removed. Its `id` is the notebook's `decisionSequence` plus one, and `fromVersion` is the current feedback's id from get_notebook.",
+      description: `Record the student's decision on the feedback in one of their notebooks, as the notebook does. The decision is added to the notebook's history and can't be removed. Build it from get_notebook: \`id\` is \`decisionSequence\` plus one, \`commentVersion\` is \`feedbackCommentVersion\`, \`fromVersion\` is \`currentFeedback.id\`, and \`reason\` is never empty. For "revise", \`text\` is the new feedback text (different from the current one), \`proposedText\` is the same text and \`toVersion\` is \`fromVersion\` plus one. For "decline" or "addressed", \`text\` is \`currentFeedback.text\` unchanged and \`toVersion\` equals \`fromVersion\`; "addressed" is accepted only after a revision. \`question\` may be empty. ${TOO_LARGE}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -382,7 +409,7 @@ export function notebookWrites({
           decision: {
             type: "object",
             description:
-              "id, commentVersion, fromVersion, toVersion, decision (revise, decline or addressed), text, reason, question and proposedText, as get_notebook_history lists earlier ones.",
+              "Exactly these: id, commentVersion, fromVersion, toVersion, decision (revise, decline or addressed), text, reason, question and proposedText.",
           },
         },
         required: ["notebookId", "expectedRevision", "decision"],
@@ -395,7 +422,8 @@ export function notebookWrites({
         only(args, ["notebookId", "expectedRevision", "decision"]) &&
         learningUuid(args.notebookId) &&
         revision(args.expectedRevision) &&
-        plain(args.decision),
+        plain(args.decision) &&
+        shallow(args.decision),
       async prepare(stores, _token, args) {
         if (!stores.notebooks) return refused("not-set-up");
         return {
@@ -437,7 +465,6 @@ export function notebookWrites({
         if (!stores.notebooks) return refused("not-set-up");
         const read = await stores.notebooks.read(token, args.notebookId);
         if (read.kind !== "ok") return unread(read.kind, refused);
-        if (read.value.deletedAt) return says(DELETED);
         return {
           summary: {
             ...listed(read.value),

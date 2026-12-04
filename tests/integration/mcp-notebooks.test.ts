@@ -7,7 +7,6 @@ import { app } from "../../src/app.ts";
 import { catalogStore } from "../../src/catalog.ts";
 import {
   LEARNING_WORKSPACE_CONTENT,
-  learningWorkspacePack,
   resolveLearningWorkspaceBundle,
 } from "../../src/learning-workspace-pack.ts";
 import { learningWorkspacePublicationStore } from "../../src/learning-workspace-publication.ts";
@@ -38,7 +37,6 @@ const pool = testPool(),
     agentKeys: keys,
     agentChanges: agentChangeLog(pool),
   });
-const pack = await learningWorkspacePack();
 
 async function member() {
   const token = randomBytes(32).toString("hex");
@@ -103,7 +101,7 @@ type Notebook = {
   notebookId: string;
   revision: number;
   decisionSequence: number;
-  deletedAt: string | null;
+  feedbackCommentVersion: number;
   currentFeedback: { id: number; text: string };
   state: { lessons: { work: string }[] } & Record<string, unknown>;
 };
@@ -162,12 +160,15 @@ it("MCPNOTE-01 MCPNOTE-02 an agent starts a notebook, saves writing with the rev
   });
   const notebookId = started.structuredContent!.notebookId as string;
   // Starting it again makes no second notebook.
-  await tool(helper.key, "create_notebook", { route: "everyday" });
+  expect(
+    (await tool(helper.key, "create_notebook", { route: "everyday" }))
+      .structuredContent,
+  ).toEqual({ changed: false, alreadyStarted: true, notebookId, revision: 1 });
   const list = (await tool(reader.key, "list_notebooks")).structuredContent!
     .notebooks as { notebookId: string }[];
   expect(list.map((item) => item.notebookId)).toEqual([notebookId]);
   const first = (await opened(reader.key, { notebookId }))!;
-  expect(first).toMatchObject({ notebookId, revision: 1, deletedAt: null });
+  expect(first).toMatchObject({ notebookId, revision: 1 });
   expect((await opened(reader.key, { route: "everyday" }))!.notebookId).toBe(
     notebookId,
   );
@@ -207,11 +208,23 @@ it("MCPNOTE-01 MCPNOTE-02 an agent starts a notebook, saves writing with the rev
     "Invented writing from the agent",
   );
   // Another student's key finds nothing, and can't save over it.
+  // Each of their tools answers as for a notebook that doesn't exist.
+  for (const [name, args] of [
+    ["get_notebook", { notebookId }],
+    ["get_notebook_history", { notebookId }],
+    ["delete_notebook", { notebookId }],
+  ] as const)
+    expect(says(await tool(stranger.key, name, args)), name).toBe(
+      "Nothing was found with that reference.",
+    );
   expect(
-    says(await tool(stranger.key, "get_notebook", { notebookId })),
-  ).not.toContain("Invented");
-  expect(
-    (await tool(stranger.key, "get_notebook", { notebookId })).isError,
+    (
+      await tool(stranger.key, "record_feedback_decision", {
+        notebookId,
+        expectedRevision: after.value.revision,
+        decision: { id: 1 },
+      })
+    ).isError,
   ).toBe(true);
   expect(
     (
@@ -230,7 +243,6 @@ it("MCPNOTE-01 MCPNOTE-02 an agent starts a notebook, saves writing with the rev
     ).rows.map((row) => `${row.tool}:${row.outcome}`),
   ).toEqual([
     "create_notebook:changed",
-    "create_notebook:changed",
     "save_notebook:changed",
     "save_notebook:refused",
     "save_notebook:refused",
@@ -245,7 +257,7 @@ it("MCPNOTE-03 MCPNOTE-04 an agent records a feedback decision, then deletes the
   const before = (await opened(key, { notebookId }))!;
   const decision = {
     id: before.decisionSequence + 1,
-    commentVersion: pack.routes.work.feedback.commentVersion,
+    commentVersion: before.feedbackCommentVersion,
     fromVersion: before.currentFeedback.id,
     toVersion: before.currentFeedback.id + 1,
     decision: "revise",
@@ -278,6 +290,28 @@ it("MCPNOTE-03 MCPNOTE-04 an agent records a feedback decision, then deletes the
       })
     ).isError,
   ).toBe(true);
+  // A delete previewed before a save is not carried out after it.
+  const early = await tool(key, "delete_notebook", { notebookId });
+  const current = (await opened(key, { notebookId }))!;
+  expect(
+    (
+      await tool(key, "save_notebook", {
+        notebookId,
+        expectedRevision: current.revision,
+        basedOnDecisionSequence: current.decisionSequence,
+        state: current.state,
+      })
+    ).isError,
+  ).toBeUndefined();
+  expect(
+    says(
+      await tool(key, "delete_notebook", {
+        notebookId,
+        confirmationCode: early.structuredContent!.confirmationCode,
+      }),
+    ),
+  ).toContain("changed since it was read");
+  expect((await workspace.read(owner, notebookId)).kind).toBe("ok");
   // Deleting: the first call erases nothing.
   const preview = await tool(key, "delete_notebook", { notebookId });
   expect(preview.structuredContent).toMatchObject({
@@ -302,6 +336,11 @@ it("MCPNOTE-03 MCPNOTE-04 an agent records a feedback decision, then deletes the
   expect(says(await tool(key, "get_notebook", { notebookId }))).toContain(
     "was deleted",
   );
+  // A deleted notebook is not listed.
+  expect((await tool(key, "list_notebooks")).structuredContent).toEqual({
+    notebooks: [],
+    nextCursor: null,
+  });
   expect(
     says(
       await tool(key, "save_notebook", {

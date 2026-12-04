@@ -21,7 +21,7 @@ import type { SimpleInvoiceStore } from "./simple-invoice-store.ts";
  * page. No tool takes a student reference, none is for administrators, and
  * none creates a key or changes what a key may do.
  *
- * Five tools take two calls (MCPWRITE-03). Every change is recorded before
+ * The tools marked `twoStep` take two calls (MCPWRITE-03). Every change is recorded before
  * the store is called (MCPWRITE-05).
  */
 export interface ChangeStores extends NotebookStores {
@@ -654,7 +654,7 @@ const TOOLS: WriteTool<unknown>[] = [
   // #937: send or withdraw a support request.
   ...studentSupportWrites({ refused, CODE, TWO_CALLS, changing }),
   // #939: start, save and delete a notebook.
-  ...notebookWrites({ refused, CODE, TWO_CALLS, changing }),
+  ...notebookWrites({ data, refused, CODE, TWO_CALLS, changing }),
 ];
 
 export const WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);

@@ -26,21 +26,21 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 
 ## Tools
 
-| Tool                    | What it reads                                                                                             |
-| ----------------------- | --------------------------------------------------------------------------------------------------------- |
-| `whoami`                | Your display name, student reference, starting point and goal                                             |
-| `get_billing_details`   | The name, company and invoice email printed on your invoices, and whether you have saved them             |
-| `get_coaching_hours`    | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change           |
-| `list_invoices`         | Your invoices with totals, balance and state, and your course proposals                                   |
-| `get_invoice`           | One invoice: its lines, totals, and recorded payments and refunds                                         |
-| `get_invoice_pdf`       | The same PDF the invoice page downloads                                                                   |
-| `list_courses`          | Your course enrolment and its lessons                                                                     |
-| `export_my_records`     | Download my records, one page at a time                                                                   |
-| `list_support_requests` | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn            |
-| `get_support_request`   | One of your support requests with its text and the replies from support                                   |
-| `list_notebooks`        | Your learning notebooks: course, route, revision and when each was saved or deleted                       |
-| `get_notebook`          | One notebook with its saved writing, its revision and the current feedback text, by id or by course route |
-| `get_notebook_history`  | The feedback decisions saved in one notebook, 20 a page                                                   |
+| Tool                    | What it reads                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `whoami`                | Your display name, student reference, starting point and goal                                              |
+| `get_billing_details`   | The name, company and invoice email printed on your invoices, and whether you have saved them              |
+| `get_coaching_hours`    | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change            |
+| `list_invoices`         | Your invoices with totals, balance and state, and your course proposals                                    |
+| `get_invoice`           | One invoice: its lines, totals, and recorded payments and refunds                                          |
+| `get_invoice_pdf`       | The same PDF the invoice page downloads                                                                    |
+| `list_courses`          | Your course enrolment and its lessons                                                                      |
+| `export_my_records`     | Download my records, one page at a time                                                                    |
+| `list_support_requests` | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn             |
+| `get_support_request`   | One of your support requests with its text and the replies from support                                    |
+| `list_notebooks`        | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed |
+| `get_notebook`          | One notebook with its saved writing, its revision and the current feedback text, by id or by course route  |
+| `get_notebook_history`  | The feedback decisions saved in one notebook, 20 a page                                                    |
 
 Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. A tool for a feature the site hasn't set up says so.
 
@@ -73,7 +73,7 @@ A key made with **This key can also make changes** ticked also has these tools. 
 
 A key can make 30 changes a minute.
 
-**Notebooks.** An agent reads a notebook with `get_notebook`, changes the `state` it was given and sends the whole of it back to `save_notebook` with the `revision` it read. If you or another agent saved in between, the save is refused and nothing is overwritten: the agent reads the notebook again. Saving and recording a feedback decision take one call, as the page's own save does without asking; deleting takes two, and the first says which notebook would be erased. A deleted notebook's writing and feedback decisions can't be restored. One call carries at most 64 KB, so a notebook with more writing than that can be read by an agent but must be saved in the browser. Reading a notebook sends your writing to the AI service you use the agent with. Starting a notebook that already exists makes no second one.
+**Notebooks.** An agent reads a notebook with `get_notebook`, changes the `state` it was given and sends the whole of it back to `save_notebook` with the `revision` it read. If you or another agent saved in between, the save is refused and nothing is overwritten: the agent reads the notebook again. Saving and recording a feedback decision take one call, as the page's own save does without asking; deleting takes two, and the first says which notebook would be erased. A deleted notebook's writing and feedback decisions can't be restored. One call carries at most 64 KB, so a notebook with more writing than that can be read by an agent but must be saved in the browser. Reading a notebook sends your writing to the AI service you use the agent with. Starting a notebook that already exists changes nothing and is not listed as a change. A feedback decision is at most 64 KB too.
 
 ## For an administrator
 
