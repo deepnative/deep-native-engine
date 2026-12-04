@@ -234,6 +234,7 @@ it("MCPADM-02 with an allowance the administrator read tools are listed after th
     "admin_list_my_support_requests",
     "admin_get_support_request",
     "admin_get_support_assignment_history",
+    "admin_download_member_records",
     "admin_end_administrator_tools",
   ]);
   expect(server.tools.map((t) => t.name)).toEqual([

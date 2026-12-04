@@ -37,6 +37,9 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 | `list_courses`                     | Your course enrolment and its lessons                                                                                          |
 | `get_course_offer`                 | The course on offer, as Courses shows it: whether enrolment is open or full, and its lessons                                   |
 | `export_my_records`                | Download my records, one page at a time                                                                                        |
+| `list_evidence`                    | Private evidence: your files, whether each is ready to download, and whether private review is allowed                         |
+| `export_evidence`                  | The evidence export: your files with their contents, one page at a time                                                        |
+| `get_evidence_file`                | Download on one file: the file itself                                                                                          |
 | `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                 |
 | `get_support_request`              | One of your support requests with its text and the replies from support                                                        |
 | `list_notebooks`                   | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed                     |
@@ -112,6 +115,7 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_list_my_support_requests`       | The support requests you hold a current grant for                                                                                                         |
 | `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
 | `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
+| `admin_download_member_records`        | Download a member's records: one page of one kind of record, only while that member allows operators to download it. The member sees each download        |
 
 These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record.
 
@@ -195,4 +199,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## Not yet
 
-Private evidence files, circles, and the remaining pages are later work on #915. Password, email and sign-out have no tool. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Adding, revising, sending for review and deleting private evidence, circles, and the remaining older learning pages are deferred on #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
