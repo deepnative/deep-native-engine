@@ -135,6 +135,7 @@ function stores() {
       reply: gives({ kind: "applied", receipt: mutation }),
       note: gives({ kind: "applied", receipt: mutation }),
       resolve: gives({ kind: "applied", receipt: mutation }),
+      reviewCoverage: gives({ kind: "applied", receipt: mutation }),
     },
     assignment: {
       admin: lasting(null),
@@ -239,6 +240,7 @@ const STUDENT_READS = ["list_support_requests", "get_support_request"],
     "admin_reply_to_support_request",
     "admin_add_support_note",
     "admin_resolve_support_request",
+    "admin_mark_support_request_outside_support",
     "admin_revoke_support_assignment",
   ];
 
@@ -686,6 +688,36 @@ it("MCPSUP-04 acknowledge, note, reply and resolve each take two calls under a c
   expect(fakes.requests.resolve).toHaveBeenCalledWith(adminToken, scope, uuid);
   // The detail page is read once per preview, as a person opens it once.
   expect(fakes.requests.operatorDetail).toHaveBeenCalledTimes(4);
+  // #945 MCPSUP-07: the page's fifth form, when the page offers it.
+  fakes.requests.operatorDetail.mockResolvedValueOnce({
+    kind: "ready",
+    value: operator({
+      operatorContext: {
+        ...operator().operatorContext,
+        allowedActions: ["note", "reply", "resolve", "coverage-review"],
+      },
+    }),
+  } as never);
+  const outside = await twice(
+    "admin_mark_support_request_outside_support",
+    scope,
+  );
+  expect(outside.preview).toEqual({
+    ...request,
+    effect:
+      "The member will see on their receipt that this request is outside current support. It can't be undone.",
+  });
+  expect(fakes.requests.reviewCoverage).toHaveBeenCalledWith(
+    adminToken,
+    scope,
+    uuid,
+  );
+  expect(fakes.requests.reviewCoverage).toHaveBeenCalledTimes(1);
+  // MCPSUP-08: not offered once marked, and the store isn't asked.
+  expect(
+    text(await call("admin_mark_support_request_outside_support", scope)),
+  ).toContain("isn't offered for that request now");
+  expect(fakes.requests.reviewCoverage).toHaveBeenCalledTimes(1);
   for (const [name, args] of [
     ["admin_acknowledge_support_request", { requestId }],
     ["admin_acknowledge_support_request", { ...scope, body: "x" }],
@@ -696,7 +728,7 @@ it("MCPSUP-04 acknowledge, note, reply and resolve each take two calls under a c
     ["admin_add_support_note", { ...scope, grantId: "nope", body: "x" }],
   ] as const)
     expect((await call(name, args))!.isError, name).toBe(true);
-  expect(fakes.requests.operatorDetail).toHaveBeenCalledTimes(4);
+  expect(fakes.requests.operatorDetail).toHaveBeenCalledTimes(6);
   // The page offers only the actions the request's state allows.
   fakes.requests.operatorDetail.mockResolvedValue({
     kind: "ready",
@@ -987,7 +1019,7 @@ it("MCPSUP-03 MCPSUP-05 take and revoke look where the pages look: a request the
   expect(
     text(await call("admin_get_support_assignment_history", { requestId })),
   ).toContain("there is no such support request");
-  // The page's fifth action has no tool, so it isn't offered as one.
+  // #945: the page's fifth action is a tool too, so it is offered.
   fakes.requests.operatorWorklist.mockResolvedValueOnce({
     kind: "ready",
     value: {
@@ -1004,7 +1036,7 @@ it("MCPSUP-03 MCPSUP-05 take and revoke look where the pages look: a request the
   } as never);
   expect(
     body(await call("admin_list_my_support_requests")).requests,
-  ).toMatchObject([{ allowedActions: ["reply"] }]);
+  ).toMatchObject([{ allowedActions: ["coverage-review", "reply"] }]);
   // A request sent, withdrawn and sent again under the same key.
   const student = setup("change");
   student.fakes.requests.create.mockResolvedValueOnce({

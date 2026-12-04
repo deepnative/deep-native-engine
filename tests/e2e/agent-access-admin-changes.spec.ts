@@ -156,7 +156,7 @@ test("[L369] MCPADMW-01..06 an administrator ticks the box for their agent key, 
     ).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
     const names = await toolNames(key);
-    expect(names).toHaveLength(47);
+    expect(names).toHaveLength(48);
     expect(names).toContain("admin_rename_student");
     // MCPADMW-06: what stays in the browser has no tool.
     expect(

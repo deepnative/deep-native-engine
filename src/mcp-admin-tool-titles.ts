@@ -36,5 +36,7 @@ export const ADMIN_CHANGE_TITLES: Record<string, string> = {
   admin_reply_to_support_request: "Reply to a support request",
   admin_add_support_note: "Add an internal support note",
   admin_resolve_support_request: "Resolve a support request",
+  admin_mark_support_request_outside_support:
+    "Mark a support request outside current support",
   admin_revoke_support_assignment: "Revoke a support assignment",
 };
