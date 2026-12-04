@@ -39,7 +39,7 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 | `export_my_records`                | Download my records, one page at a time                                                                                        |
 | `list_evidence`                    | Private evidence: your files, whether each is ready to download, and whether private review is allowed                         |
 | `export_evidence`                  | The evidence export: your files with their contents, one page at a time                                                        |
-| `get_evidence_file`                | Download on one file: the file itself                                                                                          |
+| `get_evidence_file`                | Download on one of your own files: the file itself. Never a file someone else shared with you                                  |
 | `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                 |
 | `get_support_request`              | One of your support requests with its text and the replies from support                                                        |
 | `list_notebooks`                   | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed                     |

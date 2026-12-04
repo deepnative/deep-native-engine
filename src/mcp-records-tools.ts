@@ -64,7 +64,8 @@ export function evidenceReads({
   refused,
   READ_ONLY,
 }: RecordsKit): ReadTool<EvidenceStores>[] {
-  return [
+  // The evidence store throws when the database fails; a tool says so.
+  const tools: ReadTool<EvidenceStores>[] = [
     {
       name: "list_evidence",
       title: "Private evidence",
@@ -102,7 +103,7 @@ export function evidenceReads({
       name: "export_evidence",
       title: "Export my evidence",
       description:
-        "The student's own private evidence with the files' contents, one page at a time, as the evidence export gives it: up to 20 files or 4 MB a page, each file base64-encoded in `contentBase64` (null for a file that isn't ready). Pass `page.nextCursor` back as `cursor` within 15 minutes to read the next page.",
+        "The student's own private evidence with the files' contents, one page at a time, as the evidence export gives it: up to 20 files or 4 MB a page, each file base64-encoded in `contentBase64` (null for a file that isn't ready). A page with large files is several megabytes; for one file use get_evidence_file. Pass `page.nextCursor` back as `cursor` within 15 minutes to read the next page.",
       inputSchema: {
         type: "object",
         properties: {
@@ -146,7 +147,7 @@ export function evidenceReads({
       name: "get_evidence_file",
       title: "Download an evidence file",
       description:
-        "One of the student's own private evidence files, as Download on the Private evidence page gives it: the file itself, up to 1 MB. Only a file list_evidence shows with canDownload true.",
+        "One of the student's own private evidence files, as Download on the Private evidence page gives it: the file itself, up to 1 MB. Only a file list_evidence shows with canDownload true; never a file someone else shared with the student.",
       inputSchema: {
         type: "object",
         properties: {
@@ -168,6 +169,10 @@ export function evidenceReads({
         )
           return refused("invalid");
         if (!stores.evidence) return refused("not-set-up");
+        // Only the student's own files: the browser's download also serves
+        // a file a learning circle shares with them, and this tool doesn't.
+        const owned = await stores.evidence.owned(token);
+        if (!owned.some((item) => item.id === id)) return says(NO_FILE);
         const issued = await stores.evidence.issueDownload(token, id);
         if (issued.kind !== "issued") return says(NO_FILE);
         const file = await stores.evidence.download(
@@ -185,7 +190,7 @@ export function evidenceReads({
             {
               type: "resource",
               resource: {
-                uri: `dne://evidence/${id}/${file.name}`,
+                uri: `dne://evidence/${id}/${encodeURIComponent(file.name)}`,
                 mimeType: file.mediaType,
                 blob: file.data.toString("base64"),
               },
@@ -195,6 +200,11 @@ export function evidenceReads({
       },
     },
   ];
+  return tools.map((tool) => ({
+    ...tool,
+    run: (stores, token, args) =>
+      tool.run(stores, token, args).catch(() => refused("unavailable")),
+  }));
 }
 
 /** What an administrator's allowed key downloads, where a member allowed it. */
@@ -231,7 +241,9 @@ export function memberRecordReads({
         required: ["studentReference", "records"],
         additionalProperties: false,
       },
-      annotations: READ_ONLY,
+      // It changes no record, but each new download adds a line the
+      // student sees, so repeating it is not free.
+      annotations: { ...READ_ONLY, idempotentHint: false },
       async run(stores, token, args) {
         const reference = args.studentReference;
         if (

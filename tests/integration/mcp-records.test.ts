@@ -284,6 +284,18 @@ it("MCPREC-03 MCPREC-04 a long download is read page by page as one download, a 
       })
     ).result!.isError,
   ).toBe(true);
+  // Nor does it continue another kind of record for the same student.
+  await access.grant(student.token, "billing");
+  expect(
+    (
+      await tool(key, "admin_download_member_records", {
+        studentReference: student.id,
+        records: "billing",
+        cursor,
+      })
+    ).result!.isError,
+  ).toBe(true);
+  expect(await downloads(student.id)).toHaveLength(1);
   const second = (
     await tool(key, "admin_download_member_records", { ...args, cursor })
   ).result!.structuredContent as { page: Record<string, unknown> };
@@ -368,4 +380,36 @@ it("MCPEVID-01 MCPEVID-02 a student's agent lists, exports and fetches their own
     refusals.push(says(refused));
   }
   expect(new Set(refusals).size).toBe(1);
+
+  // A file another student shares with a learning circle: the browser lets
+  // a circle member download it, and this tool still refuses, because it is
+  // not the key owner's file.
+  const circle = `invented-${Date.now().toString(36)}`;
+  await pool.query("INSERT INTO cohorts(id) VALUES($1)", [circle]);
+  await pool.query(
+    `INSERT INTO cohort_memberships(cohort_id,member_id,can_read_shared_content)
+     VALUES($1,$2,true),($1,$3,true)`,
+    [circle, student.id, other.id],
+  );
+  const shared = await evidence.upload(other.token, {
+    name: "invented-shared.txt",
+    mediaType: "text/plain",
+    data: Buffer.from("Shared with the circle"),
+    consent: {
+      rightsConfirmed: true,
+      privateReview: false,
+      communityPublication: false,
+      learningCircleId: circle,
+    },
+  });
+  if (shared.kind !== "created") throw Error("Shared upload missing");
+  await evidence.transitionQuarantine(shared.id, "clean");
+  expect((await evidence.issueDownload(student.token, shared.id)).kind).toBe(
+    "issued",
+  );
+  const viaTool = await tool(key, "get_evidence_file", {
+    evidenceId: shared.id,
+  });
+  expect(viaTool.result!.isError).toBe(true);
+  expect(says(viaTool)).toBe(refusals[0]);
 });

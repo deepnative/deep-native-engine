@@ -112,8 +112,11 @@ const readOnly = (server: ReturnType<typeof setup>["server"], name: string) =>
 it("MCPREC-01 MCPREC-03 an allowed key downloads one page of the records a member allowed and passes the next-page code back", async () => {
   const { fakes, server, call } = setup();
   expect(ADMIN_TOOL_NAMES).toContain("admin_download_member_records");
+  // It reads, but each download adds a line the student sees: a client
+  // must not repeat it as if it cost nothing.
   expect(readOnly(server, "admin_download_member_records")).toMatchObject({
     readOnlyHint: true,
+    idempotentHint: false,
   });
   const args = { studentReference: studentId, records: "billing" };
   const read = await call("admin_download_member_records", args);
@@ -297,6 +300,41 @@ it("MCPEVID-02 a student's key gets one of their files that is ready, and is ref
   for (const bad of [{}, { evidenceId: "nope" }, { evidenceId, x: 1 }])
     expect((await call("get_evidence_file", bad))!.isError).toBe(true);
   expect(fakes.evidence.issueDownload).toHaveBeenCalledTimes(1);
+  // A file the student doesn't own is refused before a download is issued,
+  // even one a learning circle lets them read in the browser.
+  const shared = "77777777-7777-4777-8777-777777777777";
+  expect(
+    text(await call("get_evidence_file", { evidenceId: shared })),
+  ).toContain("can't be downloaded");
+  expect(fakes.evidence.issueDownload).toHaveBeenCalledTimes(1);
+  // A name with spaces makes a valid address.
+  fakes.evidence.download.mockResolvedValueOnce({
+    kind: "allowed",
+    name: "invented notes (1).txt",
+    mediaType: "text/plain",
+    data: Buffer.from("x"),
+  } as never);
+  expect(
+    (
+      (await call("get_evidence_file", { evidenceId }))!.content[1] as {
+        resource: { uri: string };
+      }
+    ).resource.uri,
+  ).toBe(`dne://evidence/${evidenceId}/invented%20notes%20(1).txt`);
+  // A store that fails is unavailable, never a crash.
+  for (const method of ["owned", "issueDownload", "download"] as const) {
+    fakes.evidence[method].mockRejectedValueOnce(new Error("down"));
+    expect(
+      text(await call("get_evidence_file", { evidenceId })),
+      method,
+    ).toContain("right now");
+  }
+  fakes.evidence.owned.mockRejectedValueOnce(new Error("down"));
+  expect(text(await call("list_evidence"))).toContain("right now");
+  fakes.evidence.exportOwned.mockRejectedValueOnce(new Error("down"));
+  expect(text(await call("export_evidence"))).toContain("right now");
+  const issued = fakes.evidence.issueDownload.mock.calls.length,
+    served = fakes.evidence.download.mock.calls.length;
   // Not ready, deleted or someone else's: one answer, as the page gives.
   fakes.evidence.issueDownload.mockResolvedValueOnce({
     kind: "denied",
@@ -304,7 +342,8 @@ it("MCPEVID-02 a student's key gets one of their files that is ready, and is ref
   const refused = await call("get_evidence_file", { evidenceId });
   expect(refused!.isError).toBe(true);
   expect(text(refused)).toContain("can't be downloaded");
-  expect(fakes.evidence.download).toHaveBeenCalledTimes(1);
+  expect(fakes.evidence.issueDownload).toHaveBeenCalledTimes(issued + 1);
+  expect(fakes.evidence.download).toHaveBeenCalledTimes(served);
   fakes.evidence.download.mockResolvedValueOnce({ kind: "denied" } as never);
   expect(text(await call("get_evidence_file", { evidenceId }))).toContain(
     "can't be downloaded",
