@@ -8,6 +8,7 @@ import {
   RECORD_SCOPES,
   isRecordScope,
   type MemberRecordAccess,
+  type RecordAccessEntry,
   type RecordScope,
 } from "./member-record-access.ts";
 import {
@@ -219,6 +220,11 @@ function form(profile: Record<string, unknown>): Fields {
   } as Fields;
 }
 
+const allowedNow = (entries: RecordAccessEntry[], kind: RecordScope) =>
+  entries.find((item) => item.current && item.scope === kind);
+const already = (current: RecordAccessEntry) =>
+  `Nothing was changed: operators can already download the student's ${RECORD_SCOPE_NAMES[current.scope]} until ${current.expiresAt.toISOString()}. To start a new ${RECORD_ACCESS_DAYS} days, stop that permission first (stop_record_downloads).`;
+
 /** What a student's key that can make changes may change on their account. */
 export function accountWrites({
   refused,
@@ -231,7 +237,7 @@ export function accountWrites({
       name: "update_profile",
       title: "Update my profile",
       description:
-        "Change the student's profile, as the profile form on My account does. Only the fields given change; whoami shows the rest. `background` is explorer, professional or technical; `goal` is everyday, work or build (it sets which learning route the student sees). `experience`, `timezone` (a region and city such as America/Toronto) and `weeklyMinutes` (15, 30, 60 or 120) may be null to clear them.",
+        "Change the student's profile, as the profile form on My account does. Only the fields given change; whoami shows the rest. An account with no display name yet must be given one. `background` is explorer, professional or technical; `goal` is everyday, work or build (it sets which learning route the student sees). `experience`, `timezone` (a region and city such as America/Toronto) and `weeklyMinutes` (15, 30, 60 or 120) may be null to clear them.",
       inputSchema: {
         type: "object",
         properties: {
@@ -275,7 +281,7 @@ export function accountWrites({
     write<RecordScope>({
       name: "allow_record_downloads",
       title: "Allow operator downloads",
-      description: `Let operators download one kind of the student's records for ${RECORD_ACCESS_DAYS} days, as "Allow or stop operator downloads" does. This lets staff read those records. ${TWO_CALLS}`,
+      description: `Let operators download one kind of the student's records for ${RECORD_ACCESS_DAYS} days, as "Allow or stop operator downloads" does. This lets staff read those records. A kind that is allowed now is refused: stop it first to start a new ${RECORD_ACCESS_DAYS} days. ${TWO_CALLS}`,
       inputSchema: {
         type: "object",
         properties: { kind: KIND, ...CODE },
@@ -290,22 +296,26 @@ export function accountWrites({
         if (!stores.recordAccess) return refused("not-set-up");
         const listed = await stores.recordAccess.list(token);
         if (listed.kind !== "ready") return refused(listed.kind);
+        const current = allowedNow(listed.value, args.kind);
+        if (current) return says(already(current));
         return {
           summary: {
             kind: args.kind,
             records: RECORD_SCOPE_NAMES[args.kind],
             contains: RECORD_SCOPE_DETAILS[args.kind],
             days: RECORD_ACCESS_DAYS,
-            alreadyAllowed: listed.value.some(
-              (item) => item.current && item.scope === args.kind,
-            ),
-            effect:
-              "Operators can download these records for seven days, or until you stop it. Each download is listed in When staff opened my work.",
+            effect: `Operators can download these records for ${RECORD_ACCESS_DAYS} days, or until you stop it. Each download is listed in When staff opened my work.`,
           },
           bound: args.kind,
         };
       },
       async apply(stores, token, bound) {
+        // Allowed since the first call (in the browser, say): the store
+        // would add nothing, so say so rather than report a change.
+        const before = await stores.recordAccess!.list(token);
+        if (before.kind !== "ready") return before;
+        const current = allowedNow(before.value, bound);
+        if (current) return { kind: "explained", text: already(current) };
         const result = await stores.recordAccess!.grant(token, bound);
         return result.kind === "ready"
           ? { kind: "ready", value: { kind: bound, days: RECORD_ACCESS_DAYS } }
@@ -316,7 +326,7 @@ export function accountWrites({
       name: "stop_record_downloads",
       title: "Stop operator downloads",
       description:
-        "Stop one permission for operators to download the student's records, as the Stop button on that page does. Give its `permissionId` from list_record_download_permissions. Stopping one that already ended changes nothing.",
+        "Stop one permission for operators to download the student's records, as the Stop button on that page does. Give its `permissionId` from list_record_download_permissions. One that already ended or was stopped is left as it is.",
       inputSchema: {
         type: "object",
         properties: {
@@ -331,13 +341,22 @@ export function accountWrites({
       annotations: changing(false),
       twoStep: false,
       types: { permissionId: "string" },
-      async prepare(stores, _token, args) {
+      async prepare(stores, token, args) {
         if (
           typeof args.permissionId !== "string" ||
           !UUID.test(args.permissionId)
         )
           return refused("invalid");
         if (!stores.recordAccess) return refused("not-set-up");
+        const listed = await stores.recordAccess.list(token);
+        if (listed.kind !== "ready") return refused(listed.kind);
+        const found = listed.value.find(
+          (item) => item.id === args.permissionId,
+        );
+        // One that ended or was stopped stays as it is, as on the page,
+        // which offers Stop only for a permission that works now.
+        if (found && !found.current)
+          return says("Nothing was changed: that permission already ended.");
         return { summary: {}, bound: args.permissionId };
       },
       async apply(stores, token, bound) {

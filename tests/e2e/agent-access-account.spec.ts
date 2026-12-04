@@ -144,6 +144,9 @@ test("[L373] MCPACCT-01 MCPACCT-02 MCPACCT-03 MCPACCT-04 a student's agent reads
     await expect(page.getByLabel("Display name")).toHaveValue(
       "Invented new name",
     );
+    await expect(
+      page.locator('[name="goal"]:checked, select[name="goal"]'),
+    ).toHaveValue("everyday");
     // A goal the form doesn't offer changes nothing.
     const refusedByForm = (await call(key, "update_profile", { goal: "fly" }))
       .result;

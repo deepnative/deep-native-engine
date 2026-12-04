@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agentChangeLog } from "../../src/agent-changes.ts";
@@ -138,18 +138,22 @@ it("MCPACCT-01 MCPACCT-03 MCPACCT-04 an agent reads sharing, allows operator dow
     (await tool(reader.key, "list_record_download_permissions"))
       .structuredContent,
   ).toMatchObject({ permissions: [] });
-  // A read-only key has no tool that allows a download.
-  expect(
-    (await call(reader.key, "allow_record_downloads", { kind: "billing" })).body
-      .error.code,
-  ).toBe(-32602);
+  // A read-only key has no tool that changes any of this.
+  for (const [name, args] of [
+    ["allow_record_downloads", { kind: "billing" }],
+    ["stop_record_downloads", { permissionId: randomUUID() }],
+    ["update_profile", { displayName: "Invented" }],
+  ] as const)
+    expect((await call(reader.key, name, args)).body.error.code, name).toBe(
+      -32602,
+    );
   // The first call allows nothing.
   const preview = await tool(helper.key, "allow_record_downloads", {
     kind: "billing",
   });
   expect(preview.structuredContent).toMatchObject({
     changed: false,
-    willChange: { kind: "billing", days: 7, alreadyAllowed: false },
+    willChange: { kind: "billing", days: 7 },
   });
   const granted = () =>
     pool.query<{ id: string; scope: string; revoked: boolean }>(
@@ -176,6 +180,14 @@ it("MCPACCT-01 MCPACCT-03 MCPACCT-04 an agent reads sharing, allows operator dow
     { kind: "billing", current: true, downloads: 0 },
   ]);
   const permissionId = listed[0]!.permissionId;
+  // Allowing the same kind again is refused: nothing would be added and
+  // the days left would not be renewed.
+  const again = await tool(helper.key, "allow_record_downloads", {
+    kind: "billing",
+  });
+  expect(again.isError).toBe(true);
+  expect(says(again)).toContain("can already download");
+  expect((await granted()).rowCount).toBe(1);
   // An operator downloads under it; the student's agent sees that it
   // happened, and not who.
   const operator = randomBytes(32).toString("hex");
@@ -213,6 +225,24 @@ it("MCPACCT-01 MCPACCT-03 MCPACCT-04 an agent reads sharing, allows operator dow
   expect((await access.download(operator, ownerId, "billing")).kind).toBe(
     "denied",
   );
+  // Stopping it again leaves it as it is, and records nothing.
+  const stoppedAt = (
+    await pool.query<{ at: Date }>(
+      "SELECT revoked_at AS at FROM member_record_access WHERE id=$1",
+      [permissionId],
+    )
+  ).rows[0]!.at;
+  expect(
+    says(await tool(helper.key, "stop_record_downloads", { permissionId })),
+  ).toBe("Nothing was changed: that permission already ended.");
+  expect(
+    (
+      await pool.query<{ at: Date }>(
+        "SELECT revoked_at AS at FROM member_record_access WHERE id=$1",
+        [permissionId],
+      )
+    ).rows[0]!.at,
+  ).toEqual(stoppedAt);
   expect(await changesOf(helper.id)).toEqual([
     "allow_record_downloads:changed",
     "stop_record_downloads:changed",
@@ -223,9 +253,30 @@ it("MCPACCT-01 MCPACCT-03 MCPACCT-04 an agent reads sharing, allows operator dow
 });
 
 it("MCPACCT-02 an agent changes the display name only; the rest of the profile stays, and a value the form refuses changes nothing", async () => {
-  const owner = await member(),
-    helper = await createKey(owner, "Helper", true),
+  const owner = await member();
+  // A profile with every optional field set, as the form saves it.
+  expect(
+    await members.updateProfile(owner, {
+      displayName: "Invented student",
+      background: "professional",
+      goal: "everyday",
+      backgroundTags: ["explorer"],
+      domainTags: ["finance"],
+      itRoles: ["qa"],
+      experience: "some",
+      exploratory: true,
+      timezone: "America/Toronto",
+      weeklyMinutes: 60,
+    }),
+  ).toBe(true);
+  const helper = await createKey(owner, "Helper", true),
     before = await reference(owner);
+  expect(before).toMatchObject({
+    experience: "some",
+    exploratory: true,
+    timezone: "America/Toronto",
+    weeklyMinutes: 60,
+  });
   const done = await tool(helper.key, "update_profile", {
     displayName: "Invented new name",
     domainTags: ["health"],
@@ -252,6 +303,13 @@ it("MCPACCT-02 an agent changes the display name only; the rest of the profile s
     displayName: "Invented new name",
     domainTags: ["health"],
     goal: "work",
+    background: "professional",
+    backgroundTags: ["explorer"],
+    itRoles: ["qa"],
+    experience: "some",
+    exploratory: true,
+    timezone: "America/Toronto",
+    weeklyMinutes: 60,
   });
   expect(await changesOf(helper.id)).toEqual([
     "update_profile:changed",

@@ -380,9 +380,8 @@ it("MCPACCT-03 MCPACCT-04 allowing operator downloads takes two calls and says w
       contains:
         "Your support requests: subject, message and status. Withdrawn requests show no text.",
       days: 7,
-      alreadyAllowed: false,
       effect:
-        "Operators can download these records for seven days, or until you stop it. Each download is listed in When staff opened my work.",
+        "Operators can download these records for 7 days, or until you stop it. Each download is listed in When staff opened my work.",
     },
   });
   expect(changes.begin).not.toHaveBeenCalled();
@@ -397,10 +396,42 @@ it("MCPACCT-03 MCPACCT-04 allowing operator downloads takes two calls and says w
     "allow_record_downloads",
   );
   expect(fakes.recordAccess.grant).toHaveBeenCalledWith(token, "support");
-  // A kind that is allowed now says so in the preview.
+  // A kind that is allowed now is refused, with when it ends: the store
+  // would add nothing, and the days left are not renewed.
+  const allowedAlready = await call("allow_record_downloads", {
+    kind: "billing",
+  });
+  expect(allowedAlready!.isError).toBe(true);
+  expect(text(allowedAlready)).toContain(
+    `can already download the student's billing records until ${later.toISOString()}`,
+  );
+  // Allowed in the browser between the two calls: refused and recorded so.
+  const raced = await call("allow_record_downloads", { kind: "learning" });
+  fakes.recordAccess.grant.mockClear();
+  fakes.recordAccess.list.mockResolvedValueOnce({
+    kind: "ready",
+    value: [{ ...permission, scope: "learning" }],
+  } as never);
   expect(
-    body(await call("allow_record_downloads", { kind: "billing" })),
-  ).toMatchObject({ willChange: { alreadyAllowed: true } });
+    text(
+      await call("allow_record_downloads", {
+        kind: "learning",
+        confirmationCode: body(raced).confirmationCode,
+      }),
+    ),
+  ).toContain("can already download the student's learning records");
+  expect(fakes.recordAccess.grant).not.toHaveBeenCalled();
+  expect(changes.finish).toHaveBeenLastCalledWith("own", "refused");
+  // The permissions can't be read at the second call.
+  const unread = await call("allow_record_downloads", { kind: "learning" });
+  fakes.recordAccess.list.mockResolvedValueOnce({ kind: "denied" } as never);
+  expect(
+    (await call("allow_record_downloads", {
+      kind: "learning",
+      confirmationCode: body(unread).confirmationCode,
+    }))!.isError,
+  ).toBe(true);
+  expect(fakes.recordAccess.grant).not.toHaveBeenCalled();
   for (const args of [{}, { kind: "everything" }, { kind: 1 }])
     expect((await call("allow_record_downloads", args))!.isError).toBe(true);
   fakes.recordAccess.list.mockResolvedValueOnce({ kind: "denied" } as never);
@@ -426,7 +457,27 @@ it("MCPACCT-03 MCPACCT-04 allowing operator downloads takes two calls and says w
     "stop_record_downloads",
   );
   expect(fakes.recordAccess.revoke).toHaveBeenCalledWith(token, permissionId);
-  // Not this student's, or no such permission.
+  // One that already ended or was stopped is left as it is, unrecorded.
+  changes.begin.mockClear();
+  fakes.recordAccess.revoke.mockClear();
+  fakes.recordAccess.list.mockResolvedValueOnce({
+    kind: "ready",
+    value: [{ ...permission, current: false }],
+  } as never);
+  expect(text(await call("stop_record_downloads", { permissionId }))).toBe(
+    "Nothing was changed: that permission already ended.",
+  );
+  fakes.recordAccess.list.mockResolvedValueOnce({ kind: "denied" } as never);
+  expect(text(await call("stop_record_downloads", { permissionId }))).toContain(
+    "can't read this account",
+  );
+  expect(changes.begin).not.toHaveBeenCalled();
+  expect(fakes.recordAccess.revoke).not.toHaveBeenCalled();
+  // Not this student's, or no such permission: the store decides.
+  fakes.recordAccess.list.mockResolvedValue({
+    kind: "ready",
+    value: [],
+  } as never);
   fakes.recordAccess.revoke.mockResolvedValueOnce({ kind: "invalid" } as never);
   expect(text(await call("stop_record_downloads", { permissionId }))).toContain(
     "nothing was found",
