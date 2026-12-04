@@ -227,6 +227,8 @@ it("MCPADM-02 with an allowance the administrator read tools are listed after th
     "admin_get_invoice",
     "admin_get_invoice_pdf",
     "admin_list_roles",
+    "admin_get_student_coaches",
+    "admin_get_coaching_by_month",
     "admin_list_changes",
     "admin_list_support_inbox",
     "admin_list_my_support_requests",

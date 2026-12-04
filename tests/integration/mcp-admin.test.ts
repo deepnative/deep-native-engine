@@ -431,6 +431,70 @@ it("MCPADM-02 an allowed key reads what the administration pages show, and Chang
   expect(JSON.stringify(roles)).not.toContain(owner.emailHash);
   expect(JSON.stringify(roles)).not.toContain("@example.invalid");
 
+  // #943 MCPREAD-02: the student's coaches, as the Coaches box lists them,
+  // by label and reference and never by email hash.
+  const direct2 = await accountRoleAdmin(pool).learnerCoaches(
+    credential,
+    student.id,
+  );
+  if (direct2.kind !== "ready") throw Error("Coaches unread");
+  const coaches = (
+    await tool(key, "admin_get_student_coaches", {
+      studentReference: student.id,
+    })
+  ).result!.structuredContent as {
+    coaches: { label: string; coachesThisStudent: boolean }[];
+  };
+  expect(coaches.coaches.map((c) => c.label)).toEqual(
+    direct2.value.coaches.map((c) => c.label),
+  );
+  expect(coaches.coaches.filter((c) => c.coachesThisStudent)).toHaveLength(
+    direct2.value.assigned.length,
+  );
+  expect(direct2.value.assigned.length).toBeGreaterThan(0);
+  for (const coach of direct2.value.coaches)
+    expect(JSON.stringify(coaches)).not.toContain(coach.emailHash);
+  expect(
+    (
+      await tool(key, "admin_get_student_coaches", {
+        studentReference: randomUUID(),
+      })
+    ).result!.content[0]!.text,
+  ).toBe("Nothing was found with that reference.");
+  // #943 MCPREAD-03: Coaching hours by month, as the page's store gives it.
+  const byMonth = (
+    await tool(key, "admin_get_coaching_by_month", {
+      month: week.slice(0, 7),
+    })
+  ).result!.structuredContent as {
+    month: string;
+    summary: Record<string, unknown>;
+    students: { studentReference: string; status: string }[];
+    renewalsDue: unknown[];
+  };
+  const dashboard = ready(
+    await invoices.coachingDashboard(credential, week.slice(0, 7)),
+  );
+  expect(byMonth.month).toBe(week.slice(0, 7));
+  expect(byMonth.summary).toEqual(dashboard.summary);
+  expect(byMonth.students.map((row) => row.studentReference)).toEqual(
+    dashboard.contractors.map((row) => row.id),
+  );
+  expect(byMonth.students.map((row) => row.studentReference)).toContain(
+    student.id,
+  );
+  expect(byMonth.renewalsDue).toEqual([]);
+  // #943 MCPREAD-01: the course on offer, to any student's key.
+  expect(
+    (await tool(key, "get_course_offer")).result!.structuredContent,
+  ).toMatchObject({
+    course: "Applied AI foundations",
+    capacity: 20,
+    lessons: expect.arrayContaining([
+      expect.objectContaining({ id: expect.any(String) }),
+    ]),
+  });
+
   const changes = (await tool(key, "admin_list_changes")).result!
     .structuredContent as {
     entries: { source: string; action: string; reason: string | null }[];

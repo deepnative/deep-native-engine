@@ -39,11 +39,15 @@ export interface AdminMcpStores {
   administration?: Pick<AdministratorEntry, "console">;
   invoices?: Pick<
     SimpleInvoiceStore,
-    "adminOverview" | "invoice" | "coachingOverview" | "billingPeriods"
+    | "adminOverview"
+    | "invoice"
+    | "coachingOverview"
+    | "billingPeriods"
+    | "coachingDashboard"
   >;
-  coachingTerms?: Pick<CoachingTermsStore, "forStudent">;
+  coachingTerms?: Pick<CoachingTermsStore, "forStudent" | "renewalsDue">;
   agreedChanges?: Pick<CoachingAgreedChangesStore, "forStudent">;
-  roles?: Pick<AccountRoleAdmin, "roles" | "changes">;
+  roles?: Pick<AccountRoleAdmin, "roles" | "changes" | "learnerCoaches">;
   /** #937: the support desk's stores. */
   support?: SupportStores;
   /** Tests replace the PDF builder; the service uses the invoice page's. */
@@ -368,6 +372,91 @@ const TOOLS: AdminTool[] = [
           grantedOn: holder.grantedAt,
           you: holder.self,
         })),
+      });
+    },
+  },
+  {
+    name: "admin_get_student_coaches",
+    title: "A student's coaches",
+    description:
+      "Administrator: the Coaches box on a student's page. Every holder of the Coach role by the label the page shows, and whether each coaches this student. `holderReference` names a coach to admin_set_student_coaches.",
+    inputSchema: {
+      type: "object",
+      properties: { studentReference: STUDENT },
+      required: ["studentReference"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(stores, token, args) {
+      const student = args.studentReference;
+      if (
+        typeof student !== "string" ||
+        !exactly(args, { studentReference: "string" })
+      )
+        return refused("invalid");
+      if (!stores.roles) return refused("not-set-up");
+      const result = await stores.roles.learnerCoaches(token, student);
+      if (result.kind !== "ready") return refusal(result.kind, true);
+      const { assigned, coaches } = result.value;
+      return data({
+        studentReference: student,
+        // As admin_list_roles: the label, never an email or its hash.
+        coaches: coaches.map((coach) => ({
+          holderReference: holderReference(coach.emailHash),
+          label: coach.label,
+          coachesThisStudent: assigned.includes(coach.emailHash),
+        })),
+      });
+    },
+  },
+  {
+    name: "admin_get_coaching_by_month",
+    title: "Coaching hours by month",
+    description:
+      "Administrator: the Coaching hours by month page. For one month (last month unless `month` is given as YYYY-MM): submitted hours, invoiced and outstanding amounts, how many hours await review and for how long, and each student's rate, hours, status and invoice balance, up to 100 students. A period counts in the month it ends in. `renewalsDue` lists coaching terms whose renewal date has passed or is within 30 days.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        month: {
+          type: "string",
+          description: "YYYY-MM, not later than the current month.",
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(stores, token, args) {
+      if (!exactly(args, { month: "string" })) return refused("invalid");
+      if (!stores.invoices) return refused("not-set-up");
+      const result = await stores.invoices.coachingDashboard(
+        token,
+        args.month as string | undefined,
+      );
+      if (result.kind !== "ready") return refusal(result.kind);
+      const due = await stores.coachingTerms?.renewalsDue(token);
+      if (due && due.kind !== "ready") return refusal(due.kind);
+      const { month, today, summary, contractors } = result.value;
+      return data({
+        month,
+        currentMonth: today,
+        summary,
+        students: contractors.map((row) => ({
+          studentReference: row.id,
+          displayName: row.displayName,
+          rateCents: row.rateCents,
+          minutes: row.minutes,
+          previousMonthMinutes: row.previousMinutes,
+          yearMinutes: row.yearMinutes,
+          status: row.status,
+          invoiceSent: row.sent,
+          balanceCents: row.balanceCents,
+          periodKey: row.periodKey,
+        })),
+        renewalsDue:
+          due?.value.map(({ ownerId, ...renewal }) => ({
+            studentReference: ownerId,
+            ...renewal,
+          })) ?? null,
       });
     },
   },

@@ -134,7 +134,7 @@ test("[L369] MCPADMW-01..06 an administrator ticks the box for their agent key, 
     });
     await allow.click();
     await expect(page.getByText("It reads only.")).toBeVisible();
-    expect(await toolNames(key)).toHaveLength(12);
+    expect(await toolNames(key)).toHaveLength(14);
     expect((await call(key, "admin_rename_student")).error?.code).toBe(-32602);
 
     // MCPADMW-02: allowing again with the box ticked, by keyboard, turns the
@@ -156,7 +156,7 @@ test("[L369] MCPADMW-01..06 an administrator ticks the box for their agent key, 
     ).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
     const names = await toolNames(key);
-    expect(names).toHaveLength(45);
+    expect(names).toHaveLength(47);
     expect(names).toContain("admin_rename_student");
     // MCPADMW-06: what stays in the browser has no tool.
     expect(

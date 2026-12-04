@@ -426,6 +426,7 @@ it("MCP-04 MCP-08 every tool is read-only, takes only its own arguments, and non
     "get_invoice",
     "get_invoice_pdf",
     "list_courses",
+    "get_course_offer",
     "export_my_records",
     "list_support_requests",
     "get_support_request",
@@ -601,6 +602,7 @@ it("MCP-08 each tool passes the key owner's value to the page's own store method
   expect(s.programs!.mine).toHaveBeenCalledWith(token);
   const enrolled = stores({
     programs: {
+      overview: vi.fn(),
       mine: vi.fn().mockResolvedValue({
         kind: "ready",
         value: {

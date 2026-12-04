@@ -35,7 +35,7 @@ export interface McpStores extends NotebookStores, AccountStores {
   >;
   coachingTerms?: Pick<CoachingTermsStore, "own">;
   agreedChanges?: Pick<CoachingAgreedChangesStore, "own">;
-  programs?: Pick<ProgramStore, "mine">;
+  programs?: Pick<ProgramStore, "mine" | "overview">;
   memberExport: MemberExportStore;
   /** #937: the Support pages' stores. */
   support?: SupportStores;
@@ -355,6 +355,35 @@ export const STUDENT_TOOLS: Tool[] = [
         return refused(result.kind === "denied" ? "denied" : "unavailable");
       return data({
         enrolment: result.value ? publicProgramReceipt(result.value) : null,
+      });
+    },
+  },
+  {
+    name: "get_course_offer",
+    title: "The course on offer",
+    description:
+      "The course the site offers, as Courses shows it to anyone signed in: its title, whether enrolment is open (`availability` is ready, full, not_open, closed or course_unavailable), places left and its lessons. `simulation` true means it is practice with invented material. list_courses says whether the student is enrolled.",
+    inputSchema: NO_ARGUMENTS,
+    annotations: READ_ONLY,
+    async run(stores, _token, args) {
+      if (!exactly(args, {})) return refused("invalid");
+      if (!stores.programs) return refused("not-set-up");
+      const result = await stores.programs.overview();
+      if (result.kind !== "ready") return refused("unavailable");
+      const { manifest, state, availability, remaining, lessons } =
+        result.value;
+      return data({
+        course: manifest.title,
+        state,
+        availability,
+        placesLeft: remaining,
+        capacity: manifest.capacity,
+        simulation: manifest.simulation,
+        lessons: manifest.lessons.map(({ id, outcome }) => ({
+          id,
+          title: lessons.find((lesson) => lesson.id === id)?.title ?? null,
+          outcome,
+        })),
       });
     },
   },

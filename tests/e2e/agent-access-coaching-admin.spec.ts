@@ -208,6 +208,24 @@ test("[L370] MCPCOACH-01 MCPCOACH-02 MCPCOACH-06 an administrator's agent sets a
     ).toHaveValue("Mentoring");
     expect(await noSidewaysScroll(page)).toBe(true);
 
+    // #943 MCPREAD-03: Coaching hours by month, to the agent and on the
+    // page: the student with the new rate, and nothing awaiting review.
+    const byMonth = (await call(key, "admin_get_coaching_by_month")).result;
+    expect(byMonth.isError).toBeUndefined();
+    expect(byMonth.structuredContent).toMatchObject({
+      summary: { awaitingReview: 0 },
+      students: expect.arrayContaining([
+        expect.objectContaining({ studentReference, rateCents: 9500 }),
+      ]),
+    });
+    await page.goto(`${origin}/operator/coaching`);
+    await expect(
+      page.getByRole("heading", { name: "Coaching hours by month" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("No submitted hours await review."),
+    ).toBeVisible();
+
     // Change history: the usual lines and the agent-key lines.
     await page.goto(`${origin}/operator/changes`);
     await expect(
