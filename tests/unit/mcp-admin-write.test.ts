@@ -233,7 +233,7 @@ it("MCPADMW-01 an allowed key without changes has no administrator write tool, a
     ...ADMIN_TOOL_NAMES,
   ]);
   expect(server.instructions).toContain(
-    "the admin_ tools cannot change anything",
+    "the admin_ tools cannot change any record",
   );
   for (const name of ADMIN_WRITE_TOOL_NAMES)
     expect(server.call(name, payment)).toBeNull();

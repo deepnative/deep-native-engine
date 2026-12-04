@@ -94,7 +94,7 @@ A key is a student key until you allow it. To let your own agent read the admini
 
 Allowing lasts only as long as the administrator session in that browser: at most eight hours from when you entered. It stops at once when you press **End administrator tools**, choose **End administration**, sign out, revoke the key or lose the Admin role. Entering administration again does not bring it back; you allow the key again. Each allow, and each ending from the page, is recorded in Change history with who did it, the latest time it could last and whether it included changes. The key's name is not recorded, because Change history is kept after an account is deleted.
 
-An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key, makes the allowance longer or ends it; only the page does.
+An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key or makes the allowance longer; only the page does. An agent can end its own key's administrator tools (`admin_end_administrator_tools`, below), which only narrows what it can do.
 
 | Tool                                   | The page it reads                                                                                                                                         |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -113,9 +113,9 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
 | `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
 
-| `admin_end_administrator_tools` | Agent access → End next to the key: stops this key using administrator tools now |
+These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record.
 
-These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record. The last one ends the key's own administrator tools in one call; only an administrator can allow the key again, from the browser, and the administrator's own browser session stays open.
+One more tool is listed with them: `admin_end_administrator_tools`. It does what **End administrator tools** for the key on Agent access does, in one call: only an administrator can allow the key again, from the browser, and the administrator's own browser session stays open.
 
 ### Administrator changes
 

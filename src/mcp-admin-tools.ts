@@ -507,7 +507,7 @@ const TOOLS: AdminTool[] = [
     name: "admin_end_administrator_tools",
     title: "End administrator tools for this key",
     description:
-      "Administrator: stop this key using administrator tools now, as End next to the key on Agent access does. The key keeps its student tools. Only an administrator can allow it again, from the browser. This does not end the administrator's own session in their browser.",
+      "Administrator: stop this key using administrator tools now, as End administrator tools for the key on Agent access does. The key keeps its student tools. Only an administrator can allow it again, from the browser. This does not end the administrator's own session in their browser.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -557,7 +557,7 @@ export function agentServer(
   if (!administratorToken) return student;
   const reading: McpServer = {
     info: student.info,
-    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records${administratorChanges ? "." : "; the admin_ tools cannot change anything."}`,
+    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records${administratorChanges ? "." : "; the admin_ tools cannot change any record."} admin_end_administrator_tools ends this allowance for this key now; only an administrator can allow it again, from the browser.`,
     tools: [
       ...student.tools,
       ...TOOLS.map(
