@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { PROGRAM_PATH } from "../../src/program-values.ts";
 import { start } from "../../src/runtime.ts";
 import { COOKIE } from "../../src/session.ts";
 import { hash } from "../../src/store.ts";
@@ -138,7 +139,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
     ).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
 
-    // The agent now lists the twelve read tools and reads the Students page.
+    // The agent now lists the fourteen read tools and reads the Students page.
     expect(await toolNames(key)).toEqual([
       "admin_list_students",
       "admin_get_student_coaching",
@@ -147,6 +148,8 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
       "admin_get_invoice",
       "admin_get_invoice_pdf",
       "admin_list_roles",
+      "admin_get_student_coaches",
+      "admin_get_coaching_by_month",
       "admin_list_changes",
       "admin_list_support_inbox",
       "admin_list_my_support_requests",
@@ -162,6 +165,42 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         (s) => s.displayName,
       ),
     ).toContain("Invented key owner");
+    // #943 MCPREAD-01/02: the same key reads this student's coaches, and
+    // the course on offer as a student.
+    const owner = (
+      students.structuredContent.students as {
+        displayName: string;
+        studentReference: string;
+      }[]
+    ).find((s) => s.displayName === "Invented key owner")!;
+    const coaches = (
+      await (
+        await mcp(
+          key,
+          call("admin_get_student_coaches", {
+            studentReference: owner.studentReference,
+          }),
+        )
+      ).json()
+    ).result;
+    expect(coaches.isError).toBeUndefined();
+    expect(coaches.structuredContent.studentReference).toBe(
+      owner.studentReference,
+    );
+    const offer = (await (await mcp(key, call("get_course_offer"))).json())
+      .result;
+    expect(offer.structuredContent.course).toBe("Applied AI foundations");
+    // As the page: whether enrolment is open, never how many are enrolled.
+    expect(offer.structuredContent.placesLeft).toBeUndefined();
+    await page.goto(`${origin}${PROGRAM_PATH}`);
+    await expect(
+      page.getByRole("heading", { name: "Applied AI foundations" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        `Enrollment: ${String(offer.structuredContent.availability).replaceAll("_", " ")}`,
+      ),
+    ).toBeVisible();
     // Still nothing that changes anything.
     const write = await (await mcp(key, call("record_payment"))).json();
     expect(write.error.code).toBe(-32602);
@@ -192,13 +231,22 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         name: /^Allow administrator tools for Invented laptop until/,
       })
       .click();
-    expect(await toolNames(key)).toHaveLength(12);
+    expect(await toolNames(key)).toHaveLength(14);
     await page.goto(`${origin}/admin`);
     await page.getByRole("button", { name: "End administration" }).click();
     await expect(page).toHaveURL(`${origin}/admin`);
     expect(await toolNames(key)).toEqual([]);
     const after = await (await mcp(key, call("admin_list_students"))).json();
     expect(after.error.code).toBe(-32602);
+    const afterCoaches = await (
+      await mcp(
+        key,
+        call("admin_get_student_coaches", {
+          studentReference: owner.studentReference,
+        }),
+      )
+    ).json();
+    expect(afterCoaches.error.code).toBe(-32602);
     // The key is still the owner's student key.
     const who = (await (await mcp(key, call("whoami"))).json()).result;
     expect(who.structuredContent.displayName).toBe("Invented key owner");

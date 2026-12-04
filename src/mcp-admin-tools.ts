@@ -39,11 +39,15 @@ export interface AdminMcpStores {
   administration?: Pick<AdministratorEntry, "console">;
   invoices?: Pick<
     SimpleInvoiceStore,
-    "adminOverview" | "invoice" | "coachingOverview" | "billingPeriods"
+    | "adminOverview"
+    | "invoice"
+    | "coachingOverview"
+    | "billingPeriods"
+    | "coachingDashboard"
   >;
-  coachingTerms?: Pick<CoachingTermsStore, "forStudent">;
+  coachingTerms?: Pick<CoachingTermsStore, "forStudent" | "renewalsDue">;
   agreedChanges?: Pick<CoachingAgreedChangesStore, "forStudent">;
-  roles?: Pick<AccountRoleAdmin, "roles" | "changes">;
+  roles?: Pick<AccountRoleAdmin, "roles" | "changes" | "learnerCoaches">;
   /** #937: the support desk's stores. */
   support?: SupportStores;
   /** Tests replace the PDF builder; the service uses the invoice page's. */
@@ -54,6 +58,8 @@ const ENDED =
   "Administrator tools aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.";
 const ENDED_OR_GONE =
   "This can't be read. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
+/** The month page lists this many students at most. */
+const DASHBOARD_ROWS = 100;
 /** The Students page's own limit on a search. */
 const SEARCH_MAX = 120;
 /**
@@ -368,6 +374,98 @@ const TOOLS: AdminTool[] = [
           grantedOn: holder.grantedAt,
           you: holder.self,
         })),
+      });
+    },
+  },
+  {
+    name: "admin_get_student_coaches",
+    title: "A student's coaches",
+    description:
+      "Administrator: the Coaches box on a student's page. Every holder of the Coach role by the label the page shows, and whether each coaches this student. `holderReference` names a coach to admin_set_student_coaches.",
+    inputSchema: {
+      type: "object",
+      properties: { studentReference: STUDENT },
+      required: ["studentReference"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(stores, token, args) {
+      const student = args.studentReference;
+      if (
+        typeof student !== "string" ||
+        !exactly(args, { studentReference: "string" })
+      )
+        return refused("invalid");
+      if (!stores.roles) return refused("not-set-up");
+      // The box is on the student's page, which opens only for a student
+      // whose account is active.
+      const page = await stores.administration?.console?.(token, student);
+      if (page && page.kind !== "ready") return refusal(page.kind, true);
+      const result = await stores.roles.learnerCoaches(token, student);
+      if (result.kind !== "ready") return refusal(result.kind, true);
+      const { assigned, coaches } = result.value;
+      return data({
+        studentReference: student,
+        // As admin_list_roles: the label, never an email or its hash.
+        coaches: coaches.map((coach) => ({
+          holderReference: holderReference(coach.emailHash),
+          label: coach.label,
+          coachesThisStudent: assigned.includes(coach.emailHash),
+        })),
+      });
+    },
+  },
+  {
+    name: "admin_get_coaching_by_month",
+    title: "Coaching hours by month",
+    description:
+      "Administrator: the Coaching hours by month page. For one month (last month unless `month` is given as YYYY-MM): submitted hours, invoiced and outstanding amounts, and the rate, hours, status and invoice balance of each student who has a rate or hours this year (the first 100 by name; `truncated` says when there are more). A period counts in the month it ends in. `awaitingReview` counts submitted periods in all months, not hours, and `oldestWaitingDays` is how long the oldest has waited. A student with no rate or hours yet is on admin_list_students. `invoiceSent` and `invoicesNotSent` mean something only where the site emails invoices. `renewalsDue` lists up to 200 coaching terms whose renewal date has passed or is within 30 days.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        month: {
+          type: "string",
+          description: "YYYY-MM, not later than the current month.",
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+    async run(stores, token, args) {
+      if (!exactly(args, { month: "string" })) return refused("invalid");
+      if (!stores.invoices) return refused("not-set-up");
+      const result = await stores.invoices.coachingDashboard(
+        token,
+        args.month as string | undefined,
+      );
+      if (result.kind !== "ready") return refusal(result.kind);
+      const due = await stores.coachingTerms?.renewalsDue(token);
+      // As the page: a refusal here is never about the arguments.
+      if (due && due.kind !== "ready")
+        return refusal(due.kind === "invalid" ? "denied" : due.kind);
+      const { month, today, summary, contractors } = result.value;
+      return data({
+        month,
+        currentMonth: today,
+        summary,
+        truncated: contractors.length >= DASHBOARD_ROWS,
+        students: contractors.map((row) => ({
+          studentReference: row.id,
+          displayName: row.displayName,
+          rateCents: row.rateCents,
+          minutes: row.minutes,
+          previousMonthMinutes: row.previousMinutes,
+          yearMinutes: row.yearMinutes,
+          status: row.status,
+          invoiceSent: row.sent,
+          balanceCents: row.balanceCents,
+          periodKey: row.periodKey,
+        })),
+        renewalsDue:
+          due?.value.map(({ ownerId, ...renewal }) => ({
+            studentReference: ownerId,
+            ...renewal,
+          })) ?? null,
       });
     },
   },

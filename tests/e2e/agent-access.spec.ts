@@ -128,6 +128,7 @@ test("[L363] MCP-01..08 a student creates an agent key, an agent reads only that
       "get_invoice",
       "get_invoice_pdf",
       "list_courses",
+      "get_course_offer",
       "export_my_records",
       "list_support_requests",
       "get_support_request",
