@@ -1227,9 +1227,10 @@ const TOOLS: Tool<unknown>[] = [
         return says(
           "Nothing was sent: this invoice was made in the other invoice mode and can't be reminded from here.",
         );
-      if (!sendTo)
+      // As the page: no invoice of its own to email, no Send reminder.
+      if (!recipient(i))
         return says(
-          "Nothing was sent: this student has no invoice email to send a reminder to.",
+          "Nothing was sent: this invoice has no billing email, so no reminder is sent for it.",
         );
       if (tried.some((reminder) => reminder.outcome === null))
         return says(
@@ -1304,6 +1305,12 @@ const TOOLS: Tool<unknown>[] = [
         outcome,
       );
       if (done.kind !== "ready") return done;
+      // Refused by the email service: recorded as failed, and nothing went.
+      if (outcome === "failed")
+        return {
+          kind: "explained",
+          text: "Nothing was sent: the email service refused this reminder. The invoice's timeline lists it as failed, and it doesn't count towards the 7 days.",
+        };
       return {
         kind: "ready",
         value: {

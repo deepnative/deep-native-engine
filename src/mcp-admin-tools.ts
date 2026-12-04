@@ -25,7 +25,7 @@ import {
   type MemberRecordStores,
 } from "./mcp-records-tools.ts";
 import { adminSupportReads, type SupportStores } from "./mcp-support-tools.ts";
-import { nextReminderOn } from "./invoice-reminders.ts";
+import { nextReminderOn, reminderAllowed } from "./invoice-reminders.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
 import type {
   InvoiceView,
@@ -301,7 +301,7 @@ const TOOLS: AdminTool[] = [
     name: "admin_get_invoice",
     title: "One invoice",
     description:
-      "Administrator: one invoice in full, as its administration page shows it: lines, tax, totals, whether it was sent, the payment record with who recorded each entry, and each payment reminder tried with the day the next can be sent, if one sent in the last 7 days holds it back.",
+      "Administrator: one invoice in full, as its administration page shows it: lines, tax, totals, whether it was sent, the payment record with who recorded each entry, each payment reminder tried, whether a reminder is sent for this invoice at all (emailed, with a balance due, none being sent now), and if so the day the next can be sent while one sent in the last 7 days holds it back.",
     inputSchema: INVOICE_ID,
     annotations: READ_ONLY,
     async run(stores, token, args) {
@@ -311,7 +311,11 @@ const TOOLS: AdminTool[] = [
       if (!stores.invoices) return refused("not-set-up");
       const result = await stores.invoices.invoice(token, id, true);
       if (result.kind !== "ready") return refusal(result.kind);
-      const invoice = result.value;
+      const invoice = result.value,
+        reminders = invoice.reminders ?? [],
+        remindable =
+          reminderAllowed(invoice) &&
+          !reminders.some((reminder) => reminder.outcome === null);
       return data({
         ...invoiceSummary(invoice),
         studentReference: invoice.ownerId ?? null,
@@ -320,12 +324,14 @@ const TOOLS: AdminTool[] = [
         overdueDays: invoice.overdueDays ?? null,
         document: invoice.document,
         payments: invoice.payments ?? [],
-        // #955: the payment reminders tried, and the day the next can be sent.
-        reminders: invoice.reminders ?? [],
-        nextReminderOn: nextReminderOn(
-          invoice.reminders ?? [],
-          invoice.today ?? "",
-        ),
+        // #955: the payment reminders tried; whether this invoice is one a
+        // reminder is sent for at all; and, only then, the day the next can
+        // be sent while one sent in the last 7 days holds it back.
+        reminders,
+        reminderAllowed: remindable,
+        nextReminderOn: remindable
+          ? nextReminderOn(reminders, invoice.today ?? "")
+          : null,
       });
     },
   },

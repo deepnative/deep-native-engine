@@ -1522,7 +1522,13 @@ it("MCPREM-03 an invoice the page would not offer a reminder for is refused with
       billingEmail: null,
       document: { ...remindable, recipientEmail: undefined },
     }),
-  ).toContain("no invoice email");
+  ).toContain("no billing email");
+  // As the page: the student's current invoice email alone is not enough.
+  expect(
+    await refusedFor({
+      document: { ...remindable, recipientEmail: undefined },
+    }),
+  ).toContain("no billing email");
   expect(
     await refusedFor({
       reminders: [
@@ -1555,19 +1561,27 @@ it("MCPREM-03 an invoice the page would not offer a reminder for is refused with
   ).toBe(true);
 });
 
-it("MCPREM-04 a refused send is recorded as failed, an uncertain one as unconfirmed, and a store that refuses sends nothing", async () => {
+it("MCPREM-04 a refused send is recorded as failed and answered as nothing sent, an uncertain one as unconfirmed, and a claim the store refuses sends nothing", async () => {
   for (const [failure, outcome] of [
     [Object.assign(new Error("refused"), { notSent: true }), "failed"],
     [new Error("timeout"), "unconfirmed"],
     [null, "unconfirmed"],
   ] as const) {
-    const { fakes, twice } = reminding();
+    const { fakes, changes, twice } = reminding();
     fakes.invoiceSender.send.mockRejectedValueOnce(failure);
     const done = await twice("admin_send_invoice_reminder", { invoiceId });
-    expect(body(done.second)).toMatchObject({
-      changed: true,
-      reminder: outcome,
-    });
+    if (outcome === "failed") {
+      // Nothing went out, so it is not answered or recorded as a change.
+      expect(done.second.isError).toBe(true);
+      expect(text(done.second)).toContain("refused this reminder");
+      expect(changes.finish).toHaveBeenLastCalledWith("row", "refused");
+    } else {
+      expect(body(done.second)).toMatchObject({
+        changed: true,
+        reminder: outcome,
+      });
+      expect(changes.finish).toHaveBeenLastCalledWith("row", "changed");
+    }
     expect(fakes.invoices.finishReminder.mock.calls[0]![3]).toBe(outcome);
     expect(fakes.invoiceSender.send).toHaveBeenCalledTimes(1);
   }
@@ -1604,8 +1618,11 @@ it("MCPREM-04 a refused send is recorded as failed, an uncertain one as unconfir
     const result = (await twice("admin_send_invoice_reminder", { invoiceId }))
       .second;
     expect(result.isError).toBe(true);
-    if (method !== "finishReminder")
-      expect(fakes.invoiceSender.send).not.toHaveBeenCalled();
+    // Refused before the email: nothing is sent. Refused while recording
+    // it: the one email went, and it is not sent again.
+    expect(fakes.invoiceSender.send).toHaveBeenCalledTimes(
+      method === "finishReminder" ? 1 : 0,
+    );
   }
 });
 

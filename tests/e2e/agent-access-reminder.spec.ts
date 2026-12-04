@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { dayLabel } from "../../src/coaching-values.ts";
 import { start } from "../../src/runtime.ts";
 import { COOKIE } from "../../src/session.ts";
 import { hash } from "../../src/store.ts";
@@ -221,15 +222,25 @@ test("[L376] MCPREM-01 MCPREM-02 MCPREM-03 an administrator's agent sends a paym
       },
     });
     const willChange = preview.structuredContent.willChange as {
+      subject: string;
       text: string;
+      sendTo: string;
     };
     await page.goto(invoiceUrl);
     await expect(page.locator(".invoice-delivery")).toHaveText("Simulated");
     await openInvoicePanel(page, "remind");
-    // What the agent was shown is what the page's own panel shows.
-    await expect(page.locator("section#remind")).toContainText(
-      willChange.text.split("\n\n")[0]!,
-    );
+    // What the agent was shown is what the page's own panel shows: the
+    // subject, each paragraph of the text, and the address.
+    const panel = page.locator("section#remind");
+    await expect(panel).toContainText(`Subject: ${willChange.subject}`);
+    for (const paragraph of willChange.text.split("\n\n"))
+      await expect(panel).toContainText(paragraph);
+    await expect(
+      panel.getByRole("checkbox", {
+        name: /Simulate the reminder only; no email will be sent\./,
+      }),
+    ).toBeVisible();
+    await expect(panel).toContainText(`Emails ${willChange.sendTo},`);
     await expect(page.locator(".invoice-timeline")).not.toContainText(
       "Reminder",
     );
@@ -255,22 +266,24 @@ test("[L376] MCPREM-01 MCPREM-02 MCPREM-03 an administrator's agent sends a paym
 
     // MCPREM-02: the page and the agent both say the next waits 7 days.
     await expect(page.locator('a[href="#remind"]')).toHaveCount(0);
-    await expect(page.locator(".reminder-next")).toContainText(
-      "A reminder was sent in the last 7 days. The next one can be sent from",
-    );
     const read = (await call(key, "admin_get_invoice", args)).result
       .structuredContent as {
       reminders: { outcome: string }[];
       nextReminderOn: string;
     };
     expect(read.reminders).toMatchObject([{ outcome: "sent" }]);
+    // The same day on the page as in the agent's answer.
+    await expect(page.locator(".reminder-next")).toHaveText(
+      `A reminder was sent in the last 7 days. The next one can be sent from ${dayLabel(read.nextReminderOn)}.`,
+    );
     const held = (await call(key, "admin_send_invoice_reminder", args)).result;
     expect(held.isError).toBe(true);
     expect(JSON.stringify(held)).toContain(
       `The next can be sent from ${read.nextReminderOn}.`,
     );
 
-    // Change history says an agent key sent it, and has the page's own line.
+    // Change history says an agent key sent it; the reminder's own record
+    // is the one the page's Send reminder writes.
     await page.goto(`${origin}/operator/changes`);
     await expect(
       page.getByText(
