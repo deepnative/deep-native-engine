@@ -115,7 +115,7 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_list_my_support_requests`       | The support requests you hold a current grant for                                                                                                         |
 | `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
 | `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
-| `admin_download_member_records`        | Download a member's records: one page of one kind of record, only while that member allows operators to download it. The member sees each download        |
+| `admin_download_member_records`        | Download a student's records: one page of one kind of record, only while that student allows operators to download it. The student sees each download     |
 
 These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record.
 

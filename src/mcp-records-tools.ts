@@ -51,7 +51,7 @@ const at = (value: Date | null) => (value ? value.toISOString() : null);
 const KINDS = Object.keys(RECORD_SCOPES) as RecordScope[];
 /** The download page's own refusal: one answer for every reason. */
 const NOT_ALLOWED =
-  "Nothing was downloaded. Either this member hasn't allowed operators to download these records right now, the reference is wrong, or administrator tools are no longer allowed for this key. The member allows it on Let operators download my records on their account.";
+  "Nothing was downloaded. Either this student hasn't allowed operators to download these records right now, the reference is wrong, or administrator tools are no longer allowed for this key. The student allows it on Let operators download my records on their account.";
 const TOO_LARGE =
   "Nothing was downloaded. One record is larger than a download can hold.";
 const NO_FILE =
@@ -207,16 +207,16 @@ export function memberRecordReads({
   return [
     {
       name: "admin_download_member_records",
-      title: "Download a member's records",
+      title: "Download a student's records",
       description:
-        "Administrator: one page of one kind of a member's records, as Download a member's records gives it. It works only while that member allows operators to download that kind of record (they do this on their own account, for seven days at a time). Each download is shown to the member. Pass `page.nextCursor` back as `cursor` within 15 minutes to read the next page of the same download.",
+        "Administrator: one page of one kind of a student's records, as Download a student's records gives it. It works only while that student allows operators to download that kind of record (they do this on their own account, for seven days at a time). Each download is shown to the student. Pass `page.nextCursor` back as `cursor` within 15 minutes to read the next page of the same download.",
       inputSchema: {
         type: "object",
         properties: {
           studentReference: {
             type: "string",
             description:
-              "The student's reference, from admin_list_students or from the member.",
+              "The student's reference, from admin_list_students or from the student.",
           },
           records: {
             type: "string",
