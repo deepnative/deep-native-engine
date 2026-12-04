@@ -100,6 +100,7 @@ test("[L363] MCP-01..08 a student creates an agent key, an agent reads only that
     ).toBeVisible();
 
     // MCP-02: without the key, or with the key as a cookie, nothing answers.
+    // #954 MCPHOST-03: without a key the endpoint answers 401 and nothing else.
     expect((await mcp(null, call("whoami"))).status()).toBe(401);
     expect((await mcp(`${key}0`, call("whoami"))).status()).toBe(401);
     const asCookie = await agent.get(`${origin}/account`, {

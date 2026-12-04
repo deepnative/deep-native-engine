@@ -66,7 +66,9 @@ DEMO = {"DNE_DEMO_SITE": "disabled", "DNE_LAUNCH_CLEANUP": "892"}
 # contribution review contact on #97. Every release sets exactly these values.
 # AHO-10 (#545, 10 Nov 2026): members may make a private feedback copy of one exact
 # submitted assignment version. Copies grant no reviewer access by themselves.
-FEATURES = {"DNE_MEMBER_CONTRIBUTIONS": "enabled", "DNE_ASSIGNMENT_HANDOFF": "enabled"}
+# MCPHOST-01 (#954, owner's answer 5 on #915, 4 Dec 2026): members see Agent access
+# and /mcp answers an agent that presents a key. One replica holds the limits.
+FEATURES = {"DNE_MEMBER_CONTRIBUTIONS": "enabled", "DNE_ASSIGNMENT_HANDOFF": "enabled", "DNE_MCP": "enabled"}
 
 
 def require(condition):
