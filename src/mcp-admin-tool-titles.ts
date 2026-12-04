@@ -39,4 +39,5 @@ export const ADMIN_CHANGE_TITLES: Record<string, string> = {
   admin_mark_support_request_outside_support:
     "Mark a support request outside current support",
   admin_revoke_support_assignment: "Revoke a support assignment",
+  admin_send_invoice_reminder: "Send a payment reminder",
 };

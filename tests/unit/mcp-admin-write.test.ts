@@ -100,6 +100,13 @@ function stores(over: Record<string, unknown> = {}) {
       }),
       finishEmail: ready({ invoiceId }),
       markSent: ready({ invoiceId }),
+      claimReminder: ready({
+        send: true,
+        to: "current@example.invalid",
+        today: "2026-12-04",
+        invoice: sentRow(),
+      }),
+      finishReminder: ready({ invoiceId }),
       propose: ready({ planId }),
       endPlan: ready({ ownerId: studentId, state: "withdrawn" }),
       generateDue: ready({ created: 2 }),
@@ -291,7 +298,7 @@ it("MCPADMW-02 MCPADMW-06 an allowance with changes lists fifteen write tools, n
     written
       .filter((tool) => tool.annotations?.openWorldHint)
       .map((t) => t.name),
-  ).toEqual(["admin_send_invoice_email"]);
+  ).toEqual(["admin_send_invoice_email", "admin_send_invoice_reminder"]);
   for (const name of ADMIN_WRITE_TOOL_NAMES)
     expect(name).not.toMatch(/delete|admin_role|enter|allow/);
 });
@@ -1350,4 +1357,283 @@ it("MCPADMW-03 without a replacement the email's PDF is the invoice page's own b
   expect(result.content[0]).toBeDefined();
   expect(fakes.invoices.claimEmail).not.toHaveBeenCalled();
   expect(fakes.invoiceSender.send).not.toHaveBeenCalled();
+});
+
+// #955: Send reminder on the invoice page (#883), for an agent.
+const remindable = {
+  ...invoiceRow().document,
+  number: "DN-2026-0001",
+  dueOn: "2026-12-01",
+  issuer: "Invented issuer",
+  lines: [{ description: "Invented coaching", amountCents: 10000 }],
+  billing: { kind: "one_time" },
+  currency: "CAD",
+  taxCents: 0,
+  paidCents: 4000,
+  instructions: "Pay by Interac e-Transfer to invented@example.invalid.",
+};
+const sentRow = (over: Record<string, unknown> = {}) =>
+  invoiceRow({
+    delivery: "sent",
+    billingEmail: "current@example.invalid",
+    reminders: [],
+    today: "2026-12-04",
+    document: remindable,
+    ...over,
+  });
+const reminding = (over: Record<string, unknown> = {}) => {
+  const fakes = stores();
+  fakes.invoices.invoice = ready(sentRow(over));
+  return setup({ fakes });
+};
+
+it("MCPREM-01 a payment reminder shows the page's subject, text and address first, then claims, sends with the PDF and records it as sent", async () => {
+  const { fakes, twice } = reminding();
+  expect(ADMIN_WRITE_TOOL_NAMES.at(-1)).toBe("admin_send_invoice_reminder");
+  const sent = await twice("admin_send_invoice_reminder", { invoiceId });
+  expect(sent.preview).toMatchObject({
+    invoiceId,
+    number: "DN-2026-0001",
+    balanceDueCents: 6000,
+    sendTo: "current@example.invalid",
+    subject: "Reminder: invoice DN-2026-0001",
+    simulatedOnly: false,
+  });
+  expect(sent.preview.text).toContain(
+    "for CAD 100.00 was due on 1 Dec 2026 and has a balance of CAD 60.00.",
+  );
+  expect(fakes.invoices.claimReminder).toHaveBeenCalledWith(adminToken, {
+    invoiceId,
+    expectedRevision: 5,
+    operationId: expect.any(String),
+  });
+  const operationId = (
+    fakes.invoices.claimReminder.mock.calls[0]![1] as { operationId: string }
+  ).operationId;
+  expect(fakes.invoiceSender.send).toHaveBeenCalledExactlyOnceWith(
+    "current@example.invalid",
+    expect.objectContaining({ number: "DN-2026-0001" }),
+    `https://site.example.invalid/account/purchases/invoices/${invoiceId}`,
+    { name: expect.stringContaining(".pdf"), content: Buffer.from("pdf") },
+    {
+      subject: "Reminder: invoice DN-2026-0001",
+      text: expect.stringContaining("has a balance of CAD 60.00."),
+    },
+  );
+  expect(fakes.invoices.finishReminder).toHaveBeenCalledWith(
+    adminToken,
+    invoiceId,
+    operationId,
+    "sent",
+  );
+  expect(body(sent.second)).toEqual({
+    changed: true,
+    invoiceId,
+    reminder: "sent",
+    address: "current@example.invalid",
+  });
+  // Neither the invoice email's claim nor its record is touched.
+  expect(fakes.invoices.claimEmail).not.toHaveBeenCalled();
+  expect(fakes.invoices.finishEmail).not.toHaveBeenCalled();
+});
+
+it("MCPREM-01 without a current invoice email the reminder goes to the invoice's own, and a sample is simulated", async () => {
+  const plain = reminding({ billingEmail: null });
+  expect(
+    (await plain.twice("admin_send_invoice_reminder", { invoiceId })).preview
+      .sendTo,
+  ).toBe("billing@example.invalid");
+  const fakes = stores({ origin: undefined });
+  (fakes.invoices as { sample: boolean }).sample = true;
+  const sample = sentRow({
+    document: { ...remindable, dueOn: undefined, sample: true },
+  });
+  fakes.invoices.invoice = ready(sample);
+  fakes.invoices.claimReminder = ready({
+    send: true,
+    to: "current@example.invalid",
+    today: "2026-12-04",
+    invoice: sample,
+  });
+  const simulated = await setup({ fakes }).twice(
+    "admin_send_invoice_reminder",
+    { invoiceId },
+  );
+  expect(simulated.preview).toMatchObject({ simulatedOnly: true });
+  // No due date: the sentence leaves it out, as the page's does.
+  expect(simulated.preview.text).toContain(
+    "for CAD 100.00 has a balance of CAD 60.00.",
+  );
+  expect(body(simulated.second)).toMatchObject({ reminder: "simulated" });
+  expect(fakes.invoiceSender.send.mock.calls[0]![2]).toBe(
+    `/account/purchases/invoices/${invoiceId}`,
+  );
+});
+
+it("MCPREM-02 within 7 days of a sent reminder nothing is sent and the day the next can be sent is named", async () => {
+  const { fakes, call } = reminding({
+    reminders: [
+      { on: "2026-11-20", email: "a@example.invalid", outcome: "failed" },
+      { on: "2026-12-01", email: "a@example.invalid", outcome: "sent" },
+    ],
+  });
+  const result = await call("admin_send_invoice_reminder", { invoiceId });
+  expect(result.isError).toBe(true);
+  expect(text(result)).toContain("2026-12-08");
+  expect(fakes.invoices.claimReminder).not.toHaveBeenCalled();
+  // An invoice read without its reminders or the day has none to hold it.
+  const bare = reminding({ reminders: undefined, today: undefined });
+  expect(
+    (await bare.call("admin_send_invoice_reminder", { invoiceId })).isError,
+  ).toBeUndefined();
+  // A failed or unconfirmed one does not hold the next back.
+  const after = reminding({
+    reminders: [
+      { on: "2026-12-03", email: "a@example.invalid", outcome: "unconfirmed" },
+    ],
+  });
+  expect(
+    (await after.call("admin_send_invoice_reminder", { invoiceId })).isError,
+  ).toBeUndefined();
+});
+
+it("MCPREM-03 an invoice the page would not offer a reminder for is refused with the reason, before any code", async () => {
+  const refusedFor = async (over: Record<string, unknown>) => {
+    const { fakes, call } = reminding(over);
+    const result = await call("admin_send_invoice_reminder", { invoiceId });
+    expect(result.isError).toBe(true);
+    expect(fakes.invoices.claimReminder).not.toHaveBeenCalled();
+    expect(fakes.invoiceSender.send).not.toHaveBeenCalled();
+    return text(result);
+  };
+  expect(await refusedFor({ voidReason: "Wrong" })).toContain("void");
+  expect(await refusedFor({ ownerId: null })).toContain("deleted");
+  for (const delivery of ["not_sent", "sending", "unconfirmed"])
+    expect(await refusedFor({ delivery })).toContain("has been emailed");
+  expect(await refusedFor({ paidCents: 10000 })).toContain("no balance due");
+  expect(await refusedFor({ paidCents: 4000, refundedCents: 4000 })).toContain(
+    "refunded in full",
+  );
+  expect(
+    await refusedFor({ document: { ...remindable, sample: true } }),
+  ).toContain("other invoice mode");
+  expect(
+    await refusedFor({
+      billingEmail: null,
+      document: { ...remindable, recipientEmail: undefined },
+    }),
+  ).toContain("no billing email");
+  // As the page: the student's current invoice email alone is not enough.
+  expect(
+    await refusedFor({
+      document: { ...remindable, recipientEmail: undefined },
+    }),
+  ).toContain("no billing email");
+  expect(
+    await refusedFor({
+      reminders: [
+        { on: "2026-12-04", email: "a@example.invalid", outcome: null },
+      ],
+    }),
+  ).toContain("is being sent");
+  // A PDF too large to attach.
+  const small = stores({ invoiceEmailAttachmentLimit: 2 });
+  small.invoices.invoice = ready(sentRow());
+  expect(
+    text(
+      await setup({ fakes: small }).call("admin_send_invoice_reminder", {
+        invoiceId,
+      }),
+    ),
+  ).toContain("too large");
+  expect(small.invoices.claimReminder).not.toHaveBeenCalled();
+  expect(
+    (await reminding().call("admin_send_invoice_reminder", { invoiceId: 3 }))
+      .isError,
+  ).toBe(true);
+  expect(
+    (
+      await reminding().call("admin_send_invoice_reminder", {
+        invoiceId,
+        to: "other@example.invalid",
+      })
+    ).isError,
+  ).toBe(true);
+});
+
+it("MCPREM-04 a refused send is recorded as failed and answered as nothing sent, an uncertain one as unconfirmed, and a claim the store refuses sends nothing", async () => {
+  for (const [failure, outcome] of [
+    [Object.assign(new Error("refused"), { notSent: true }), "failed"],
+    [new Error("timeout"), "unconfirmed"],
+    [null, "unconfirmed"],
+  ] as const) {
+    const { fakes, changes, twice } = reminding();
+    fakes.invoiceSender.send.mockRejectedValueOnce(failure);
+    const done = await twice("admin_send_invoice_reminder", { invoiceId });
+    if (outcome === "failed") {
+      // Nothing went out, so it is not answered or recorded as a change.
+      expect(done.second.isError).toBe(true);
+      expect(text(done.second)).toContain("refused this reminder");
+      expect(changes.finish).toHaveBeenLastCalledWith("row", "refused");
+    } else {
+      expect(body(done.second)).toMatchObject({
+        changed: true,
+        reminder: outcome,
+      });
+      expect(changes.finish).toHaveBeenLastCalledWith("row", "changed");
+    }
+    expect(fakes.invoices.finishReminder.mock.calls[0]![3]).toBe(outcome);
+    expect(fakes.invoiceSender.send).toHaveBeenCalledTimes(1);
+  }
+  // Claimed before by the same operation: nothing is sent again.
+  const handled = reminding();
+  handled.fakes.invoices.claimReminder.mockResolvedValueOnce({
+    kind: "ready",
+    value: { send: false, to: "", today: "2026-12-04", invoice: sentRow() },
+  } as never);
+  expect(
+    body(
+      (await handled.twice("admin_send_invoice_reminder", { invoiceId }))
+        .second,
+    ),
+  ).toMatchObject({ reminder: "already handled" });
+  expect(handled.fakes.invoiceSender.send).not.toHaveBeenCalled();
+  expect(handled.fakes.invoices.finishReminder).not.toHaveBeenCalled();
+  // The store's own refusals: the claim, the second read, and the record.
+  for (const method of [
+    "claimReminder",
+    "finishReminder",
+    "invoice",
+  ] as const) {
+    const { fakes, twice } = reminding();
+    if (method === "invoice")
+      fakes.invoices.invoice = vi
+        .fn()
+        .mockResolvedValueOnce({ kind: "ready", value: sentRow() })
+        .mockResolvedValue({ kind: "conflict" }) as never;
+    else
+      fakes.invoices[method].mockResolvedValueOnce({
+        kind: "conflict",
+      } as never);
+    const result = (await twice("admin_send_invoice_reminder", { invoiceId }))
+      .second;
+    expect(result.isError).toBe(true);
+    // Refused before the email: nothing is sent. Refused while recording
+    // it: the one email went, and it is not sent again.
+    expect(fakes.invoiceSender.send).toHaveBeenCalledTimes(
+      method === "finishReminder" ? 1 : 0,
+    );
+  }
+});
+
+it("MCPREM-05 without an email sender or an invoice store the reminder tool says it isn't set up", async () => {
+  for (const over of [{ invoiceSender: undefined }, { invoices: undefined }])
+    expect(
+      text(
+        await setup({ fakes: stores(over) }).call(
+          "admin_send_invoice_reminder",
+          { invoiceId },
+        ),
+      ),
+    ).toContain("isn't set up");
 });

@@ -62,7 +62,10 @@ const pool = testPool(),
   origin = "http://127.0.0.1:3000",
   host = "127.0.0.1:3000",
   sent: { to: string; link: string; pdf: string }[] = [];
+// #955: each payment reminder's address, subject and text, in order.
+const reminded: { to: string; subject: string; text: string }[] = [];
 let sendFails = false;
+let sendRefused = false;
 const settings: Parameters<typeof app>[1] = {
   origin,
   secret,
@@ -85,9 +88,13 @@ const settings: Parameters<typeof app>[1] = {
     }),
   ),
   invoiceSender: {
-    async send(to, _document, link, pdf) {
+    async send(to, _document, link, pdf, reminder) {
       if (sendFails) throw Error("Invented mail failure");
+      // As the email service refusing it: known not to have been sent.
+      if (sendRefused)
+        throw Object.assign(Error("Invented refusal"), { notSent: true });
       sent.push({ to, link, pdf: pdf.name });
+      if (reminder) reminded.push({ to, ...reminder });
     },
   },
   localStaffEntry: true,
@@ -848,6 +855,178 @@ it("MCPADMW-03 an invoice email is sent once to the billing recipient, sent agai
       })
     ).isError,
   ).toBe(true);
+});
+
+it("MCPREM-01..04 a payment reminder is refused before the invoice is emailed, sent in two calls, held back 7 days, and an uncertain one is recorded as it is", async () => {
+  const { credential, key, id } = await agent("Invented Owner Rem"),
+    first = await invoicedStudent(credential, "Invented Student Remi"),
+    other = await invoicedStudent(credential, "Invented Student Remo"),
+    reminders = async (invoiceId: string) =>
+      (
+        await pool.query<{ outcome: string | null; email: string }>(
+          "SELECT outcome,email FROM simple_invoice_reminders WHERE invoice_id=$1 ORDER BY started_at,id",
+          [invoiceId],
+        )
+      ).rows,
+    args = { invoiceId: first.invoiceId };
+  sent.length = 0;
+  reminded.length = 0;
+  // MCPREM-03: not before the invoice was emailed.
+  const early = await tool(key, "admin_send_invoice_reminder", args);
+  expect(early.isError).toBe(true);
+  expect(early.content[0]!.text).toContain("has been emailed");
+  await twice(key, "admin_send_invoice_email", args);
+  const before = (
+    await pool.query<{ revision: number }>(
+      "SELECT revision FROM simple_invoices WHERE id=$1",
+      [first.invoiceId],
+    )
+  ).rows[0]!.revision;
+
+  // MCPREM-01: the first call sends nothing and shows what would be sent.
+  const preview = await tool(key, "admin_send_invoice_reminder", args);
+  expect(preview.structuredContent).toMatchObject({
+    changed: false,
+    willChange: {
+      invoiceId: first.invoiceId,
+      sendTo: "student@example.invalid",
+      subject: expect.stringMatching(/^Reminder: invoice SAMPLE-/),
+      text: expect.stringContaining("has a balance of CAD 420.00."),
+      simulatedOnly: true,
+    },
+  });
+  expect(reminded).toEqual([]);
+  expect(await reminders(first.invoiceId)).toEqual([]);
+  const done = await tool(key, "admin_send_invoice_reminder", {
+    ...args,
+    confirmationCode: preview.structuredContent!.confirmationCode,
+  });
+  expect(done.structuredContent).toMatchObject({
+    changed: true,
+    reminder: "simulated",
+    address: "student@example.invalid",
+  });
+  const willChange = preview.structuredContent!.willChange as {
+    subject: string;
+    text: string;
+  };
+  expect(reminded).toEqual([
+    {
+      to: "student@example.invalid",
+      subject: willChange.subject,
+      text: willChange.text,
+    },
+  ]);
+  expect(sent.at(-1)).toEqual({
+    to: "student@example.invalid",
+    link: `${origin}/account/purchases/invoices/${first.invoiceId}`,
+    pdf: expect.stringMatching(/\.pdf$/),
+  });
+  expect(await reminders(first.invoiceId)).toEqual([
+    { outcome: "sent", email: "student@example.invalid" },
+  ]);
+  // The invoice's own delivery and revision are as they were.
+  expect((await invoiceRow(first.invoiceId)).delivery).toBe("sent");
+  expect(
+    (
+      await pool.query("SELECT revision FROM simple_invoices WHERE id=$1", [
+        first.invoiceId,
+      ])
+    ).rows[0].revision,
+  ).toBe(before);
+  // The page's own record of it, and both records of the agent's change.
+  expect(
+    (
+      await pool.query(
+        "SELECT action FROM billing_change_events WHERE action LIKE 'invoice_reminder%' ORDER BY id",
+      )
+    ).rows,
+  ).toEqual([{ action: "invoice_reminder_simulated" }]);
+  expect((await own(id)).at(-1)).toBe("admin_send_invoice_reminder:changed");
+  expect((await listed(credential)).at(-1)).toBe(
+    "admin_send_invoice_reminder:changed",
+  );
+  // The agent reads the reminder and the day the next can be sent.
+  const read = (await tool(key, "admin_get_invoice", args))
+    .structuredContent as {
+    reminders: { outcome: string }[];
+    nextReminderOn: string | null;
+  };
+  expect(read.reminders).toMatchObject([
+    { outcome: "sent", email: "student@example.invalid" },
+  ]);
+  // Seven days after the day it was sent, by the database's Toronto day.
+  expect(read.nextReminderOn).toBe(
+    (
+      await pool.query<{ next: string }>(
+        "SELECT to_char(toronto_today()+7,'YYYY-MM-DD') AS next",
+      )
+    ).rows[0]!.next,
+  );
+
+  // MCPREM-02: not again within 7 days; the used code does nothing either.
+  const held = await tool(key, "admin_send_invoice_reminder", args);
+  expect(held.isError).toBe(true);
+  expect(held.content[0]!.text).toContain(
+    `The next can be sent from ${read.nextReminderOn}.`,
+  );
+  expect(
+    (
+      await tool(key, "admin_send_invoice_reminder", {
+        ...args,
+        confirmationCode: preview.structuredContent!.confirmationCode,
+      })
+    ).isError,
+  ).toBe(true);
+  expect(reminded).toHaveLength(1);
+
+  // MCPREM-04: a send the email service refused is recorded as failed and
+  // answered as nothing sent; one that failed otherwise is unconfirmed.
+  // Neither holds the next back.
+  await twice(key, "admin_send_invoice_email", { invoiceId: other.invoiceId });
+  sendRefused = true;
+  const asked = await tool(key, "admin_send_invoice_reminder", {
+    invoiceId: other.invoiceId,
+  });
+  const refusedSend = await tool(key, "admin_send_invoice_reminder", {
+    invoiceId: other.invoiceId,
+    confirmationCode: asked.structuredContent!.confirmationCode,
+  });
+  sendRefused = false;
+  expect(refusedSend.isError).toBe(true);
+  expect(refusedSend.content[0]!.text).toContain("refused this reminder");
+  expect((await own(id)).at(-1)).toBe("admin_send_invoice_reminder:refused");
+  expect(await reminders(other.invoiceId)).toEqual([
+    { outcome: "failed", email: "student@example.invalid" },
+  ]);
+  sendFails = true;
+  const failed = await twice(key, "admin_send_invoice_reminder", {
+    invoiceId: other.invoiceId,
+  });
+  sendFails = false;
+  expect(failed.done).toMatchObject({ changed: true, reminder: "unconfirmed" });
+  const retried = await twice(key, "admin_send_invoice_reminder", {
+    invoiceId: other.invoiceId,
+  });
+  expect(retried.done).toMatchObject({ reminder: "simulated" });
+  expect(await reminders(other.invoiceId)).toEqual([
+    { outcome: "failed", email: "student@example.invalid" },
+    { outcome: "unconfirmed", email: "student@example.invalid" },
+    { outcome: "sent", email: "student@example.invalid" },
+  ]);
+  expect(reminded).toHaveLength(2);
+  expect(
+    (
+      await pool.query(
+        "SELECT action FROM billing_change_events WHERE action LIKE 'invoice_reminder%' ORDER BY id",
+      )
+    ).rows.map((row) => row.action),
+  ).toEqual([
+    "invoice_reminder_simulated",
+    "invoice_reminder_failed",
+    "invoice_reminder_unconfirmed",
+    "invoice_reminder_simulated",
+  ]);
 });
 
 it("MCPADMW-03 a course proposal is offered and withdrawn, and due invoices are generated, as the Invoices page does", async () => {

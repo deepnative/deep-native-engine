@@ -223,7 +223,7 @@ it("MCPCOACH-01 the coaching tools are administrator write tools: listed only wi
     "admin_record_agreed_change",
     "admin_issue_terms_invoice",
   ]);
-  expect(ADMIN_WRITE_TOOL_NAMES.slice(-19, -7)).toEqual(
+  expect(ADMIN_WRITE_TOOL_NAMES.slice(-20, -8)).toEqual(
     ADMIN_COACHING_TOOL_NAMES,
   );
   // The pages' table of titles is the tools' own.

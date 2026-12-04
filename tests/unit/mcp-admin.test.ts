@@ -350,7 +350,54 @@ it("MCPADM-02 each administrator tool calls its page's store method as the admin
     studentReference: studentId,
     delivery: "sent",
     state: "unpaid",
+    // #955: no reminder tried, so nothing holds the next back.
+    reminders: [],
+    reminderAllowed: true,
+    nextReminderOn: null,
   });
+  // #955: a reminder sent on 2 Dec holds the next back until the 9th, but
+  // only while the invoice is still one a reminder is sent for.
+  const reminded = async (over: Record<string, unknown>) => {
+    const read = (
+      (await stores.invoices!.invoice(adminToken, invoiceId, true)) as {
+        value: unknown;
+      }
+    ).value as Record<string, unknown>;
+    vi.mocked(stores.invoices!.invoice).mockResolvedValueOnce({
+      kind: "ready",
+      value: {
+        ...read,
+        today: "2026-12-04",
+        reminders: [
+          { on: "2026-12-02", email: "s@example.invalid", outcome: "sent" },
+        ],
+        ...over,
+      },
+    } as never);
+    return (await call(stores, "admin_get_invoice", { invoiceId }))
+      .structuredContent as Record<string, unknown>;
+  };
+  expect(await reminded({})).toMatchObject({
+    reminderAllowed: true,
+    nextReminderOn: "2026-12-09",
+    reminders: [{ on: "2026-12-02", outcome: "sent" }],
+  });
+  for (const over of [
+    { paidCents: 1000 },
+    { voidReason: "Wrong" },
+    { delivery: "unconfirmed" },
+    { ownerId: null },
+    {
+      reminders: [
+        { on: "2026-12-02", email: "s@example.invalid", outcome: "sent" },
+        { on: "2026-12-04", email: "s@example.invalid", outcome: null },
+      ],
+    },
+  ])
+    expect(await reminded(over)).toMatchObject({
+      reminderAllowed: false,
+      nextReminderOn: null,
+    });
 
   const pdf = await call(stores, "admin_get_invoice_pdf", { invoiceId });
   expect(pdf.content[1]).toMatchObject({
