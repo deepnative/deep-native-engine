@@ -168,7 +168,7 @@ it("MCPWRITE-01 a key that can't make changes has the read tools only, and a wri
   expect(fakes.invoices.saveCoaching).not.toHaveBeenCalled();
 });
 
-it("MCPWRITE-02 a key that can make changes lists ten write tools after the read tools, none marked read-only", () => {
+it("MCPWRITE-02 a key that can make changes lists fourteen write tools after the read tools, none marked read-only", () => {
   const { server } = setup();
   expect(WRITE_TOOL_NAMES).toEqual([
     "save_billing_details",
@@ -181,6 +181,10 @@ it("MCPWRITE-02 a key that can make changes lists ten write tools after the read
     "withdraw_from_course",
     "send_support_request",
     "withdraw_support_request",
+    "create_notebook",
+    "save_notebook",
+    "record_feedback_decision",
+    "delete_notebook",
   ]);
   expect(server.tools.map((tool) => tool.name)).toEqual([
     ...MCP_TOOL_NAMES,
@@ -210,6 +214,7 @@ it("MCPWRITE-02 a key that can make changes lists ten write tools after the read
     "withdraw_from_course",
     "send_support_request",
     "withdraw_support_request",
+    "delete_notebook",
   ]);
   for (const tool of twoStep) expect(tool.description).toContain("two calls");
 });
@@ -1204,14 +1209,14 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
     },
   );
   const listed = server.tools.map((tool) => tool.name);
-  expect(listed.slice(0, 20)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
+  expect(listed.slice(0, 27)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
   // Every tool that isn't read-only is one of the student's own.
   expect(
     server.tools
       .filter((tool) => !tool.annotations.readOnlyHint)
       .map((tool) => tool.name),
   ).toEqual(WRITE_TOOL_NAMES);
-  expect(listed.slice(20).every((name) => name.startsWith("admin_"))).toBe(
+  expect(listed.slice(27).every((name) => name.startsWith("admin_"))).toBe(
     true,
   );
   // A write goes to the stores as the member, never as the administrator.

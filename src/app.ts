@@ -733,9 +733,12 @@ export function app(
         programs: options.programs,
         memberExport,
         support: agentSupport,
+        // #939: the notebook pages' store.
+        notebooks: options.learningWorkspace,
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
+          notebooks: options.learningWorkspace,
           billingProfiles: options.billingProfiles,
           invoices: options.simpleInvoices,
           programs: options.programs,

@@ -4,6 +4,7 @@ import type { BillingProfileStore } from "./billing-profile.ts";
 import { coachingSubtotal } from "./coaching-values.ts";
 import type { Confirmations } from "./mcp-confirmations.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
+import { notebookWrites, type NotebookStores } from "./mcp-notebook-tools.ts";
 import {
   studentSupportWrites,
   type SupportStores,
@@ -20,10 +21,10 @@ import type { SimpleInvoiceStore } from "./simple-invoice-store.ts";
  * page. No tool takes a student reference, none is for administrators, and
  * none creates a key or changes what a key may do.
  *
- * Five tools take two calls (MCPWRITE-03). Every change is recorded before
+ * The tools marked `twoStep` take two calls (MCPWRITE-03). Every change is recorded before
  * the store is called (MCPWRITE-05).
  */
-export interface ChangeStores {
+export interface ChangeStores extends NotebookStores {
   billingProfiles?: Pick<BillingProfileStore, "read" | "suggest" | "save">;
   invoices?: Pick<
     SimpleInvoiceStore,
@@ -652,6 +653,8 @@ const TOOLS: WriteTool<unknown>[] = [
   }),
   // #937: send or withdraw a support request.
   ...studentSupportWrites({ refused, CODE, TWO_CALLS, changing }),
+  // #939: start, save and delete a notebook.
+  ...notebookWrites({ data, refused, CODE, TWO_CALLS, changing }),
 ];
 
 export const WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -753,7 +756,7 @@ export function withChanges(
   return {
     info: student.info,
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests and saved records. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, and send or withdraw a support request. Requesting an invoice, accepting, cancelling, enrolling, withdrawing, and sending or withdrawing a support request take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks and saved records. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, send or withdraw a support request, and start, save or delete a learning notebook. Requesting an invoice, accepting, cancelling, enrolling, withdrawing, sending or withdrawing a support request and deleting a notebook take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
     tools: [
       ...student.tools,
       ...TOOLS.map(

@@ -5,6 +5,7 @@ import type { MemberExportStore } from "./member-export.ts";
 import type { AdminMcpStores } from "./mcp-admin-tools.ts";
 import type { AdminChangeStores } from "./mcp-admin-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
+import { notebookReads, type NotebookStores } from "./mcp-notebook-tools.ts";
 import {
   studentSupportReads,
   type SupportStores,
@@ -24,7 +25,7 @@ import type { Store } from "./store.ts";
  * key's owner by, so each store's own checks decide what is returned. There
  * is no tool here that changes anything, and none for administrators.
  */
-export interface McpStores {
+export interface McpStores extends NotebookStores {
   members: Pick<Store, "session">;
   billingProfiles?: Pick<BillingProfileStore, "suggest">;
   invoices?: Pick<
@@ -384,6 +385,8 @@ export const STUDENT_TOOLS: Tool[] = [
   },
   // #937: the student's own support requests.
   ...studentSupportReads({ data, exactly, refused, READ_ONLY }),
+  // #939: the student's own learning notebooks.
+  ...notebookReads({ data, exactly, refused, READ_ONLY }),
 ];
 
 export const MCP_TOOL_NAMES = STUDENT_TOOLS.map((tool) => tool.name);
@@ -397,7 +400,7 @@ export function studentServer(stores: McpStores, token: string): McpServer {
       version: "1",
     },
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests and saved records. They cannot change anything. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks and saved records. They cannot change anything. Amounts are Canadian dollars in cents.",
     tools: STUDENT_TOOLS.map(
       ({ name, title, description, inputSchema, annotations }) => ({
         name,
