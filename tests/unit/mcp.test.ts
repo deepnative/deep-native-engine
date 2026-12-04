@@ -436,6 +436,9 @@ it("MCP-04 MCP-08 every tool is read-only, takes only its own arguments, and non
     "get_sharing",
     "list_staff_access",
     "list_record_download_permissions",
+    "list_evidence",
+    "export_evidence",
+    "get_evidence_file",
   ]);
   for (const t of tools) {
     expect(t.annotations).toEqual({

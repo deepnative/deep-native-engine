@@ -250,6 +250,36 @@ test("[L371] MCPSUP-02 MCPSUP-03 MCPSUP-04 MCPSUP-05 a student's agent sends a s
       ),
     ).toContain("Invented reply from support");
 
+    // #945 MCPSUP-07/08: the agent marks the request outside current
+    // support in two calls; the student's receipt says so; not offered twice.
+    const marking = (
+      await call(key, "admin_mark_support_request_outside_support", scope)
+    ).result;
+    expect(marking.structuredContent.changed).toBe(false);
+    await studentPage.reload();
+    await expect(studentPage.getByText("Outside current support")).toHaveCount(
+      0,
+    );
+    expect(
+      (
+        await call(key, "admin_mark_support_request_outside_support", {
+          ...scope,
+          confirmationCode: marking.structuredContent.confirmationCode,
+        })
+      ).result.isError,
+    ).toBeUndefined();
+    await studentPage.reload();
+    await expect(
+      studentPage.getByText("Outside current support · recorded"),
+    ).toBeVisible();
+    expect(await noSidewaysScroll(studentPage)).toBe(true);
+    expect(
+      JSON.stringify(
+        (await call(key, "admin_mark_support_request_outside_support", scope))
+          .result,
+      ),
+    ).toContain("isn't offered");
+
     // Change history says an agent key was used, without the key's name.
     await page.goto(`${origin}/operator/changes`);
     await expect(

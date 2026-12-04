@@ -626,6 +626,42 @@ it("MCPADMW-04 MCPADMW-05 a code works once for the same call, and ending the al
   });
   expect((await invoiceRow(invoiceId)).paid).toBe(1000);
 
+  // #949 MCPEND-01 (AC3): the agent ends its own administrator tools
+  // between the two calls. The tool is gone, and after the key is allowed
+  // again the code from before no longer works.
+  expect((await allow(owner, credential, id, "yes")).status).toBe(303);
+  const before = await preview();
+  expect(
+    (await tool(key, "admin_end_administrator_tools")).structuredContent,
+  ).toEqual({ ended: true });
+  expect(
+    (
+      await call(key, "admin_record_payment", {
+        ...args,
+        confirmationCode: before,
+      })
+    ).body.error.code,
+  ).toBe(-32602);
+  expect((await allow(owner, credential, id, "yes")).status).toBe(303);
+  expect(
+    (
+      await tool(key, "admin_record_payment", {
+        ...args,
+        confirmationCode: before,
+      })
+    ).isError,
+  ).toBe(true);
+  expect((await invoiceRow(invoiceId)).paid).toBe(1000);
+  expect(
+    (
+      await form(
+        `/account/agent-keys/${id}/administrator/end`,
+        owner.token,
+        credential,
+      )
+    ).status,
+  ).toBe(303);
+
   // Allowed again, then administration ends: the record refuses again, and
   // a store reached with the old value refuses too.
   expect((await allow(owner, credential, id, "yes")).status).toBe(303);

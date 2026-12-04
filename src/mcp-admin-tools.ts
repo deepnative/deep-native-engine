@@ -20,6 +20,10 @@ import {
   studentServer,
   type McpStores,
 } from "./mcp-tools.ts";
+import {
+  memberRecordReads,
+  type MemberRecordStores,
+} from "./mcp-records-tools.ts";
 import { adminSupportReads, type SupportStores } from "./mcp-support-tools.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
 import type {
@@ -32,10 +36,11 @@ import type {
  * allowed from the browser. Each tool calls the store method the matching
  * administration page calls, with the value the stores find that
  * administrator's own session by, so the store's check of that session
- * decides every call. Nothing here changes anything, and nothing here can
- * allow, extend or end the allowance.
+ * decides every call. Nothing here changes a record, and nothing here can
+ * allow or extend the allowance. #949 (owner, 4 December 2026): a key can
+ * end its own allowance, which only narrows what it can do.
  */
-export interface AdminMcpStores {
+export interface AdminMcpStores extends MemberRecordStores {
   administration?: Pick<AdministratorEntry, "console">;
   invoices?: Pick<
     SimpleInvoiceStore,
@@ -50,6 +55,8 @@ export interface AdminMcpStores {
   roles?: Pick<AccountRoleAdmin, "roles" | "changes" | "learnerCoaches">;
   /** #937: the support desk's stores. */
   support?: SupportStores;
+  /** #949: ends the calling key's own allowance; set for each request. */
+  allowance?: { end(): Promise<{ kind: string }> };
   /** Tests replace the PDF builder; the service uses the invoice page's. */
   pdf?: typeof invoicePdf;
 }
@@ -498,6 +505,35 @@ const TOOLS: AdminTool[] = [
   },
   // #937: the support desk's pages.
   ...adminSupportReads({ data, exactly, refused, READ_ONLY }),
+  // #950: a member's records, where that member allowed the download.
+  ...memberRecordReads({ data, exactly, refused, READ_ONLY }),
+  // #949: the one administrator tool that is not a read. It is here, not
+  // among the write tools, because a read-only allowance has it too.
+  {
+    name: "admin_end_administrator_tools",
+    title: "End administrator tools for this key",
+    description:
+      "Administrator: stop this key using administrator tools now, as End administrator tools for the key on Agent access does. The key keeps its student tools. Only an administrator can allow it again, from the browser. This does not end the administrator's own session in their browser.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    async run(stores, _token, args) {
+      if (!exactly(args, {})) return refused("invalid");
+      if (!stores.allowance) return refused("not-set-up");
+      const result = await stores.allowance.end();
+      if (result.kind !== "ready")
+        return refused(result.kind === "denied" ? "denied" : "unavailable");
+      return data({ ended: true });
+    },
+  },
 ];
 
 export const ADMIN_TOOL_NAMES = TOOLS.map((tool) => tool.name);
@@ -527,7 +563,7 @@ export function agentServer(
   if (!administratorToken) return student;
   const reading: McpServer = {
     info: student.info,
-    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records${administratorChanges ? "." : "; the admin_ tools cannot change anything."}`,
+    instructions: `${student.instructions} This key is also allowed, for a limited time, to read what the administrator pages show through the tools whose names start with admin_. Those cover every student's records${administratorChanges ? "." : "; the admin_ tools cannot change any record."} admin_end_administrator_tools ends this allowance for this key now; only an administrator can allow it again, from the browser.`,
     tools: [
       ...student.tools,
       ...TOOLS.map(

@@ -738,6 +738,8 @@ export function app(
         // #941: the sharing and operator-download pages' stores.
         sharing: options.memberSharing,
         recordAccess: options.memberRecordAccess,
+        // #950: the Private evidence page's store, for reading only.
+        evidence,
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
@@ -767,6 +769,8 @@ export function app(
           coachingTerms: options.coachingTerms,
           agreedChanges: options.agreedChanges,
           roles: options.roleAdmin,
+          // #950: the operator's download of records a member allowed.
+          memberRecords: options.memberRecordAccess,
         },
       },
     });
