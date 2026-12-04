@@ -102,7 +102,7 @@ export function agentKeysPage(
         : "";
   const form =
     current.length < AGENT_KEY_LIMIT
-      ? `<form method="post" action="${AGENT_KEYS_PATH}">${hidden(csrf)}<label for="agent-key-name">Name, so you can tell your keys apart</label><input id="agent-key-name" name="name" maxlength="${AGENT_KEY_NAME_LENGTH}" required autocomplete="off" placeholder="For example: Laptop"><label class="check"><input type="checkbox" name="changes" value="yes"><span>This key can also make changes: save your billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, send or withdraw a support request, and start, save or delete a learning notebook.</span></label><button type="submit">Create a key for ${AGENT_KEY_DAYS} days</button></form>`
+      ? `<form method="post" action="${AGENT_KEYS_PATH}">${hidden(csrf)}<label for="agent-key-name">Name, so you can tell your keys apart</label><input id="agent-key-name" name="name" maxlength="${AGENT_KEY_NAME_LENGTH}" required autocomplete="off" placeholder="For example: Laptop"><label class="check"><input type="checkbox" name="changes" value="yes"><span>This key can also make changes: save your billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, send or withdraw a support request, start, save or delete a learning notebook, update your profile, and allow or stop operator downloads of your records.</span></label><button type="submit">Create a key for ${AGENT_KEY_DAYS} days</button></form>`
       : `<p>You have ${AGENT_KEY_LIMIT} working keys. Revoke one to create another.</p>`;
   return page(
     TITLE,

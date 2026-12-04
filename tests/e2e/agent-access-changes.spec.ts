@@ -146,7 +146,7 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
     ).toBeVisible();
     const reader = await createKey("Invented reader", false);
     await expect(page.getByText("can read your account until")).toBeVisible();
-    expect(await names(reader)).toHaveLength(13);
+    expect(await names(reader)).toHaveLength(16);
     const refused = await call(reader, "save_coaching_hours", {
       period: PERIOD,
       hours: 9,
@@ -167,8 +167,8 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       keys.getByRole("listitem").filter({ hasText: "Invented helper" }),
     ).toContainText("Can make changes.");
     const tools = await names(helper);
-    expect(tools).toHaveLength(27);
-    expect(tools.slice(13)).toEqual([
+    expect(tools).toHaveLength(33);
+    expect(tools.slice(16)).toEqual([
       "save_billing_details",
       "save_coaching_hours",
       "request_invoice",
@@ -183,6 +183,9 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       "save_notebook",
       "record_feedback_decision",
       "delete_notebook",
+      "update_profile",
+      "allow_record_downloads",
+      "stop_record_downloads",
     ]);
 
     // MCPWRITE-02: the agent saves billing details and draft hours; the
