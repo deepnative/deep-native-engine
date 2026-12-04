@@ -224,7 +224,7 @@ test("[L376] MCPREM-01 MCPREM-02 MCPREM-03 an administrator's agent sends a paym
       text: string;
     };
     await page.goto(invoiceUrl);
-    await expect(page.locator(".invoice-delivery")).toHaveText("Sent");
+    await expect(page.locator(".invoice-delivery")).toHaveText("Simulated");
     await openInvoicePanel(page, "remind");
     // What the agent was shown is what the page's own panel shows.
     await expect(page.locator("section#remind")).toContainText(
@@ -249,8 +249,8 @@ test("[L376] MCPREM-01 MCPREM-02 MCPREM-03 an administrator's agent sends a paym
     await expect(page.locator(".invoice-timeline")).toContainText(
       "Reminder simulated; no email sent",
     );
-    // The invoice's own delivery is unchanged.
-    await expect(page.locator(".invoice-delivery")).toHaveText("Sent");
+    // The invoice's own delivery is unchanged: a sample's reads Simulated.
+    await expect(page.locator(".invoice-delivery")).toHaveText("Simulated");
     expect(await noSidewaysScroll(page)).toBe(true);
 
     // MCPREM-02: the page and the agent both say the next waits 7 days.
