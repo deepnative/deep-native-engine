@@ -25,6 +25,7 @@ import {
   type MemberRecordStores,
 } from "./mcp-records-tools.ts";
 import { adminSupportReads, type SupportStores } from "./mcp-support-tools.ts";
+import { nextReminderOn } from "./invoice-reminders.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
 import type {
   InvoiceView,
@@ -300,7 +301,7 @@ const TOOLS: AdminTool[] = [
     name: "admin_get_invoice",
     title: "One invoice",
     description:
-      "Administrator: one invoice in full, as its administration page shows it: lines, tax, totals, whether it was sent, and the payment record with who recorded each entry.",
+      "Administrator: one invoice in full, as its administration page shows it: lines, tax, totals, whether it was sent, the payment record with who recorded each entry, and each payment reminder tried with the day the next can be sent, if one sent in the last 7 days holds it back.",
     inputSchema: INVOICE_ID,
     annotations: READ_ONLY,
     async run(stores, token, args) {
@@ -319,6 +320,12 @@ const TOOLS: AdminTool[] = [
         overdueDays: invoice.overdueDays ?? null,
         document: invoice.document,
         payments: invoice.payments ?? [],
+        // #955: the payment reminders tried, and the day the next can be sent.
+        reminders: invoice.reminders ?? [],
+        nextReminderOn: nextReminderOn(
+          invoice.reminders ?? [],
+          invoice.today ?? "",
+        ),
       });
     },
   },

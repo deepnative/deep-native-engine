@@ -105,7 +105,7 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_get_student_coaching`           | One student's coaching page: hours, rate, saved periods, terms and agreed changes                                                                         |
 | `admin_list_billing_periods`           | Billing periods: the company-wide periods, each open or closed                                                                                            |
 | `admin_list_invoices`                  | Invoices: 100 a page for everyone or one student, with the page's totals                                                                                  |
-| `admin_get_invoice`                    | One invoice with its payment record                                                                                                                       |
+| `admin_get_invoice`                    | One invoice with its payment record, and each payment reminder tried with the day the next can be sent                                                    |
 | `admin_get_invoice_pdf`                | The PDF the invoice page downloads                                                                                                                        |
 | `admin_list_roles`                     | Roles: who holds Admin and Coach, by name and masked email hint                                                                                           |
 | `admin_get_student_coaches`            | A student's page → Coaches: every Coach role holder by label, and whether each coaches this student                                                       |
@@ -125,42 +125,43 @@ One more tool is listed with them: `admin_end_administrator_tools`. It does what
 
 A key allowed with **Also let this key make administrator changes** ticked also has these tools, until the allowance ends. Each does what the named form does, as you, and is refused where the form would be refused. To take the ability away without ending the allowance, allow the key again without the box.
 
-| Tool                                         | The form it stands in for                                                                                   |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `admin_record_payment`                       | Invoice → Record a payment                                                                                  |
-| `admin_record_refund`                        | Invoice → Record a refund                                                                                   |
-| `admin_reverse_payment`                      | Invoice → Reverse a payment recorded by mistake                                                             |
-| `admin_void_invoice`                         | Invoice → Void                                                                                              |
-| `admin_send_invoice_email`                   | Invoice → Send, or Send again to an address you name                                                        |
-| `admin_mark_invoice_sent`                    | Invoice → Mark as sent                                                                                      |
-| `admin_propose_course_billing`               | Invoices → propose course billing to a student                                                              |
-| `admin_end_course_plan`                      | Invoices → withdraw a proposal or cancel an agreement                                                       |
-| `admin_generate_due_invoices`                | Invoices → Generate due invoices                                                                            |
-| `admin_archive_student`                      | Student → Archive                                                                                           |
-| `admin_unarchive_student`                    | Student → Unarchive                                                                                         |
-| `admin_rename_student`                       | Student → display name                                                                                      |
-| `admin_give_coach_role`                      | Roles → Give a role (Coach only)                                                                            |
-| `admin_remove_coach_role`                    | Roles → Remove (Coach only)                                                                                 |
-| `admin_set_student_coaches`                  | Student → Coaches                                                                                           |
-| `admin_set_hourly_rate`                      | Student → Hourly rate                                                                                       |
-| `admin_set_billing_period`                   | Student → Billing period                                                                                    |
-| `admin_set_billing_item`                     | Student → Billing item                                                                                      |
-| `admin_set_student_billing_details`          | Student → Billing details                                                                                   |
-| `admin_set_period_open`                      | Student → open or close one of their own periods; Billing periods → open or close a company-wide one        |
-| `admin_change_hours`                         | Student → change saved hours, or enter them for a period with none                                          |
-| `admin_return_hours`                         | Student → return requested hours                                                                            |
-| `admin_issue_hours_invoice`                  | Student → Issue the reviewed invoice                                                                        |
-| `admin_issue_invoice_from_draft`             | Student → issue the invoice from a saved draft                                                              |
-| `admin_save_coaching_terms`                  | Package → save a new terms version                                                                          |
-| `admin_record_agreed_change`                 | Package → record an agreed change                                                                           |
-| `admin_issue_terms_invoice`                  | Package → one invoice for the current terms version                                                         |
-| `admin_take_support_request`                 | Support inbox → Answer this request myself                                                                  |
-| `admin_acknowledge_support_request`          | Support request → Acknowledge                                                                               |
-| `admin_reply_to_support_request`             | Support request → Reply (the member reads it)                                                               |
-| `admin_add_support_note`                     | Support request → internal note (the member never sees it)                                                  |
-| `admin_resolve_support_request`              | Support request → Resolve                                                                                   |
-| `admin_mark_support_request_outside_support` | Support request → Mark outside current support; the member sees it on their receipt, and it can't be undone |
-| `admin_revoke_support_assignment`            | Assignment history → Revoke                                                                                 |
+| Tool                                         | The form it stands in for                                                                                                   |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `admin_record_payment`                       | Invoice → Record a payment                                                                                                  |
+| `admin_record_refund`                        | Invoice → Record a refund                                                                                                   |
+| `admin_reverse_payment`                      | Invoice → Reverse a payment recorded by mistake                                                                             |
+| `admin_void_invoice`                         | Invoice → Void                                                                                                              |
+| `admin_send_invoice_email`                   | Invoice → Send, or Send again to an address you name                                                                        |
+| `admin_mark_invoice_sent`                    | Invoice → Mark as sent                                                                                                      |
+| `admin_send_invoice_reminder`                | Invoice → Send reminder: a payment reminder for an emailed invoice with a balance due, at most one sent every 7 days (#955) |
+| `admin_propose_course_billing`               | Invoices → propose course billing to a student                                                                              |
+| `admin_end_course_plan`                      | Invoices → withdraw a proposal or cancel an agreement                                                                       |
+| `admin_generate_due_invoices`                | Invoices → Generate due invoices                                                                                            |
+| `admin_archive_student`                      | Student → Archive                                                                                                           |
+| `admin_unarchive_student`                    | Student → Unarchive                                                                                                         |
+| `admin_rename_student`                       | Student → display name                                                                                                      |
+| `admin_give_coach_role`                      | Roles → Give a role (Coach only)                                                                                            |
+| `admin_remove_coach_role`                    | Roles → Remove (Coach only)                                                                                                 |
+| `admin_set_student_coaches`                  | Student → Coaches                                                                                                           |
+| `admin_set_hourly_rate`                      | Student → Hourly rate                                                                                                       |
+| `admin_set_billing_period`                   | Student → Billing period                                                                                                    |
+| `admin_set_billing_item`                     | Student → Billing item                                                                                                      |
+| `admin_set_student_billing_details`          | Student → Billing details                                                                                                   |
+| `admin_set_period_open`                      | Student → open or close one of their own periods; Billing periods → open or close a company-wide one                        |
+| `admin_change_hours`                         | Student → change saved hours, or enter them for a period with none                                                          |
+| `admin_return_hours`                         | Student → return requested hours                                                                                            |
+| `admin_issue_hours_invoice`                  | Student → Issue the reviewed invoice                                                                                        |
+| `admin_issue_invoice_from_draft`             | Student → issue the invoice from a saved draft                                                                              |
+| `admin_save_coaching_terms`                  | Package → save a new terms version                                                                                          |
+| `admin_record_agreed_change`                 | Package → record an agreed change                                                                                           |
+| `admin_issue_terms_invoice`                  | Package → one invoice for the current terms version                                                                         |
+| `admin_take_support_request`                 | Support inbox → Answer this request myself                                                                                  |
+| `admin_acknowledge_support_request`          | Support request → Acknowledge                                                                                               |
+| `admin_reply_to_support_request`             | Support request → Reply (the member reads it)                                                                               |
+| `admin_add_support_note`                     | Support request → internal note (the member never sees it)                                                                  |
+| `admin_resolve_support_request`              | Support request → Resolve                                                                                                   |
+| `admin_mark_support_request_outside_support` | Support request → Mark outside current support; the member sees it on their receipt, and it can't be undone                 |
+| `admin_revoke_support_assignment`            | Assignment history → Revoke                                                                                                 |
 
 **Every one takes two calls**, as described above for a student's key: the first changes nothing and answers with the invoice, student or role concerned, what would change and a code; the second, with the same arguments and the code, does it.
 
@@ -169,6 +170,8 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 **What an agent can't do.** No tool deletes a student, gives or removes the Admin role, enters or ends administration, allows a key or changes what a key may do. Those stay in the browser. An invoice email goes to the invoice's own billing recipient; only an invoice whose delivery is unconfirmed can be sent to another address, as on the page. Recording a payment or refund moves no money.
 
 **The support desk.** A support request is private. As in the browser, an administrator reads one only under a grant for that exact request: the inbox shows no subject or text, `admin_take_support_request` grants you the request until your administrator session ends and returns the `grantId` the other tools need, and without a current grant nothing is read or changed. Taking a request means its text goes to the AI service you use the agent with. The first call of a reply or a note shows the exact text and says who will read it. The support desk tools work only where the site has the assignment pages; elsewhere they say it isn't set up. Opening a request is recorded in its history as a read, and so is the first call of acknowledge, reply, note or resolve, because it opens the request to show you what it concerns. A support change is not tied to a revision: withdrawing a request also removes a reply that arrived after the first call. If a call's outcome is uncertain, read the request before trying again, so a reply isn't sent twice. Assigning a request to another staff member, coverage review and support-time grants are not tools.
+
+**Payment reminders.** `admin_send_invoice_reminder`'s first call shows the subject, the text and the address the reminder would go to: the student's current invoice email. The second sends it with the invoice's PDF and answers `sent`, `failed` (the email service refused it; nothing went out) or `unconfirmed` (not known either way; it is not sent again by itself). A failed or unconfirmed reminder does not count towards the 7 days. On a sample invoice it answers `simulated` and no email goes out. Without an email sender the tool says it isn't set up, as the page then has no Send reminder.
 
 **Issuing invoices.** An issue tool's first call states what would be invoiced: for hours, the hours, rate, subtotal, tax and total; for coaching terms, the version, its dates, price, tax and total, who is billed, and any earlier version with overlapping dates that is already invoiced. An invoice from a draft is not issued if the rate or the hours changed after that first call. Where the site works out the tax, a typed tax is refused; where it doesn't, `taxCents` is required. Issuing never emails the invoice: that is `admin_send_invoice_email`, its own two calls.
 

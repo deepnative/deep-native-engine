@@ -31,6 +31,11 @@ import {
   invoicePdf,
   invoicePdfFilename,
 } from "./simple-invoice-pdf.ts";
+import {
+  nextReminderOn,
+  reminderAllowed,
+  reminderEmail,
+} from "./invoice-reminders.ts";
 import type { InvoiceSender } from "./simple-invoice-routes.ts";
 import type {
   SimpleInvoiceStore,
@@ -67,6 +72,8 @@ export interface AdminChangeStores extends AdminCoachingStores {
     | "claimEmail"
     | "finishEmail"
     | "markSent"
+    | "claimReminder"
+    | "finishReminder"
     | "propose"
     | "endPlan"
     | "generateDue"
@@ -1172,6 +1179,142 @@ const TOOLS: Tool<unknown>[] = [
     changing,
     ended: ADMIN_CHANGES_ENDED,
   }),
+  // #955: Send reminder on the invoice page (#883). Last, so the tools
+  // before it keep their places.
+  tool<{ invoiceId: string; expectedRevision: number; operationId: string }>({
+    name: "admin_send_invoice_reminder",
+    title: "Send a payment reminder",
+    description: `Administrator: email a payment reminder for one invoice with its PDF, as Send reminder on the invoice page does. Only for an invoice that has been emailed and has a balance due, and at most one sent reminder every 7 days. It goes to the student's current invoice email. The invoice's own delivery doesn't change. A sample invoice is simulated and no email goes out. ${TWO_CALLS}`,
+    inputSchema: {
+      type: "object",
+      properties: { invoiceId: INVOICE, ...CODE },
+      required: ["invoiceId"],
+      additionalProperties: false,
+    },
+    annotations: { ...changing(false), openWorldHint: true },
+    twoStep: true,
+    types: { invoiceId: "string" },
+    async prepare(stores, token, args) {
+      if (!stores.invoiceSender || !stores.invoices)
+        return refused("not-set-up");
+      const read = await invoice(stores, token, args.invoiceId);
+      if (!("found" in read)) return read;
+      const i = read.found,
+        tried = i.reminders ?? [],
+        today = i.today ?? "",
+        due = i.totalCents - i.paidCents,
+        sendTo = i.billingEmail ?? recipient(i);
+      // Each reason the page has for not offering Send reminder, said.
+      if (i.voidReason !== null) return says(VOIDED);
+      if (!i.ownerId)
+        return says(
+          "Nothing was sent: this invoice's student account was deleted, so no reminder is sent for it.",
+        );
+      if (i.delivery !== "sent")
+        return says(
+          "Nothing was sent: a reminder is only for an invoice that has been emailed. Send the invoice first, or mark it as sent if the student confirmed they have it.",
+        );
+      if (due <= 0)
+        return says("Nothing was sent: that invoice has no balance due.");
+      if (!reminderAllowed(i))
+        return says(
+          "Nothing was sent: that invoice was refunded in full, so no reminder is sent for it.",
+        );
+      if (
+        typeof stores.invoices.sample === "boolean" &&
+        stores.invoices.sample !== Boolean(i.document.sample)
+      )
+        return says(
+          "Nothing was sent: this invoice was made in the other invoice mode and can't be reminded from here.",
+        );
+      if (!sendTo)
+        return says(
+          "Nothing was sent: this student has no invoice email to send a reminder to.",
+        );
+      if (tried.some((reminder) => reminder.outcome === null))
+        return says(
+          "Nothing was sent: a reminder for this invoice is being sent now. Read the invoice again in a few minutes.",
+        );
+      const next = nextReminderOn(tried, today);
+      if (next)
+        return says(
+          `Nothing was sent: a reminder was sent in the last 7 days. The next can be sent from ${next}.`,
+        );
+      const pdf = await pdfOf(stores, i);
+      if (
+        base64Length(pdf.length) >
+        (stores.invoiceEmailAttachmentLimit ?? EMAIL_ATTACHMENT_LIMIT)
+      )
+        return says(
+          "Nothing was sent: this invoice's PDF is too large to attach to an email.",
+        );
+      return {
+        summary: {
+          ...named(i),
+          sendTo,
+          ...reminderEmail(i.document, i.totalCents, due, today),
+          simulatedOnly: Boolean(i.document.sample),
+        },
+        bound: {
+          invoiceId: i.id,
+          expectedRevision: i.revision,
+          operationId: randomUUID(),
+        },
+      };
+    },
+    async apply(stores, token, bound) {
+      const store = stores.invoices!,
+        read = await store.invoice(token, bound.invoiceId, true);
+      if (read.kind !== "ready") return read;
+      // The same PDF the page attaches, built before anything is recorded.
+      const content = await pdfOf(stores, read.value);
+      const claimed = await store.claimReminder(token, bound);
+      if (claimed.kind !== "ready") return claimed;
+      if (!claimed.value.send)
+        return {
+          kind: "ready",
+          value: { invoiceId: bound.invoiceId, reminder: "already handled" },
+        };
+      const { invoice: i, to, today } = claimed.value;
+      let outcome: "sent" | "failed" | "unconfirmed" = "sent";
+      try {
+        await stores.invoiceSender!.send(
+          to,
+          i.document,
+          `${stores.origin ?? ""}/account/purchases/invoices/${i.id}`,
+          { name: invoicePdfFilename(i.document.number), content },
+          reminderEmail(
+            i.document,
+            i.totalCents,
+            i.totalCents - i.paidCents,
+            today,
+          ),
+        );
+      } catch (failure) {
+        // Refused by the email service, or not known either way. An
+        // uncertain reminder must not be automatically sent again.
+        outcome = (failure as { notSent?: boolean } | null)?.notSent
+          ? "failed"
+          : "unconfirmed";
+      }
+      const done = await store.finishReminder(
+        token,
+        bound.invoiceId,
+        bound.operationId,
+        outcome,
+      );
+      if (done.kind !== "ready") return done;
+      return {
+        kind: "ready",
+        value: {
+          invoiceId: bound.invoiceId,
+          reminder:
+            outcome === "sent" && i.document.sample ? "simulated" : outcome,
+          address: to,
+        },
+      };
+    },
+  }),
 ];
 
 export const ADMIN_WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -1192,7 +1335,7 @@ export function withAdministratorChanges(
 ): McpServer {
   return {
     info: server.info,
-    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices, course proposals, archiving and renaming students, the Coach role and students' coaches, and coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices, and the support desk: taking, acknowledging, replying to, noting, resolving and revoking support requests. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
+    instructions: `${server.instructions} This key may also, for the same limited time, make the administrator changes the other admin_ tools name: payments, refunds, voiding and emailing invoices and payment reminders, course proposals, archiving and renaming students, the Coach role and students' coaches, and coaching administration: rates, billing periods, hours, coaching terms and issuing coaching invoices, and the support desk: taking, acknowledging, replying to, noting, resolving and revoking support requests. Each takes two calls: show the person what the first call says would change before making the second. Each is listed in Change history as made through an agent key. No tool deletes a student or gives the Admin role.`,
     tools: [
       ...server.tools,
       ...TOOLS.map(

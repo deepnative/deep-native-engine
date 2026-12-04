@@ -350,6 +350,9 @@ it("MCPADM-02 each administrator tool calls its page's store method as the admin
     studentReference: studentId,
     delivery: "sent",
     state: "unpaid",
+    // #955: no reminder tried, so nothing holds the next back.
+    reminders: [],
+    nextReminderOn: null,
   });
 
   const pdf = await call(stores, "admin_get_invoice_pdf", { invoiceId });
