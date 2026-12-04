@@ -119,6 +119,7 @@ resource "azurerm_container_app" "app" {
           DNE_LOCAL_SUPPORT_ASSIGNMENT         = "enabled"
           DNE_MEMBER_CONTRIBUTIONS             = "enabled"
           DNE_ASSIGNMENT_HANDOFF               = "enabled"
+          DNE_MCP                              = "enabled"
         }
         content {
           name  = env.key

@@ -1223,7 +1223,7 @@ class AzureReleasePreservation(unittest.TestCase):
         # AHO-10 (#545, 3 Nov review finding 2): hosted members can make a private
         # feedback copy of an exact submitted assignment. Every release sets it.
         r = self.release()
-        self.assertEqual(r.FEATURES, {'DNE_MEMBER_CONTRIBUTIONS': 'enabled', 'DNE_ASSIGNMENT_HANDOFF': 'enabled'})
+        self.assertEqual(r.FEATURES['DNE_ASSIGNMENT_HANDOFF'], 'enabled')
         cutover = r.env_values(r.prepare(self.app(), 'a'*40, self.receipt())['properties']['template']['containers'][0])
         self.assertEqual(cutover['DNE_ASSIGNMENT_HANDOFF'], 'enabled')
         app = self.durable()
@@ -1233,6 +1233,35 @@ class AzureReleasePreservation(unittest.TestCase):
         self.assertEqual([v['name'] for v in released['env']].count('DNE_ASSIGNMENT_HANDOFF'), 1)
         self.assertEqual(r.env_values(released)['DNE_ASSIGNMENT_HANDOFF'], 'enabled')
         self.assertRegex((SOURCE / 'infra/app.tf').read_text(), r'DNE_ASSIGNMENT_HANDOFF +=  *"enabled"')
+
+    def test_mcphost01_release_enables_agent_access(self):
+        # MCPHOST-01/02 (#954, owner's answer 5 on #915, 4 Dec 2026): the hosted
+        # site offers Agent access and answers /mcp. Every release sets it.
+        r = self.release()
+        self.assertEqual(r.FEATURES, {'DNE_MEMBER_CONTRIBUTIONS': 'enabled', 'DNE_ASSIGNMENT_HANDOFF': 'enabled', 'DNE_MCP': 'enabled'})
+        cutover = r.env_values(r.prepare(self.app(), 'a'*40, self.receipt())['properties']['template']['containers'][0])
+        self.assertEqual(cutover['DNE_MCP'], 'enabled')
+        self.assertEqual(cutover['DNE_APP_MODE'], 'demo')
+        for stale in ([{'name': 'DNE_MCP', 'value': 'disabled'}], []):
+            app = self.durable()
+            container = app['properties']['template']['containers'][0]
+            container['env'] = [v for v in container['env'] if v['name'] != 'DNE_MCP'] + stale
+            released = r.prepare(app, 'b'*40)['properties']['template']['containers'][0]
+            self.assertEqual([v['name'] for v in released['env']].count('DNE_MCP'), 1)
+            self.assertEqual(r.env_values(released)['DNE_MCP'], 'enabled')
+            self.assertEqual(r.env_values(released)['DNE_APP_MODE'], 'demo')
+        self.assertRegex((SOURCE / 'infra/app.tf').read_text(), r'DNE_MCP +=  *"enabled"')
+        # Confirmation codes and call limits live in the process: one replica only.
+        self.assertRegex((SOURCE / 'infra/app.tf').read_text(), r'min_replicas = 1\n +max_replicas = 1\n')
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node is required by the application gate.')
+        script = ("import { config } from './src/config.ts';"
+                  "const s = config(process.env);"
+                  "process.stdout.write(JSON.stringify({hosted: Boolean(s.hosted), mcp: s.mcp}));")
+        env = {'PATH': os.environ['PATH'], **r.CONFIG, **r.INVOICE, **r.DEMO, **r.FEATURES}
+        result = subprocess.run([node, '--input-type=module', '-e', script], cwd=SOURCE, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        self.assertEqual(json.loads(result.stdout), {'hosted': True, 'mcp': True})
 
     def test_terms06_database_declares_owner_30_day_backup_retention(self):
         # TERMS-06 (#12, owner decision 9 Nov 2026): database backups are kept 30 days.
