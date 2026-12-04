@@ -7,7 +7,7 @@ import { expect, type Page } from "@playwright/test";
  */
 export async function openInvoicePanel(
   page: Page,
-  panel: "send" | "payment" | "refund" | "void",
+  panel: "send" | "remind" | "payment" | "refund" | "void",
 ) {
   const bar = page.locator(".invoice-actions");
   if (panel === "refund" || panel === "void") {

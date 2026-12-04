@@ -3390,12 +3390,17 @@ main
 /* The action whose panel is open reads as pressed. */
 main:has(#send:target) .invoice-actions a[href="#send"],
 main:has(#payment:target) .invoice-actions a[href="#payment"],
+main:has(#remind:target) .invoice-actions a[href="#remind"],
 main:has(:is(#refund, #void):target) .action-menu > summary {
   border-color: var(--accent);
   background: #eef3ff;
 }
 .action-menu {
   position: relative;
+}
+/* #883: when the next payment reminder can be sent. */
+.reminder-next {
+  margin: 0.5rem 0 0;
 }
 .action-menu > summary {
   list-style: none;

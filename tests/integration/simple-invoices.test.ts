@@ -34,6 +34,8 @@ const invoices = simpleInvoiceStore(pool, settings),
   secret = "native-invoice-test";
 const sent: string[] = [];
 const sentPdfs: { name: string; content: Buffer }[] = [];
+// #883: each payment reminder's subject and text, beside its address.
+const sentReminders: ({ subject: string; text: string } | undefined)[] = [];
 const profiles = billingProfileStore(pool);
 const application = app(members, {
   billingProfiles: profiles,
@@ -42,9 +44,10 @@ const application = app(members, {
   mode: "test",
   simpleInvoices: invoices,
   invoiceSender: {
-    send: async (address, _document, _link, pdf) => {
+    send: async (address, _document, _link, pdf, reminder) => {
       sent.push(address);
       sentPdfs.push(pdf);
+      sentReminders.push(reminder);
     },
   },
 });
@@ -992,7 +995,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158,
+    148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159,
   ]);
   const owner = await member();
   const profile = ready(
@@ -1009,7 +1012,7 @@ it("BILLPROFILE05 records applied migration versions and preserves the profile w
     102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
     117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132,
     133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
-    148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158,
+    148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159,
   ]);
   expect(ready(await profiles.read(owner.token))).toEqual(profile);
   expect((await members.session(owner.token, "account")).kind).toBe("active");
@@ -1768,4 +1771,230 @@ it("ADMINBILL-01/02/03/04 an administrator corrects a student's billing details;
       )
     ).rowCount,
   ).toBeGreaterThanOrEqual(1);
+});
+
+// #883 (owner, 4 December 2026): payment reminders an administrator sends by
+// hand. This site issues samples, so the email service is simulated.
+it("REMIND-01/03/04/05/07/08 a sent invoice with a balance due gets a reminder by hand, one sent every 7 days, each attempt recorded", async () => {
+  const m = await accepted();
+  const current = async () =>
+    ready(await invoices.invoice(admin, m.invoiceId, true));
+  const form = async (operationId = randomUUID()) => ({
+    confirm: "remind",
+    operationId,
+    revision: String((await current()).revision),
+  });
+  const path = `/operator/invoices/${m.invoiceId}/remind`;
+  // REMIND-03: not sent yet, so no reminder.
+  expect((await post(path, admin, await form())).status).toBe(409);
+  const send = {
+    invoiceId: m.invoiceId,
+    expectedRevision: (await current()).revision,
+    operationId: randomUUID(),
+  };
+  ready(await invoices.claimEmail(admin, send));
+  ready(await invoices.finishEmail(admin, m.invoiceId, send.operationId, true));
+  // Partly paid: a balance is still due.
+  ready(
+    await invoices.pay(admin, {
+      invoiceId: m.invoiceId,
+      expectedRevision: (await current()).revision,
+      operationId: randomUUID(),
+      amountCents: 1000,
+      receivedOn: today,
+      evidence: "Invented bank reference",
+    }),
+  );
+  const before = await current();
+  expect(before.reminders).toEqual([]);
+  expect(
+    (await get(`/operator/invoices/${m.invoiceId}`, admin)).text,
+  ).toContain('href="#remind"');
+  // REMIND-07: a student can't send one, even for their own invoice.
+  expect((await post(path, m.token, await form())).status).toBe(403);
+
+  // REMIND-01/08: one reminder to the student's invoice email, with the PDF.
+  const sends = sent.length,
+    first = await form();
+  const response = await post(path, admin, first);
+  expect(response.status).toBe(303);
+  expect(sent.length).toBe(sends + 1);
+  expect(sent.at(-1)).toBe("invented-student@example.invalid");
+  expect(pdfText(sentPdfs.at(-1)!.content)).toContain(before.document.number);
+  expect(sentReminders.at(-1)).toEqual({
+    subject: `Reminder: invoice ${before.document.number}`,
+    text: expect.stringMatching(
+      new RegExp(
+        `^Reminder: invoice ${before.document.number} for CAD 30\\.00 is due on .+ and has a balance of CAD 20\\.00\\.\\n\\nSample only; do not pay\\.`,
+      ),
+    ),
+  });
+  // The submitted form again sends nothing more.
+  expect((await post(path, admin, first)).status).toBe(303);
+  expect(sent.length).toBe(sends + 1);
+  const after = await current();
+  // The invoice's delivery and revision don't change.
+  expect([after.delivery, after.revision]).toEqual(["sent", before.revision]);
+  expect(after.reminders).toEqual([
+    {
+      on: after.today,
+      email: "invented-student@example.invalid",
+      outcome: "sent",
+    },
+  ]);
+  const page = (await get(`/operator/invoices/${m.invoiceId}`, admin)).text;
+  expect(page).toContain("Reminder simulated; no email sent");
+  expect(page).not.toContain('href="#remind"');
+  expect(page).toContain('<p class="reminder-next" role="status">');
+  const history = async () =>
+    (
+      await pool.query<{ action: string; amount: string }>(
+        "SELECT action,amount_cents AS amount FROM billing_change_events WHERE invoice_id=$1 AND action LIKE 'invoice_reminder%' ORDER BY id",
+        [m.invoiceId],
+      )
+    ).rows.map((r) => [r.action, Number(r.amount)]);
+  expect(await history()).toEqual([["invoice_reminder_simulated", 2000]]);
+
+  // REMIND-04: another within 7 days is refused and nothing is sent.
+  expect((await post(path, admin, await form())).status).toBe(409);
+  expect(sent.length).toBe(sends + 1);
+  await pool.query(
+    "UPDATE simple_invoice_reminders SET started_at=started_at-interval '6 days' WHERE invoice_id=$1",
+    [m.invoiceId],
+  );
+  expect((await post(path, admin, await form())).status).toBe(409);
+  await pool.query(
+    "UPDATE simple_invoice_reminders SET started_at=started_at-interval '1 day' WHERE invoice_id=$1",
+    [m.invoiceId],
+  );
+
+  // REMIND-05: from day 7 one is claimed; a failed one doesn't count.
+  const claim = async () => {
+    const operationId = randomUUID();
+    const r = await invoices.claimReminder(admin, {
+      invoiceId: m.invoiceId,
+      expectedRevision: (await current()).revision,
+      operationId,
+    });
+    return { r, operationId };
+  };
+  const failed = await claim();
+  expect(ready(failed.r).send).toBe(true);
+  // One at a time.
+  expect((await claim()).r.kind).toBe("conflict");
+  ready(
+    await invoices.finishReminder(
+      admin,
+      m.invoiceId,
+      failed.operationId,
+      "failed",
+    ),
+  );
+  // Finishing it twice changes nothing.
+  expect(
+    (
+      await invoices.finishReminder(
+        admin,
+        m.invoiceId,
+        failed.operationId,
+        "sent",
+      )
+    ).kind,
+  ).toBe("conflict");
+  const unconfirmed = await claim();
+  ready(
+    await invoices.finishReminder(
+      admin,
+      m.invoiceId,
+      unconfirmed.operationId,
+      "unconfirmed",
+    ),
+  );
+  // An interrupted one reads as unconfirmed after 10 minutes.
+  const interrupted = await claim();
+  expect((await claim()).r.kind).toBe("conflict");
+  await pool.query(
+    "UPDATE simple_invoice_reminders SET started_at=started_at-interval '11 minutes' WHERE operation_id=$1",
+    [interrupted.operationId],
+  );
+  const retried = await claim();
+  ready(
+    await invoices.finishReminder(
+      admin,
+      m.invoiceId,
+      retried.operationId,
+      "sent",
+    ),
+  );
+  // Oldest first: the interrupted one started 11 minutes earlier.
+  expect((await current()).reminders!.map((r) => r.outcome)).toEqual([
+    "sent",
+    "unconfirmed",
+    "failed",
+    "unconfirmed",
+    "sent",
+  ]);
+  expect((await current()).delivery).toBe("sent");
+  expect(await history()).toEqual([
+    ["invoice_reminder_simulated", 2000],
+    ["invoice_reminder_failed", 2000],
+    ["invoice_reminder_unconfirmed", 2000],
+    ["invoice_reminder_simulated", 2000],
+  ]);
+  expect((await claim()).r.kind).toBe("conflict");
+
+  // A restart keeps the reminders and their Change history entries.
+  await migrate(pool);
+  expect((await current()).reminders).toHaveLength(5);
+  expect(await history()).toHaveLength(4);
+
+  // REMIND-03: nothing is due once paid in full, nor on a void invoice.
+  ready(
+    await invoices.pay(admin, {
+      invoiceId: m.invoiceId,
+      expectedRevision: (await current()).revision,
+      operationId: randomUUID(),
+      amountCents: 2000,
+      receivedOn: today,
+      evidence: "Invented bank reference",
+    }),
+  );
+  await pool.query(
+    "UPDATE simple_invoice_reminders SET started_at=started_at-interval '8 days' WHERE invoice_id=$1",
+    [m.invoiceId],
+  );
+  expect((await claim()).r.kind).toBe("conflict");
+  const voided = await accepted();
+  const voidSend = {
+    invoiceId: voided.invoiceId,
+    expectedRevision: 1,
+    operationId: randomUUID(),
+  };
+  ready(await invoices.claimEmail(admin, voidSend));
+  ready(
+    await invoices.finishEmail(
+      admin,
+      voided.invoiceId,
+      voidSend.operationId,
+      true,
+    ),
+  );
+  const v = ready(await invoices.invoice(admin, voided.invoiceId, true));
+  ready(
+    await invoices.voidInvoice(admin, {
+      invoiceId: voided.invoiceId,
+      expectedRevision: v.revision,
+      operationId: randomUUID(),
+      reason: "Invented: wrong course",
+    }),
+  );
+  expect(
+    (
+      await invoices.claimReminder(admin, {
+        invoiceId: voided.invoiceId,
+        expectedRevision: v.revision + 1,
+        operationId: randomUUID(),
+      })
+    ).kind,
+  ).toBe("conflict");
 });

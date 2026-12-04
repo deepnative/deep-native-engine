@@ -35,7 +35,11 @@ export type BillingChangeAction =
   | "student_period_opened"
   | "student_period_closed"
   | "invoice_marked_sent"
-  | "billing_details_set";
+  | "billing_details_set"
+  | "invoice_reminder_sent"
+  | "invoice_reminder_simulated"
+  | "invoice_reminder_failed"
+  | "invoice_reminder_unconfirmed";
 export type BillingChange = {
   /** Null for a company-wide change, such as opening a billing period. */
   memberId: string | null;
@@ -319,6 +323,11 @@ export function changeText(entry: ChangeEntry) {
     // #921 ADMINBILL-01: the fields changed are kept in the reason column.
     "billing:billing_details_set": `changed the billing details for ${person} (${escape(String(entry.reason))})`,
     "billing:invoice_email_simulated": `simulated emailing sample ${invoice}${money(entry.amountCents)} to ${person}; no email went out`,
+    // #883 REMIND-01/05: the amount is the balance the reminder named.
+    "billing:invoice_reminder_sent": `sent ${person} a payment reminder for ${invoice}, balance${money(entry.amountCents).replace(" of", "")}`,
+    "billing:invoice_reminder_simulated": `simulated a payment reminder to ${person} for sample ${invoice}, balance${money(entry.amountCents).replace(" of", "")}; no email went out`,
+    "billing:invoice_reminder_failed": `tried to send ${person} a payment reminder for ${invoice}; it was not sent`,
+    "billing:invoice_reminder_unconfirmed": `tried to send ${person} a payment reminder for ${invoice}; it isn't known whether it was sent`,
     // #869 PLANADMIN-05: the reason follows the sentence.
     "billing:plan_withdrawn": `withdrew a course proposal${money(entry.amountCents)} for ${person}`,
     "billing:agreement_cancelled": `cancelled the monthly course agreement${money(entry.amountCents)} for ${person} from its next invoice`,

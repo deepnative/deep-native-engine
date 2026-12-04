@@ -1233,6 +1233,19 @@ it("HISTORY-01/02/03 words each new kind of entry, names its invoice and shows t
   expect(said("invoice_marked_sent", invoice)).toBe(
     `Ada marked invoice ${link} of CAD 120.00 for Bo as sent; the student confirmed they received it.`,
   );
+  // #883 REMIND-01/05/08: each reminder attempt, with the balance it named.
+  expect(said("invoice_reminder_sent", invoice)).toBe(
+    `Ada sent Bo a payment reminder for invoice ${link}, balance CAD 120.00.`,
+  );
+  expect(said("invoice_reminder_simulated", invoice)).toBe(
+    `Ada simulated a payment reminder to Bo for sample invoice ${link}, balance CAD 120.00; no email went out.`,
+  );
+  expect(said("invoice_reminder_failed", invoice)).toBe(
+    `Ada tried to send Bo a payment reminder for invoice ${link}; it was not sent.`,
+  );
+  expect(said("invoice_reminder_unconfirmed", invoice)).toBe(
+    `Ada tried to send Bo a payment reminder for invoice ${link}; it isn't known whether it was sent.`,
+  );
   expect(
     said("billing_details_set", {
       amountCents: null,

@@ -3261,6 +3261,15 @@
       "expected": "The create-key box names the profile and operator downloads; the read-only key lists the three account read tools and none of the three write tools; My account shows the new display name and the unknown goal is refused with the form's words; the first allow call changes nothing and names billing records and seven days; after the second the page says billing records are allowed and offers Stop; after the stop call the page says the student stopped it and that operators can't download any records; Agent access lists Update my profile, Allow operator downloads and Stop operator downloads with the key's name; no sideways scroll",
       "issues": [915, 941],
       "critical": false
+    },
+    {
+      "id": "L374",
+      "actor": "Student and current billing administrator",
+      "preconditions": "Isolated configured (real) Deep Native invoicing in a fresh database, a test sender that fails for an address containing \"wrong\", a student with billing details and a rate; desktop/mobile Chromium",
+      "steps": "#883 REMIND-01/02/04/05: the student requests the previous period; the administrator issues and emails it; the student later mistypes their invoice email; the administrator opens Send reminder on the invoice and sends it; the administrator corrects the invoice email on the student's page and sends the reminder again",
+      "expected": "Send reminder shows the subject Reminder: invoice <number>, the sentence with the total, due date and balance, and the invoice's offline payment wording, and names the address; the first reminder is listed on the timeline as Delivery unconfirmed while the invoice stays Sent and Send reminder is still offered; the second goes to the corrected address and is listed as Sent; Send reminder is then not offered and the page says from which day the next can be sent; Change history records both attempts; no sideways scroll",
+      "issues": [883],
+      "critical": false
     }
   ],
   "fullMvp": [
