@@ -12,7 +12,7 @@ export const RECORD_SCOPE_NAMES: Record<RecordScope, string> = {
   support: "support requests",
   billing: "billing records",
 };
-const SCOPE_DETAILS: Record<RecordScope, string> = {
+export const RECORD_SCOPE_DETAILS: Record<RecordScope, string> = {
   learning:
     "Lessons you opened and rated, assignments you chose and your answers, practice exercises, milestones and assessment results.",
   support:
@@ -58,7 +58,7 @@ export function recordAccessPage(
     ? `<form method="post" action="${RECORD_ACCESS_PATH}"><fieldset><legend>Which records may operators download?</legend>${open
         .map(
           (scope, index) =>
-            `<label class="check"><input type="radio" name="scope" value="${scope}"${index === 0 ? " checked" : ""} required> ${RECORD_SCOPE_NAMES[scope][0]!.toUpperCase()}${RECORD_SCOPE_NAMES[scope].slice(1)}<br><span class="hint">${SCOPE_DETAILS[scope]}</span></label>`,
+            `<label class="check"><input type="radio" name="scope" value="${scope}"${index === 0 ? " checked" : ""} required> ${RECORD_SCOPE_NAMES[scope][0]!.toUpperCase()}${RECORD_SCOPE_NAMES[scope].slice(1)}<br><span class="hint">${RECORD_SCOPE_DETAILS[scope]}</span></label>`,
         )
         .join(
           "",

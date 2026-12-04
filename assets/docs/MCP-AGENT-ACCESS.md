@@ -26,21 +26,24 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 
 ## Tools
 
-| Tool                    | What it reads                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `whoami`                | Your display name, student reference, starting point and goal                                              |
-| `get_billing_details`   | The name, company and invoice email printed on your invoices, and whether you have saved them              |
-| `get_coaching_hours`    | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change            |
-| `list_invoices`         | Your invoices with totals, balance and state, and your course proposals                                    |
-| `get_invoice`           | One invoice: its lines, totals, and recorded payments and refunds                                          |
-| `get_invoice_pdf`       | The same PDF the invoice page downloads                                                                    |
-| `list_courses`          | Your course enrolment and its lessons                                                                      |
-| `export_my_records`     | Download my records, one page at a time                                                                    |
-| `list_support_requests` | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn             |
-| `get_support_request`   | One of your support requests with its text and the replies from support                                    |
-| `list_notebooks`        | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed |
-| `get_notebook`          | One notebook with its saved writing, its revision and the current feedback text, by id or by course route  |
-| `get_notebook_history`  | The feedback decisions saved in one notebook, 20 a page                                                    |
+| Tool                               | What it reads                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `whoami`                           | Your display name, student reference, starting point and goal                                                                  |
+| `get_billing_details`              | The name, company and invoice email printed on your invoices, and whether you have saved them                                  |
+| `get_coaching_hours`               | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change                                |
+| `list_invoices`                    | Your invoices with totals, balance and state, and your course proposals                                                        |
+| `get_invoice`                      | One invoice: its lines, totals, and recorded payments and refunds                                                              |
+| `get_invoice_pdf`                  | The same PDF the invoice page downloads                                                                                        |
+| `list_courses`                     | Your course enrolment and its lessons                                                                                          |
+| `export_my_records`                | Download my records, one page at a time                                                                                        |
+| `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                 |
+| `get_support_request`              | One of your support requests with its text and the replies from support                                                        |
+| `list_notebooks`                   | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed                     |
+| `get_notebook`                     | One notebook with its saved writing, its revision and the current feedback text, by id or by course route                      |
+| `get_notebook_history`             | The feedback decisions saved in one notebook, 20 a page                                                                        |
+| `get_sharing`                      | Who can see my work: circles and posts others can read, work sent for review, your coaches, and how many staff have access now |
+| `list_staff_access`                | When staff opened my work: each time staff were given access or opened something, with no staff names                          |
+| `list_record_download_permissions` | Allow or stop operator downloads: each permission, when it ends or was stopped, and its downloads                              |
 
 Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. A tool for a feature the site hasn't set up says so.
 
@@ -64,8 +67,11 @@ A key made with **This key can also make changes** ticked also has these tools. 
 | `save_notebook`            | Learning → the notebook's own save                              | 1     |
 | `record_feedback_decision` | Learning → Add decision to my notebook                          | 1     |
 | `delete_notebook`          | Saved notebook → Remove this notebook, which erases its writing | 2     |
+| `update_profile`           | My account → profile form                                       | 1     |
+| `allow_record_downloads`   | Allow or stop operator downloads → Allow for 7 days             | 2     |
+| `stop_record_downloads`    | Allow or stop operator downloads → Stop                         | 1     |
 
-**Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course; or the support request's subject and text; or the notebook that would be erased) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
+**Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course; or the support request's subject and text; or the notebook that would be erased; or the kind of record operators could download and what it contains) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
 
 **The record.** Agent access lists the latest 20 changes your agents made: when, which action, with which key and how it ended (done, refused, or outcome uncertain). The site writes the line before it tries the change, and writes it only while the key still works and can make changes, so a key you revoked a moment ago changes nothing. The record keeps no values the agent sent. Lines older than 90 days are removed, only your newest 5,000 are kept, and the record is deleted with your account.
 
@@ -74,6 +80,8 @@ A key made with **This key can also make changes** ticked also has these tools. 
 A key can make 30 changes a minute.
 
 **Notebooks.** An agent reads a notebook with `get_notebook`, changes the `state` it was given and sends the whole of it back to `save_notebook` with the `revision` it read. If you or another agent saved in between, the save is refused and nothing is overwritten: the agent reads the notebook again. Saving and recording a feedback decision take one call, as the page's own save does without asking; deleting takes two, and the first says which notebook would be erased. A deleted notebook's writing and feedback decisions can't be restored. One call carries at most 64 KB, so a notebook with more writing than that can be read by an agent but must be saved in the browser. Reading a notebook sends your writing to the AI service you use the agent with. Starting a notebook that already exists changes nothing and is not listed as a change. A feedback decision is at most 64 KB too.
+
+**Your account.** `update_profile` changes only the fields the agent names and checks them as the profile form does; changing your goal changes which learning route you see. Letting operators download your records widens who can read them, so `allow_record_downloads` takes two calls and the first says which records, what they contain and that it lasts seven days. A kind that is already allowed is refused, so a permission is never reported as renewed when it wasn't: stop it first to start a new seven days. Stopping a permission takes one call, and one that already ended is left as it is. Staff access history never names staff, to an agent or on the page. Changing how you sign in, signing out and deleting your account are not tools.
 
 ## For an administrator
 
@@ -173,4 +181,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## Not yet
 
-Profile and sign-in settings, sharing settings and the remaining pages are later work on #915. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Private evidence files, circles, and the remaining pages are later work on #915. Password, email and sign-out have no tool. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

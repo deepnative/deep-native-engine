@@ -735,10 +735,15 @@ export function app(
         support: agentSupport,
         // #939: the notebook pages' store.
         notebooks: options.learningWorkspace,
+        // #941: the sharing and operator-download pages' stores.
+        sharing: options.memberSharing,
+        recordAccess: options.memberRecordAccess,
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
           notebooks: options.learningWorkspace,
+          recordAccess: options.memberRecordAccess,
+          profiles: memberStore,
           billingProfiles: options.billingProfiles,
           invoices: options.simpleInvoices,
           programs: options.programs,
