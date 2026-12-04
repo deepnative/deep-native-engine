@@ -178,6 +178,7 @@ export function mountMcp(
       return;
     }
     res.locals.mcpToken = opened.token;
+    res.locals.mcpKeyId = opened.keyId;
     res.locals.mcpAdministrator = opened.administratorToken;
     // #929: only a key its owner made able to make changes gets write tools.
     res.locals.mcpChanges = opened.canChange ? opened.keyId : undefined;
@@ -207,7 +208,17 @@ export function mountMcp(
       },
       agentServer(
         options.stores,
-        options.stores.admin ?? {},
+        {
+          ...options.stores.admin,
+          // #949: a key can end its own allowance, and only its own.
+          allowance: {
+            end: () =>
+              options.keys.endAdministrator(
+                res.locals.mcpToken as string,
+                res.locals.mcpKeyId as string,
+              ),
+          },
+        },
         res.locals.mcpToken as string,
         res.locals.mcpAdministrator as string | undefined,
         changes && keyId

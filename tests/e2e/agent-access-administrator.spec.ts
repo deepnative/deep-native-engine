@@ -139,7 +139,8 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
     ).toBeVisible();
     expect(await noSidewaysScroll(page)).toBe(true);
 
-    // The agent now lists the fourteen read tools and reads the Students page.
+    // The agent now lists the fourteen read tools and the tool that ends
+    // them, and reads the Students page.
     expect(await toolNames(key)).toEqual([
       "admin_list_students",
       "admin_get_student_coaching",
@@ -155,6 +156,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
       "admin_list_my_support_requests",
       "admin_get_support_request",
       "admin_get_support_assignment_history",
+      "admin_end_administrator_tools",
     ]);
     const students = (
       await (await mcp(key, call("admin_list_students"))).json()
@@ -231,7 +233,34 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         name: /^Allow administrator tools for Invented laptop until/,
       })
       .click();
-    expect(await toolNames(key)).toHaveLength(14);
+    expect(await toolNames(key)).toHaveLength(15);
+
+    // #949 MCPEND-01: the agent ends its own administrator tools. The
+    // browser's administration stays open and offers to allow the key again.
+    const ended = (
+      await (await mcp(key, call("admin_end_administrator_tools"))).json()
+    ).result;
+    expect(ended.structuredContent).toEqual({ ended: true });
+    expect(await toolNames(key)).toEqual([]);
+    const gone = await (
+      await mcp(key, call("admin_end_administrator_tools"))
+    ).json();
+    expect(gone.error.code).toBe(-32602);
+    await page.goto(`${origin}/admin`);
+    await expect(
+      page.getByText("You are in an administrator session"),
+    ).toBeVisible();
+    await page.goto(`${origin}/account/agent-keys`);
+    await expect(
+      page.getByText("Administrator tools are allowed until"),
+    ).toHaveCount(0);
+    expect(await noSidewaysScroll(page)).toBe(true);
+    await page
+      .getByRole("button", {
+        name: /^Allow administrator tools for Invented laptop until/,
+      })
+      .click();
+    expect(await toolNames(key)).toHaveLength(15);
     await page.goto(`${origin}/admin`);
     await page.getByRole("button", { name: "End administration" }).click();
     await expect(page).toHaveURL(`${origin}/admin`);

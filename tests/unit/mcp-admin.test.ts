@@ -234,15 +234,18 @@ it("MCPADM-02 with an allowance the administrator read tools are listed after th
     "admin_list_my_support_requests",
     "admin_get_support_request",
     "admin_get_support_assignment_history",
+    "admin_end_administrator_tools",
   ]);
   expect(server.tools.map((t) => t.name)).toEqual([
     ...MCP_TOOL_NAMES,
     ...ADMIN_TOOL_NAMES,
   ]);
   expect(
-    server.tools.every(
-      (t) => t.annotations?.readOnlyHint && !t.annotations.destructiveHint,
-    ),
+    server.tools
+      .filter((t) => t.name !== "admin_end_administrator_tools")
+      .every(
+        (t) => t.annotations?.readOnlyHint && !t.annotations.destructiveHint,
+      ),
   ).toBe(true);
   expect(server.instructions).toContain("administrator");
   expect(server.call("record_payment", {})).toBeNull();
@@ -882,6 +885,7 @@ it("MCPADM-05 unknown keys from one address are answered before the database aft
 
 it("MCPADM-02 the endpoint hands the administrator value to the tools only when the key check returned one", async () => {
   const console = vi.fn(async () => ({ kind: "denied" as const }));
+  const endAdministrator = vi.fn(async () => ({ kind: "ready" as const }));
   let administratorToken: string | undefined = undefined;
   const app = express();
   mountMcp(app, {
@@ -892,6 +896,7 @@ it("MCPADM-02 the endpoint hands the administrator value to the tools only when 
         keyId,
         administratorToken,
       }),
+      endAdministrator,
     } as unknown as AgentKeys,
     origin,
     stores: { ...members, admin: { administration: { console } } },
@@ -917,6 +922,14 @@ it("MCPADM-02 the endpoint hands the administrator value to the tools only when 
 
   administratorToken = adminToken;
   expect(await names()).toEqual([...MCP_TOOL_NAMES, ...ADMIN_TOOL_NAMES]);
+  // #949 MCPEND-01: the end tool ends this key's allowance, as its owner.
+  const ended = await rpc("tools/call", {
+    name: "admin_end_administrator_tools",
+    arguments: {},
+  });
+  expect(ended.body.result.structuredContent).toEqual({ ended: true });
+  expect(endAdministrator).toHaveBeenCalledTimes(1);
+  expect(endAdministrator).toHaveBeenCalledWith(member, keyId);
   await rpc("tools/call", { name: "admin_list_students", arguments: {} });
   expect(console).toHaveBeenCalledWith(adminToken, undefined, {
     page: undefined,
@@ -1001,4 +1014,51 @@ it("MCPADM-06 the terms say an administrator's agent may send student records to
   expect(text(termsPage())).toContain(
     "An administrator may use an AI agent to read student records here. What that agent reads is sent to the AI service the administrator uses.",
   );
+});
+
+it("MCPEND-01 MCPEND-03 an allowed key ends its own administrator tools in one call, and the tool exists only under an allowance", async () => {
+  const end = vi.fn(async () => ({ kind: "ready" as const }));
+  const stores = adminStores({ allowance: { end } });
+  const server = agentServer(members, stores, member, adminToken);
+  const listed = server.tools.find(
+    (t) => t.name === "admin_end_administrator_tools",
+  )!;
+  expect(listed.title).toBe("End administrator tools for this key");
+  // It narrows what the key can do: not read-only, not destructive.
+  expect(listed.annotations).toMatchObject({
+    readOnlyHint: false,
+    destructiveHint: false,
+  });
+  expect(listed.description).toContain("browser");
+  const ended = await call(stores, "admin_end_administrator_tools");
+  expect(ended.isError).toBeUndefined();
+  expect(ended.structuredContent).toEqual({ ended: true });
+  expect(end).toHaveBeenCalledTimes(1);
+  expect(end).toHaveBeenCalledWith();
+  // Arguments are refused before anything ends.
+  expect(
+    (await call(stores, "admin_end_administrator_tools", { x: 1 })).isError,
+  ).toBe(true);
+  expect(end).toHaveBeenCalledTimes(1);
+  // A store that can't answer is never reported as ended.
+  for (const kind of ["denied", "unavailable", "invalid"] as const) {
+    end.mockResolvedValueOnce({ kind } as never);
+    const failed = await call(stores, "admin_end_administrator_tools");
+    expect(failed.isError, kind).toBe(true);
+    expect(failed.structuredContent).toBeUndefined();
+  }
+  end.mockRejectedValueOnce(new Error("down"));
+  expect((await call(stores, "admin_end_administrator_tools")).isError).toBe(
+    true,
+  );
+  expect(
+    (await call(adminStores(), "admin_end_administrator_tools")).isError,
+  ).toBe(true);
+  // MCPEND-03: without an allowance there is no such tool.
+  expect(
+    agentServer(members, stores, member, undefined).call(
+      "admin_end_administrator_tools",
+      {},
+    ),
+  ).toBeNull();
 });

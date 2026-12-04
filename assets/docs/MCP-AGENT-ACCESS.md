@@ -113,7 +113,9 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
 | `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
 
-These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change anything.
+| `admin_end_administrator_tools` | Agent access → End next to the key: stops this key using administrator tools now |
+
+These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record. The last one ends the key's own administrator tools in one call; only an administrator can allow the key again, from the browser, and the administrator's own browser session stays open.
 
 ### Administrator changes
 
@@ -185,7 +187,7 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## No tool on purpose
 
-- **Agent keys.** No tool creates a key, allows it administrator tools or changes what it may do.
+- **Agent keys.** No tool creates a key, allows it administrator tools or widens what it may do. A key can only end its own administrator tools.
 - **Deleting an account, giving or removing the Admin role, entering administration.** Browser-only by owner decision.
 - **Administration status.** The Administration page only says whether this account may enter; whether a session is open is known from the browser's own cookie. An agent sees the administrator tools listed only while its key is allowed.
 - **Operation result pages.** They are opened with an operation key that only the browser form holds. After an uncertain outcome a tool tells the agent to read the record instead.

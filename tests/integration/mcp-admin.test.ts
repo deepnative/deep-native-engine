@@ -642,3 +642,45 @@ it("MCPADM-03 End now, End administration, expiry, losing the Admin role, revoki
   expect((await mcp(key, "tools/list", {})).status).toBe(401);
   expect(await entry.console!(credential)).toEqual({ kind: "denied" });
 });
+
+it("MCPEND-01 MCPEND-02 an agent ends its own key's administrator tools: the other key and the browser's administration stay", async () => {
+  const owner = await administrator("Invented Owner Ena");
+  const credential = await enter(owner.token);
+  const first = await createKey(owner.token, "Laptop"),
+    second = await createKey(owner.token, "Desktop");
+  for (const made of [first, second])
+    expect(
+      (
+        await form(
+          `/account/agent-keys/${made.id}/administrator`,
+          owner.token,
+          credential,
+        )
+      ).status,
+    ).toBe(303);
+  expect(await allowed(first.key)).toBe(true);
+  expect(await allowed(second.key)).toBe(true);
+  const ended = await tool(first.key, "admin_end_administrator_tools");
+  expect(ended.result!.structuredContent).toEqual({ ended: true });
+  // At once: no administrator tool is listed or known for that key.
+  expect(await names(first.key)).not.toContain("admin_end_administrator_tools");
+  expect(await allowed(first.key)).toBe(false);
+  expect(
+    (await tool(first.key, "admin_end_administrator_tools")).error?.code,
+  ).toBe(-32602);
+  expect(await allowances(first.id)).toEqual([{ live: false }]);
+  // The other key and the browser's own session are untouched.
+  expect(await allowed(second.key)).toBe(true);
+  expect(await allowances(second.id)).toEqual([{ live: true }]);
+  expect((await entry.console!(credential)).kind).toBe("ready");
+  // Recorded as the page's End is.
+  expect(
+    (
+      await pool.query<{ action: string }>(
+        "SELECT action FROM agent_key_administration_events ORDER BY id DESC LIMIT 1",
+      )
+    ).rows[0]!.action,
+  ).toBe("ended");
+  // Still the owner's student key.
+  expect(await names(first.key)).toContain("whoami");
+});

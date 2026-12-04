@@ -1214,12 +1214,13 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
   );
   const listed = server.tools.map((tool) => tool.name);
   expect(listed.slice(0, 34)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
-  // Every tool that isn't read-only is one of the student's own.
+  // Every tool that isn't read-only is one of the student's own, or the
+  // one that ends the key's administrator tools (#949).
   expect(
     server.tools
       .filter((tool) => !tool.annotations.readOnlyHint)
       .map((tool) => tool.name),
-  ).toEqual(WRITE_TOOL_NAMES);
+  ).toEqual([...WRITE_TOOL_NAMES, "admin_end_administrator_tools"]);
   expect(listed.slice(34).every((name) => name.startsWith("admin_"))).toBe(
     true,
   );
