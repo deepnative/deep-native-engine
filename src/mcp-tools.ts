@@ -362,7 +362,7 @@ export const STUDENT_TOOLS: Tool[] = [
     name: "get_course_offer",
     title: "The course on offer",
     description:
-      "The course the site offers, as Courses shows it to anyone signed in: its title, whether enrolment is open (`availability` is ready, full, not_open, closed or course_unavailable), places left and its lessons. `simulation` true means it is practice with invented material. list_courses says whether the student is enrolled.",
+      "The course the site offers, as the Courses page shows it to anyone: its title, whether enrolment is open (`availability` is ready, full, not_open, closed or course_unavailable), how many students it takes at most, and its lessons. `simulation` true means it is practice with invented material. list_courses says whether the student is enrolled.",
     inputSchema: NO_ARGUMENTS,
     annotations: READ_ONLY,
     async run(stores, _token, args) {
@@ -370,13 +370,11 @@ export const STUDENT_TOOLS: Tool[] = [
       if (!stores.programs) return refused("not-set-up");
       const result = await stores.programs.overview();
       if (result.kind !== "ready") return refused("unavailable");
-      const { manifest, state, availability, remaining, lessons } =
-        result.value;
+      const { manifest, availability, lessons } = result.value;
       return data({
         course: manifest.title,
-        state,
+        // As the page: open or full, never how many are enrolled.
         availability,
-        placesLeft: remaining,
         capacity: manifest.capacity,
         simulation: manifest.simulation,
         lessons: manifest.lessons.map(({ id, outcome }) => ({

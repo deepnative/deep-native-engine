@@ -77,6 +77,7 @@ function stores() {
     programs: { mine: gives(ready(null)), overview: gives(ready(offer)) },
     invoices: { coachingDashboard: gives(ready(dashboard)) },
     coachingTerms: { renewalsDue: gives(ready([renewal])) },
+    administration: { console: gives(ready({})) },
     roles: {
       learnerCoaches: gives(
         ready({
@@ -98,6 +99,7 @@ function setup(fakes: Partial<Fakes> = stores(), allowed = true) {
       programs: fakes.programs,
     } as unknown as McpStores,
     admin = {
+      administration: fakes.administration,
       invoices: fakes.invoices,
       coachingTerms: fakes.coachingTerms,
       roles: fakes.roles,
@@ -120,9 +122,7 @@ it("MCPREAD-01 a student's key reads the course on offer as Courses shows it", a
   ).toMatchObject({ readOnlyHint: true });
   expect(body(await call("get_course_offer"))).toEqual({
     course: "Applied AI foundations",
-    state: "open",
     availability: "ready",
-    placesLeft: 19,
     capacity: 20,
     simulation: true,
     lessons: [
@@ -206,6 +206,21 @@ it("MCPREAD-02 an allowed key reads a student's coaches by label and reference, 
       await call("admin_get_student_coaches", { studentReference: studentId }),
     ),
   ).toContain("Nothing was found");
+  // A student whose page no longer opens has no Coaches box to read.
+  expect(fakes.administration.console).toHaveBeenCalledWith(
+    adminToken,
+    studentId,
+  );
+  const asked = fakes.roles.learnerCoaches.mock.calls.length;
+  fakes.administration.console.mockResolvedValueOnce({
+    kind: "not-found",
+  } as never);
+  expect(
+    text(
+      await call("admin_get_student_coaches", { studentReference: studentId }),
+    ),
+  ).toContain("Nothing was found");
+  expect(fakes.roles.learnerCoaches).toHaveBeenCalledTimes(asked);
   fakes.roles.learnerCoaches.mockResolvedValueOnce({ kind: "denied" } as never);
   expect(
     text(
@@ -228,6 +243,7 @@ it("MCPREAD-03 an allowed key reads coaching hours by month with the renewals du
     month: "2026-11",
     currentMonth: "2026-12",
     summary: dashboard.summary,
+    truncated: false,
     students: [
       {
         studentReference: studentId,
@@ -284,6 +300,21 @@ it("MCPREAD-03 an allowed key reads coaching hours by month with the renewals du
   expect(text(await call("admin_get_coaching_by_month"))).toContain(
     "Administrator tools aren't allowed",
   );
+  // The renewals can't be read: never blamed on the arguments.
+  fakes.coachingTerms.renewalsDue.mockResolvedValueOnce({
+    kind: "invalid",
+  } as never);
+  expect(text(await call("admin_get_coaching_by_month"))).toContain(
+    "Administrator tools aren't allowed",
+  );
+  // A full page of students says there are more.
+  fakes.invoices.coachingDashboard.mockResolvedValueOnce(
+    ready({
+      ...dashboard,
+      contractors: Array.from({ length: 100 }, () => dashboard.contractors[0]),
+    }) as never,
+  );
+  expect(body(await call("admin_get_coaching_by_month")).truncated).toBe(true);
   // A site without coaching terms has no renewals to list.
   expect(
     body(

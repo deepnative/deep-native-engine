@@ -58,6 +58,8 @@ const ENDED =
   "Administrator tools aren't allowed for this key right now. An administrator can allow them on Agent access while administration is open.";
 const ENDED_OR_GONE =
   "This can't be read. Either administrator tools are no longer allowed for this key, or that student's account is no longer active.";
+/** The month page lists this many students at most. */
+const DASHBOARD_ROWS = 100;
 /** The Students page's own limit on a search. */
 const SEARCH_MAX = 120;
 /**
@@ -395,6 +397,10 @@ const TOOLS: AdminTool[] = [
       )
         return refused("invalid");
       if (!stores.roles) return refused("not-set-up");
+      // The box is on the student's page, which opens only for a student
+      // whose account is active.
+      const page = await stores.administration?.console?.(token, student);
+      if (page && page.kind !== "ready") return refusal(page.kind, true);
       const result = await stores.roles.learnerCoaches(token, student);
       if (result.kind !== "ready") return refusal(result.kind, true);
       const { assigned, coaches } = result.value;
@@ -413,7 +419,7 @@ const TOOLS: AdminTool[] = [
     name: "admin_get_coaching_by_month",
     title: "Coaching hours by month",
     description:
-      "Administrator: the Coaching hours by month page. For one month (last month unless `month` is given as YYYY-MM): submitted hours, invoiced and outstanding amounts, how many hours await review and for how long, and each student's rate, hours, status and invoice balance, up to 100 students. A period counts in the month it ends in. `renewalsDue` lists coaching terms whose renewal date has passed or is within 30 days.",
+      "Administrator: the Coaching hours by month page. For one month (last month unless `month` is given as YYYY-MM): submitted hours, invoiced and outstanding amounts, and the rate, hours, status and invoice balance of each student who has a rate or hours this year (the first 100 by name; `truncated` says when there are more). A period counts in the month it ends in. `awaitingReview` counts submitted periods in all months, not hours, and `oldestWaitingDays` is how long the oldest has waited. A student with no rate or hours yet is on admin_list_students. `invoiceSent` and `invoicesNotSent` mean something only where the site emails invoices. `renewalsDue` lists up to 200 coaching terms whose renewal date has passed or is within 30 days.",
     inputSchema: {
       type: "object",
       properties: {
@@ -434,12 +440,15 @@ const TOOLS: AdminTool[] = [
       );
       if (result.kind !== "ready") return refusal(result.kind);
       const due = await stores.coachingTerms?.renewalsDue(token);
-      if (due && due.kind !== "ready") return refusal(due.kind);
+      // As the page: a refusal here is never about the arguments.
+      if (due && due.kind !== "ready")
+        return refusal(due.kind === "invalid" ? "denied" : due.kind);
       const { month, today, summary, contractors } = result.value;
       return data({
         month,
         currentMonth: today,
         summary,
+        truncated: contractors.length >= DASHBOARD_ROWS,
         students: contractors.map((row) => ({
           studentReference: row.id,
           displayName: row.displayName,

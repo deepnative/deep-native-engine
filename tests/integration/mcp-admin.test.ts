@@ -448,8 +448,12 @@ it("MCPADM-02 an allowed key reads what the administration pages show, and Chang
   expect(coaches.coaches.map((c) => c.label)).toEqual(
     direct2.value.coaches.map((c) => c.label),
   );
-  expect(coaches.coaches.filter((c) => c.coachesThisStudent)).toHaveLength(
-    direct2.value.assigned.length,
+  expect(
+    coaches.coaches.filter((c) => c.coachesThisStudent).map((c) => c.label),
+  ).toEqual(
+    direct2.value.coaches
+      .filter((c) => direct2.value.assigned.includes(c.emailHash))
+      .map((c) => c.label),
   );
   expect(direct2.value.assigned.length).toBeGreaterThan(0);
   for (const coach of direct2.value.coaches)

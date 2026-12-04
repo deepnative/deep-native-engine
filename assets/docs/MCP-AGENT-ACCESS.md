@@ -35,7 +35,7 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 | `get_invoice`                      | One invoice: its lines, totals, and recorded payments and refunds                                                              |
 | `get_invoice_pdf`                  | The same PDF the invoice page downloads                                                                                        |
 | `list_courses`                     | Your course enrolment and its lessons                                                                                          |
-| `get_course_offer`                 | The course on offer, as Courses shows it: whether enrolment is open, places left and its lessons                               |
+| `get_course_offer`                 | The course on offer, as Courses shows it: whether enrolment is open or full, and its lessons                                   |
 | `export_my_records`                | Download my records, one page at a time                                                                                        |
 | `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                 |
 | `get_support_request`              | One of your support requests with its text and the replies from support                                                        |
@@ -96,22 +96,22 @@ Allowing lasts only as long as the administrator session in that browser: at mos
 
 An agent using an allowed key can read every student's records, and what it reads goes to the AI service you use the agent with. **Terms and privacy** tells students this. No tool allows a key, makes the allowance longer or ends it; only the page does.
 
-| Tool                                   | The page it reads                                                                                                     |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `admin_list_students`                  | Students: one page of 25, with rates, recent hours and hours awaiting review                                          |
-| `admin_get_student_coaching`           | One student's coaching page: hours, rate, saved periods, terms and agreed changes                                     |
-| `admin_list_billing_periods`           | Billing periods: the company-wide periods, each open or closed                                                        |
-| `admin_list_invoices`                  | Invoices: 100 a page for everyone or one student, with the page's totals                                              |
-| `admin_get_invoice`                    | One invoice with its payment record                                                                                   |
-| `admin_get_invoice_pdf`                | The PDF the invoice page downloads                                                                                    |
-| `admin_list_roles`                     | Roles: who holds Admin and Coach, by name and masked email hint                                                       |
-| `admin_get_student_coaches`            | A student's page → Coaches: every Coach role holder by label, and whether each coaches this student                   |
-| `admin_get_coaching_by_month`          | Coaching hours by month: the month's totals, each student's rate, hours, status and invoice balance, and renewals due |
-| `admin_list_changes`                   | Change history, 30 entries a page                                                                                     |
-| `admin_list_support_inbox`             | Support intake inbox: each request's id and dates, no subject or text                                                 |
-| `admin_list_my_support_requests`       | The support requests you hold a current grant for                                                                     |
-| `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is    |
-| `admin_get_support_assignment_history` | Every grant made for one request                                                                                      |
+| Tool                                   | The page it reads                                                                                                                                         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin_list_students`                  | Students: one page of 25, with rates, recent hours and hours awaiting review                                                                              |
+| `admin_get_student_coaching`           | One student's coaching page: hours, rate, saved periods, terms and agreed changes                                                                         |
+| `admin_list_billing_periods`           | Billing periods: the company-wide periods, each open or closed                                                                                            |
+| `admin_list_invoices`                  | Invoices: 100 a page for everyone or one student, with the page's totals                                                                                  |
+| `admin_get_invoice`                    | One invoice with its payment record                                                                                                                       |
+| `admin_get_invoice_pdf`                | The PDF the invoice page downloads                                                                                                                        |
+| `admin_list_roles`                     | Roles: who holds Admin and Coach, by name and masked email hint                                                                                           |
+| `admin_get_student_coaches`            | A student's page → Coaches: every Coach role holder by label, and whether each coaches this student                                                       |
+| `admin_get_coaching_by_month`          | Coaching hours by month: the month's totals, the rate, hours, status and invoice balance of each student with a rate or hours this year, and renewals due |
+| `admin_list_changes`                   | Change history, 30 entries a page                                                                                                                         |
+| `admin_list_support_inbox`             | Support intake inbox: each request's id and dates, no subject or text                                                                                     |
+| `admin_list_my_support_requests`       | The support requests you hold a current grant for                                                                                                         |
+| `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
+| `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
 
 These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change anything.
 
@@ -186,9 +186,9 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 - **Agent keys.** No tool creates a key, allows it administrator tools or changes what it may do.
 - **Deleting an account, giving or removing the Admin role, entering administration.** Browser-only by owner decision.
-- **Administration status.** The page's answer carries the administrator's session; an agent learns whether administration is open from any administrator tool's answer.
+- **Administration status.** The Administration page only says whether this account may enter; whether a session is open is known from the browser's own cookie. An agent sees the administrator tools listed only while its key is allowed.
 - **Operation result pages.** They are opened with an operation key that only the browser form holds. After an uncertain outcome a tool tells the agent to read the record instead.
-- **The coaching attention marker.** It is a count in the page header; `get_coaching_hours` lists every period with its state.
+- **The coaching attention marker.** It is a count in the page header; `get_coaching_hours` lists the saved periods with their state.
 
 ## Not yet
 

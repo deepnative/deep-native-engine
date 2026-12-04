@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { PROGRAM_PATH } from "../../src/program-values.ts";
 import { start } from "../../src/runtime.ts";
 import { COOKIE } from "../../src/session.ts";
 import { hash } from "../../src/store.ts";
@@ -189,6 +190,17 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
     const offer = (await (await mcp(key, call("get_course_offer"))).json())
       .result;
     expect(offer.structuredContent.course).toBe("Applied AI foundations");
+    // As the page: whether enrolment is open, never how many are enrolled.
+    expect(offer.structuredContent.placesLeft).toBeUndefined();
+    await page.goto(`${origin}${PROGRAM_PATH}`);
+    await expect(
+      page.getByRole("heading", { name: "Applied AI foundations" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        `Enrollment: ${String(offer.structuredContent.availability).replaceAll("_", " ")}`,
+      ),
+    ).toBeVisible();
     // Still nothing that changes anything.
     const write = await (await mcp(key, call("record_payment"))).json();
     expect(write.error.code).toBe(-32602);

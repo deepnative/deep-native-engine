@@ -225,6 +225,7 @@ test("[L370] MCPCOACH-01 MCPCOACH-02 MCPCOACH-06 an administrator's agent sets a
     await expect(
       page.getByText("No submitted hours await review."),
     ).toBeVisible();
+    await expect(page.getByText("CAD 95.00").first()).toBeVisible();
 
     // Change history: the usual lines and the agent-key lines.
     await page.goto(`${origin}/operator/changes`);
@@ -247,6 +248,10 @@ test("[L370] MCPCOACH-01 MCPCOACH-02 MCPCOACH-06 an administrator's agent sets a
     await page.goto(`${origin}/admin`);
     await page.getByRole("button", { name: "End administration" }).click();
     await expect(page).toHaveURL(`${origin}/admin`);
+    // #943 MCPREAD-03: the month view is no longer a tool this key has.
+    expect((await call(key, "admin_get_coaching_by_month")).error?.code).toBe(
+      -32602,
+    );
     expect(
       (
         await call(key, "admin_set_billing_item", {
