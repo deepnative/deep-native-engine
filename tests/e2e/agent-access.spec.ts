@@ -131,6 +131,9 @@ test("[L363] MCP-01..08 a student creates an agent key, an agent reads only that
       "export_my_records",
       "list_support_requests",
       "get_support_request",
+      "list_notebooks",
+      "get_notebook",
+      "get_notebook_history",
     ]);
     expect(tools.every((t) => t.annotations.readOnlyHint)).toBe(true);
     const who = (await (await mcp(key, call("whoami"))).json()).result;
