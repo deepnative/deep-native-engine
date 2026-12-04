@@ -28,6 +28,11 @@ import {
 import { normalizedEmail } from "./member-email-access.ts";
 import { logBillingChange, logInvoiceChange } from "./staff-change-history.ts";
 import {
+  nextReminderOn,
+  reminderAllowed,
+  type InvoiceReminder,
+} from "./invoice-reminders.ts";
+import {
   DEFAULT_PAYMENT_TERMS,
   PAYMENT_TERMS,
   paymentTerms,
@@ -183,6 +188,10 @@ export interface StoredInvoice {
   sendingStuck?: boolean;
   /** #858: the student's current invoice email, to prefill Send again. */
   billingEmail?: string | null;
+  /** #883: each reminder attempt, oldest first; read for administrators only. */
+  reminders?: InvoiceReminder[];
+  /** #883: today in Toronto, for the reminder's wording and 7 days. */
+  today?: string;
 }
 /** #858: one email attempt, or the administrator marking it sent. */
 export interface InvoiceDelivery {
@@ -499,6 +508,19 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         )
       ).rows[0]?.stuck,
     );
+  /**
+   * #883: each reminder attempt. One still being handed over after 10
+   * minutes is unconfirmed, so it can be tried again.
+   */
+  const reminders = async (tx: PracticeTransaction, invoiceId: string) =>
+    (
+      await tx.query<InvoiceReminder>(
+        `SELECT to_char(started_at AT TIME ZONE 'America/Toronto','YYYY-MM-DD') AS "on",email,
+                CASE WHEN outcome IS NULL AND started_at<clock_timestamp()-interval '${SENDING_LIMIT_MINUTES} minutes' THEN 'unconfirmed' ELSE outcome END AS outcome
+           FROM simple_invoice_reminders WHERE invoice_id=$1 ORDER BY started_at,id`,
+        [invoiceId],
+      )
+    ).rows;
   /** #858: Sending that is still in progress, so nothing else may change it. */
   const inFlight = async (
     tx: PracticeTransaction,
@@ -3168,6 +3190,8 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
                     )
                   ).rows[0]?.email ?? null)
                 : null,
+              reminders: await reminders(tx, row.id),
+              today: await torontoToday(tx),
             }
           : {};
         return {
@@ -3696,6 +3720,133 @@ export function simpleInvoiceStore(pool: Pool, settings: InvoiceSettings) {
         return remember(tx, actor, input.operationId, digest, {
           invoiceId: row.id,
         });
+      });
+    },
+    /**
+     * #883 REMIND-01/03/04: claims one payment reminder of a sent invoice
+     * with a balance due, to the student's current invoice email. At most
+     * one sent reminder every 7 days and one at a time; the invoice's own
+     * delivery and revision are left as they are.
+     */
+    async claimReminder(
+      token: string,
+      input: {
+        invoiceId: string;
+        expectedRevision: number;
+        operationId: string;
+      },
+    ): Promise<
+      InvoiceResult<{
+        send: boolean;
+        invoice: StoredInvoice;
+        to: string;
+        today: string;
+      }>
+    > {
+      if (
+        !input ||
+        !invoiceUuid(input.invoiceId) ||
+        !invoiceUuid(input.operationId) ||
+        !invoiceCents(input.expectedRevision)
+      )
+        return fail("invalid");
+      return run<{
+        send: boolean;
+        invoice: StoredInvoice;
+        to: string;
+        today: string;
+      }>(token, true, async (tx, actor) => {
+        const digest = invoiceDigest({ action: "remind", input }),
+          previous = await replay<{ invoiceId: string }>(
+            tx,
+            actor,
+            input.operationId,
+            digest,
+          );
+        if (previous && previous.kind !== "ready") return previous;
+        const row = (
+          await tx.query<StoredInvoice>(
+            `SELECT ${invoiceColumns},owner_id AS "ownerId" FROM simple_invoices WHERE id=$1 FOR UPDATE`,
+            [input.invoiceId],
+          )
+        ).rows[0];
+        if (!row) return fail("not-found");
+        const invoice = decodeInvoice(row),
+          today = await torontoToday(tx),
+          to =
+            (row.ownerId
+              ? (
+                  await tx.query<{ email: string }>(
+                    "SELECT email FROM billing_profiles WHERE owner_id=$1",
+                    [row.ownerId],
+                  )
+                ).rows[0]?.email
+              : undefined) ??
+            (row.document as { recipientEmail?: string }).recipientEmail ??
+            "";
+        if (previous)
+          return { kind: "ready", value: { send: false, invoice, to, today } };
+        const tried = await reminders(tx, row.id);
+        if (
+          row.revision !== input.expectedRevision ||
+          !reminderAllowed(invoice) ||
+          tried.some((r) => r.outcome === null) ||
+          nextReminderOn(tried, today) !== null ||
+          // #892 LAUNCH-07: only in this service's own invoicing mode.
+          Boolean(row.document.sample) !== settings.sample
+        )
+          return fail("conflict");
+        if (!to) return fail("invalid");
+        await tx.query(
+          "INSERT INTO simple_invoice_reminders(invoice_id,operation_id,actor_id,email) VALUES($1,$2,$3,$4)",
+          [row.id, input.operationId, actor, to],
+        );
+        await remember(tx, actor, input.operationId, digest, {
+          invoiceId: row.id,
+        });
+        return { kind: "ready", value: { send: true, invoice, to, today } };
+      });
+    },
+    /**
+     * #883 REMIND-01/05: what became of a claimed reminder. A failed or
+     * unconfirmed one doesn't count towards the 7 days.
+     */
+    async finishReminder(
+      token: string,
+      invoiceId: string,
+      operationId: string,
+      outcome: "sent" | "failed" | "unconfirmed",
+    ): Promise<InvoiceResult<{ invoiceId: string }>> {
+      if (
+        !invoiceUuid(invoiceId) ||
+        !invoiceUuid(operationId) ||
+        !["sent", "failed", "unconfirmed"].includes(outcome)
+      )
+        return fail("invalid");
+      return run(token, true, async (tx, actor) => {
+        const updated = await tx.query<{ sample: boolean; due: string }>(
+          `UPDATE simple_invoice_reminders r SET outcome=$3,finished_at=clock_timestamp()
+             FROM simple_invoices i
+            WHERE r.invoice_id=$1 AND r.operation_id=$2 AND r.actor_id=$4 AND r.outcome IS NULL AND i.id=r.invoice_id
+            RETURNING i.sample,i.total_cents-i.paid_cents AS due`,
+          [invoiceId, operationId, outcome, actor],
+        );
+        if (!updated.rowCount) return fail("conflict");
+        // #873 HISTORY-01: a sample invoice's reminder goes nowhere.
+        await logInvoiceChange(
+          tx,
+          actor,
+          outcome === "failed"
+            ? "invoice_reminder_failed"
+            : outcome === "unconfirmed"
+              ? "invoice_reminder_unconfirmed"
+              : updated.rows[0]!.sample
+                ? "invoice_reminder_simulated"
+                : "invoice_reminder_sent",
+          invoiceId,
+          Number(updated.rows[0]!.due),
+        );
+        return { kind: "ready", value: { invoiceId } };
       });
     },
     async generateDue(

@@ -337,3 +337,52 @@ it("MAILPDF-05 the email body and the attached PDF carry the payment instruction
     "Sample invoice only. Do not send money.",
   );
 });
+
+it("REMIND-01/05 a payment reminder has its own subject and text with the same PDF; a refused one is known not sent", async () => {
+  const sender = azureInvoiceSender(
+    "https://synthetic.communication.azure.com",
+    "noreply@example.com",
+    "invented-identity",
+  );
+  const doc = {
+    number: "DN-2026-0007",
+    issuedOn: "2026-11-01",
+    issuer: "Invented issuer",
+    billedTo: "Invented student",
+    lines: [{ description: "Invented coaching", amountCents: 1000 }],
+    billing: { kind: "one_time" as const },
+    currency: "CAD" as const,
+    taxCents: 0,
+    paidCents: 0,
+    instructions: "Invented instructions",
+    sample: false,
+  };
+  const reminder = {
+    subject: "Reminder: invoice DN-2026-0007",
+    text: "Reminder: invoice DN-2026-0007 for CAD 10.00 has a balance of CAD 10.00.\n\nInvented instructions",
+  };
+  await sender.send("invented@example.invalid", doc, "private", pdf, reminder);
+  const message = sdk.beginSend.mock.calls[0]![0];
+  expect(message.content).toEqual({
+    subject: reminder.subject,
+    plainText: reminder.text,
+  });
+  expect(message.attachments).toEqual([
+    {
+      name: pdf.name,
+      contentType: "application/pdf",
+      contentInBase64: pdf.content.toString("base64"),
+    },
+  ]);
+  // Failed or cancelled: known not sent. Anything else: not known.
+  for (const [status, notSent] of [
+    ["Failed", true],
+    ["Canceled", true],
+    ["Running", false],
+  ] as const) {
+    sdk.pollUntilDone.mockResolvedValueOnce({ status });
+    await expect(
+      sender.send("invented@example.invalid", doc, "private", pdf, reminder),
+    ).rejects.toMatchObject({ notSent });
+  }
+});
