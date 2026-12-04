@@ -171,6 +171,10 @@ function fixture(
     deliveries?: unknown[];
     /** #858/#921: the student's saved billing details; null for none. */
     billing?: Record<string, unknown> | null;
+    /** #883: the invoice's reminder attempts. */
+    reminders?: unknown[];
+    /** #883: what finishing a reminder reads back; null when none is open. */
+    finished?: { sample: boolean; due: string } | null;
   } = {},
 ) {
   const result = (rows: unknown[], rowCount = rows.length) => ({
@@ -185,6 +189,14 @@ function fixture(
       return result([{ stuck: options.stuck ?? false }]);
     if (sql.includes("FROM simple_invoice_deliveries"))
       return result(options.deliveries ?? []);
+    if (sql.includes("FROM simple_invoice_reminders"))
+      return result(options.reminders ?? []);
+    if (sql.startsWith("UPDATE simple_invoice_reminders"))
+      return result(
+        options.finished === null
+          ? []
+          : [options.finished ?? { sample: false, due: "900" }],
+      );
     if (sql.includes("FROM billing_profiles"))
       return result(
         options.billing === null
@@ -1787,4 +1799,197 @@ it("ADMINBILL-02/03 refuses blank or invalid details, a stale form, an archived 
   expect((await fixture().service.studentBilling(member, ownerId)).kind).toBe(
     "denied",
   );
+});
+// #883 REMIND-01..08 (owner, 4 December 2026): payment reminders by hand.
+const owing: StoredInvoice = {
+  ...emailed,
+  delivery: "sent",
+  paidCents: 100,
+};
+const logged = (f: ReturnType<typeof fixture>) =>
+  f.query.mock.calls
+    .filter(([sql]) => sql.startsWith("INSERT INTO billing_change_events"))
+    .map(([, values]) => values![1]);
+it("REMIND-01/04 claims a reminder of a sent invoice with a balance due, to the student's current invoice email", async () => {
+  const f = fixture({ invoice: owing, today: "2026-12-04" });
+  const r = await f.service.claimReminder(admin, action);
+  expect(
+    r.kind === "ready" && [r.value.send, r.value.to, r.value.today],
+  ).toEqual([true, "current@example.invalid", "2026-12-04"]);
+  expect(f.query).toHaveBeenCalledWith(
+    "INSERT INTO simple_invoice_reminders(invoice_id,operation_id,actor_id,email) VALUES($1,$2,$3,$4)",
+    [invoiceId, operationId, ownerId, "current@example.invalid"],
+  );
+  // The invoice's delivery and revision are left alone.
+  expect(
+    f.query.mock.calls.some(([sql]) =>
+      sql.startsWith("UPDATE simple_invoices"),
+    ),
+  ).toBe(false);
+  // No billing details saved: the invoice's own address.
+  const own = await fixture({
+    invoice: owing,
+    billing: null,
+  }).service.claimReminder(admin, action);
+  expect(own.kind === "ready" && own.value.to).toBe("invented@example.invalid");
+  // Failed and unconfirmed reminders, or a sent one 7 days ago, don't hold it back.
+  for (const reminders of [
+    [{ on: "2026-12-04", email: "a@example.invalid", outcome: "failed" }],
+    [{ on: "2026-12-04", email: "a@example.invalid", outcome: "unconfirmed" }],
+    [{ on: "2026-11-27", email: "a@example.invalid", outcome: "sent" }],
+  ])
+    expect(
+      (
+        await fixture({
+          invoice: owing,
+          today: "2026-12-04",
+          reminders,
+        }).service.claimReminder(admin, action)
+      ).kind,
+    ).toBe("ready");
+  // A retried form replays: nothing is sent twice.
+  const replay = await fixture({
+    invoice: owing,
+    receipt: {
+      digest: invoiceDigest({ action: "remind", input: action }),
+      result: { invoiceId },
+    },
+  }).service.claimReminder(admin, action);
+  expect(replay.kind === "ready" && replay.value.send).toBe(false);
+  expect(
+    (
+      await fixture({
+        invoice: owing,
+        receipt: { digest: "other", result: { invoiceId } },
+      }).service.claimReminder(admin, action)
+    ).kind,
+  ).toBe("conflict");
+});
+it("REMIND-03/04/07 refuses a reminder that isn't allowed, recording nothing", async () => {
+  const at = (on: string, outcome: string | null) => [
+    { on, email: "a@example.invalid", outcome },
+  ];
+  for (const options of [
+    { invoice: { ...owing, revision: 2 } },
+    { invoice: { ...owing, paidCents: 1100 } },
+    { invoice: { ...owing, voidReason: "Void" } },
+    { invoice: { ...owing, delivery: "not_sent" as const } },
+    { invoice: { ...owing, delivery: "unconfirmed" as const } },
+    { invoice: { ...owing, refundedCents: 100 } },
+    { invoice: { ...owing, ownerId: null } },
+    {
+      invoice: owing,
+      today: "2026-12-04",
+      reminders: at("2026-11-28", "sent"),
+    },
+    { invoice: owing, today: "2026-12-04", reminders: at("2026-12-04", null) },
+    {
+      invoice: owing,
+      settings: { sample: false, issuer: "Invented issuer", instructions: "x" },
+    },
+  ]) {
+    const f = fixture(options);
+    expect((await f.service.claimReminder(admin, action)).kind).toBe(
+      "conflict",
+    );
+    expect(
+      f.query.mock.calls.some(([sql]) =>
+        sql.startsWith("INSERT INTO simple_invoice_reminders"),
+      ),
+    ).toBe(false);
+  }
+  expect(
+    (await fixture({ invoice: null }).service.claimReminder(admin, action))
+      .kind,
+  ).toBe("not-found");
+  // Nowhere to send it.
+  expect(
+    (
+      await fixture({
+        invoice: { ...owing, document: invoice.document },
+        billing: null,
+      }).service.claimReminder(admin, action)
+    ).kind,
+  ).toBe("invalid");
+  // REMIND-07: only an administrator.
+  expect(
+    (await fixture({ invoice: owing }).service.claimReminder(member, action))
+      .kind,
+  ).toBe("denied");
+  const f = fixture();
+  for (const change of [
+    { invoiceId: "bad" },
+    { operationId: "bad" },
+    { expectedRevision: -1 },
+  ])
+    expect(
+      (await f.service.claimReminder(admin, { ...action, ...change })).kind,
+    ).toBe("invalid");
+  expect(
+    (await f.service.claimReminder(admin, null as unknown as typeof action))
+      .kind,
+  ).toBe("invalid");
+  expect(f.query).not.toHaveBeenCalled();
+});
+it("REMIND-01/05/08 keeps each reminder's outcome and lists it in Change history with the balance", async () => {
+  for (const [outcome, sample, action] of [
+    ["sent", false, "invoice_reminder_sent"],
+    ["sent", true, "invoice_reminder_simulated"],
+    ["failed", false, "invoice_reminder_failed"],
+    ["unconfirmed", false, "invoice_reminder_unconfirmed"],
+  ] as const) {
+    const f = fixture({ finished: { sample, due: "900" } });
+    expect(
+      await f.service.finishReminder(admin, invoiceId, operationId, outcome),
+    ).toEqual({ kind: "ready", value: { invoiceId } });
+    expect(
+      f.query.mock.calls.find(([sql]) =>
+        sql.startsWith("UPDATE simple_invoice_reminders"),
+      )![1],
+    ).toEqual([invoiceId, operationId, outcome, ownerId]);
+    expect(logged(f)).toEqual([action]);
+    expect(
+      f.query.mock.calls.find(([sql]) =>
+        sql.startsWith("INSERT INTO billing_change_events"),
+      )![1]![2],
+    ).toBe(900);
+  }
+  // Already finished, or another administrator's: nothing changes.
+  const done = fixture({ finished: null });
+  expect(
+    (await done.service.finishReminder(admin, invoiceId, operationId, "sent"))
+      .kind,
+  ).toBe("conflict");
+  expect(logged(done)).toEqual([]);
+  const f = fixture();
+  for (const args of [
+    ["bad", operationId, "sent"],
+    [invoiceId, "bad", "sent"],
+    [invoiceId, operationId, "maybe"],
+  ] as const)
+    expect(
+      (
+        await f.service.finishReminder(
+          admin,
+          args[0],
+          args[1],
+          args[2] as "sent",
+        )
+      ).kind,
+    ).toBe("invalid");
+  expect(f.query).not.toHaveBeenCalled();
+});
+it("REMIND-04/05 an administrator's invoice lists its reminders and today", async () => {
+  const reminders = [
+    { on: "2026-12-04", email: "a@example.invalid", outcome: "sent" },
+  ];
+  const r = await fixture({
+    invoice: owing,
+    reminders,
+    today: "2026-12-04",
+  }).service.invoice(admin, invoiceId, true);
+  expect(r.kind === "ready" && [r.value.reminders, r.value.today]).toEqual([
+    reminders,
+    "2026-12-04",
+  ]);
 });

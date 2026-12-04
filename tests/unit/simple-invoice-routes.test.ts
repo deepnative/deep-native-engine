@@ -59,6 +59,22 @@ const invoice = {
   voidReason: null,
 };
 const ready = (value: unknown) => ({ kind: "ready", value });
+// #883: a real invoice emailed and partly paid, due 1 Dec 2026.
+const remindable = {
+  ...invoice,
+  delivery: "sent" as const,
+  paidCents: 100,
+  document: {
+    ...doc,
+    sample: false,
+    dueOn: "2026-12-01",
+    paidCents: 100,
+    instructions: "Pay by Interac e-Transfer to invented@example.invalid.",
+  },
+  billingEmail: "right@example.invalid",
+  reminders: [],
+  today: "2026-12-04",
+};
 function fixture(disabled = false, noSender = false) {
   const service = {
     overview: vi.fn().mockResolvedValue(
@@ -104,6 +120,15 @@ function fixture(disabled = false, noSender = false) {
     claimEmail: vi.fn().mockResolvedValue(ready({ send: true, invoice })),
     finishEmail: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
     markSent: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
+    claimReminder: vi.fn().mockResolvedValue(
+      ready({
+        send: true,
+        invoice: remindable,
+        to: "right@example.invalid",
+        today: "2026-12-04",
+      }),
+    ),
+    finishReminder: vi.fn().mockResolvedValue(ready({ invoiceId: id })),
   };
   const sender = { send: vi.fn().mockResolvedValue(undefined) };
   const profiles = {
@@ -2982,4 +3007,278 @@ it("RESEND-01 Send again sends once to the confirmed address; RESEND-02 Mark as 
     (await fixture(true).post(`${admin}/${id}/sent`, { confirm: "received" }))
       .status,
   ).toBe(503);
+});
+
+// #883 REMIND-01..08 (owner, 4 December 2026): payment reminders by hand.
+const REMIND_FORM = `${formHead("remind")}<label class="check"><input type="checkbox" name="confirm" value="remind" required><span>Send this reminder to right@example.invalid.</span></label><button>Send reminder</button></form>`;
+it("REMIND-01/02 a sent invoice with a balance due offers Send reminder with the exact wording", async () => {
+  const html = await adminPage(remindable);
+  expect(html).toContain(
+    '<div class="invoice-actions" role="group" aria-label="Invoice actions"><a class="action" href="#send">Send</a><a class="action" href="#remind">Send reminder</a><a class="action" href="#payment">Record payment</a>',
+  );
+  expect(formsOf(html)).toContain(REMIND_FORM);
+  expect(html).toContain(
+    '<section id="remind" class="action-panel" aria-labelledby="remind-title"><h2 id="remind-title">Send a payment reminder</h2><p>Emails right@example.invalid, the student’s current invoice email, a reminder of the balance due with the invoice PDF attached. The invoice’s delivery doesn’t change. At most one reminder is sent every 7 days.</p><div class="reminder-preview"><p><strong>Subject:</strong> Reminder: invoice DN-invented</p><p>Reminder: invoice DN-invented for CAD 11.00 was due on 1 Dec 2026 and has a balance of CAD 10.00.</p><p>Pay by Interac e-Transfer to invented@example.invalid. Please put the invoice number DN-invented in the e-Transfer message or on the cheque. Payment is confirmed after staff records received funds against this invoice.</p></div>',
+  );
+  // REMIND-02: until the due date has passed it "is due".
+  expect(await adminPage({ ...remindable, today: "2026-12-01" })).toContain(
+    "<p>Reminder: invoice DN-invented for CAD 11.00 is due on 1 Dec 2026 and has a balance of CAD 10.00.</p>",
+  );
+  // With no billing details saved, the invoice's own address.
+  expect(
+    formsOf(await adminPage({ ...remindable, billingEmail: null })),
+  ).toContain(REMIND_FORM.replace("right@", "invented@"));
+  // REMIND-08: a sample invoice's reminder is only simulated.
+  const sample = await adminPage({
+    ...remindable,
+    document: { ...remindable.document, sample: true },
+  });
+  expect(sample).toContain(
+    "<span>Simulate the reminder only; no email will be sent.</span>",
+  );
+});
+it("REMIND-03/06 no reminder where nothing is owed, the invoice wasn't sent, the account is gone or there is no email", async () => {
+  for (const value of [
+    { ...remindable, paidCents: 1100 },
+    { ...remindable, paidCents: 500, refundedCents: 500 },
+    { ...remindable, voidReason: "Wrong" },
+    { ...remindable, delivery: "not_sent" },
+    { ...remindable, delivery: "unconfirmed" },
+    { ...remindable, delivery: "sending" },
+    { ...remindable, ownerId: null },
+    {
+      ...remindable,
+      document: { ...remindable.document, sample: true },
+      today: undefined,
+      reminders: undefined,
+    },
+  ]) {
+    const html = await adminPage(value);
+    if (value.document.sample) {
+      // A sample invoice on this sample service still offers it.
+      expect(html).toContain('href="#remind"');
+      continue;
+    }
+    expect(html).not.toContain('href="#remind"');
+    expect(html).not.toContain("/remind");
+  }
+  // REMIND-06: no email sender, no reminder.
+  expect(await adminPage(remindable, true)).not.toContain("/remind");
+  // A partly refunded invoice with a balance can still be reminded.
+  expect(
+    await adminPage({ ...remindable, paidCents: 500, refundedCents: 100 }),
+  ).toContain('href="#remind"');
+});
+it("REMIND-04/05 a sent reminder holds the next back 7 days; failed and unconfirmed ones don't; each attempt is on the timeline", async () => {
+  const held = await adminPage({
+    ...remindable,
+    reminders: [
+      { on: "2026-11-20", email: "old@example.invalid", outcome: "sent" },
+      { on: "2026-11-28", email: "right@example.invalid", outcome: "sent" },
+      { on: "2026-12-03", email: "right@example.invalid", outcome: "failed" },
+      {
+        on: "2026-12-04",
+        email: "right@example.invalid",
+        outcome: "unconfirmed",
+      },
+    ],
+  });
+  expect(held).not.toContain('href="#remind"');
+  expect(held).toContain(
+    '<p class="reminder-next" role="status">A reminder was sent in the last 7 days. The next one can be sent from 5 Dec 2026.</p>',
+  );
+  expect(held).toContain(
+    "<li>20 Nov 2026 · Reminder emailed to old@example.invalid · Sent</li><li>28 Nov 2026 · Reminder emailed to right@example.invalid · Sent</li><li>3 Dec 2026 · Reminder emailed to right@example.invalid · Failed, not sent</li><li>4 Dec 2026 · Reminder emailed to right@example.invalid · Delivery unconfirmed</li>",
+  );
+  // The delivery stays Sent.
+  expect(held).toContain('<span class="invoice-delivery">Sent</span>');
+  // From the seventh day it is offered again; there is no maximum.
+  const again = await adminPage({
+    ...remindable,
+    reminders: [
+      { on: "2026-11-20", email: "a@example.invalid", outcome: "sent" },
+      { on: "2026-11-27", email: "a@example.invalid", outcome: "sent" },
+    ],
+  });
+  expect(formsOf(again)).toContain(REMIND_FORM);
+  expect(again).not.toContain("reminder-next");
+  // Failed and unconfirmed ones alone don't hold it back.
+  expect(
+    formsOf(
+      await adminPage({
+        ...remindable,
+        reminders: [
+          { on: "2026-12-04", email: "a@example.invalid", outcome: "failed" },
+          {
+            on: "2026-12-04",
+            email: "a@example.invalid",
+            outcome: "unconfirmed",
+          },
+        ],
+      }),
+    ),
+  ).toContain(REMIND_FORM);
+  // One being handed over: shown as Sending, nothing offered meanwhile.
+  const sending = await adminPage({
+    ...remindable,
+    reminders: [
+      { on: "2026-12-04", email: "a@example.invalid", outcome: null },
+    ],
+  });
+  expect(sending).toContain(
+    "<li>4 Dec 2026 · Reminder emailed to a@example.invalid · Sending</li>",
+  );
+  expect(sending).not.toContain("/remind");
+  // REMIND-08: a sample invoice's sent reminder was only simulated.
+  expect(
+    await adminPage({
+      ...remindable,
+      document: { ...remindable.document, sample: true },
+      reminders: [
+        { on: "2026-12-04", email: "a@example.invalid", outcome: "sent" },
+        { on: "2026-12-04", email: "a@example.invalid", outcome: "failed" },
+      ],
+    }),
+  ).toContain(
+    "<li>4 Dec 2026 · Reminder simulated; no email sent</li><li>4 Dec 2026 · Reminder emailed to a@example.invalid · Failed, not sent</li>",
+  );
+  // REMIND-06: with no email, no reminder lines either.
+  expect(
+    await adminPage(
+      {
+        ...remindable,
+        reminders: [
+          { on: "2026-12-04", email: "a@example.invalid", outcome: "sent" },
+        ],
+      },
+      true,
+    ),
+  ).not.toContain("Reminder emailed");
+});
+it("REMIND-01 Send reminder emails the reminder wording with the invoice PDF once and records the outcome", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValue(ready(remindable));
+  const response = await f.post(`${admin}/${id}/remind`, {
+    confirm: "remind",
+  });
+  expect(response.status).toBe(303);
+  expect(response.headers.location).toBe(`${admin}/${id}`);
+  expect(f.service.claimReminder.mock.calls.at(-1)![1]).toMatchObject({
+    invoiceId: id,
+    expectedRevision: 1,
+  });
+  const [to, document, link, pdf, reminder] = f.sender.send.mock.calls.at(-1)!;
+  expect(to).toBe("right@example.invalid");
+  expect(document.number).toBe("DN-invented");
+  expect(link).toBe(`${origin}${base}/invoices/${id}`);
+  expect(pdf.name).toMatch(/\.pdf$/);
+  expect(pdf.content.subarray(0, 5).toString()).toBe("%PDF-");
+  expect(reminder).toEqual({
+    subject: "Reminder: invoice DN-invented",
+    text: "Reminder: invoice DN-invented for CAD 11.00 was due on 1 Dec 2026 and has a balance of CAD 10.00.\n\nPay by Interac e-Transfer to invented@example.invalid. Please put the invoice number DN-invented in the e-Transfer message or on the cheque. Payment is confirmed after staff records received funds against this invoice.",
+  });
+  expect(f.service.finishReminder.mock.calls.at(-1)!.slice(1)).toEqual([
+    id,
+    f.service.claimReminder.mock.calls.at(-1)![1].operationId,
+    "sent",
+  ]);
+  // A form submitted again replays: nothing more is sent or finished.
+  const sends = f.sender.send.mock.calls.length,
+    finishes = f.service.finishReminder.mock.calls.length;
+  f.service.claimReminder.mockResolvedValueOnce(
+    ready({
+      send: false,
+      invoice: remindable,
+      to: "right@example.invalid",
+      today: "2026-12-04",
+    }),
+  );
+  expect(
+    (await f.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+  ).toBe(303);
+  expect(f.sender.send.mock.calls.length).toBe(sends);
+  expect(f.service.finishReminder.mock.calls.length).toBe(finishes);
+});
+it("REMIND-05 a refused reminder is Failed and an uncertain one Unconfirmed", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValue(ready(remindable));
+  for (const [thrown, outcome] of [
+    [Object.assign(Error("Refused"), { notSent: true }), "failed"],
+    [Error("Timed out"), "unconfirmed"],
+    [undefined, "unconfirmed"],
+  ] as const) {
+    f.sender.send.mockRejectedValueOnce(thrown);
+    expect(
+      (await f.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+    ).toBe(303);
+    expect(f.service.finishReminder.mock.calls.at(-1)![3]).toBe(outcome);
+  }
+  // The store couldn't record the outcome.
+  f.service.finishReminder.mockResolvedValueOnce({ kind: "conflict" });
+  expect(
+    (await f.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+  ).toBe(409);
+});
+it("REMIND-03/04/06/07 a refused reminder sends nothing", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValue(ready(remindable));
+  // The store refuses: not allowed, within 7 days, or not an administrator.
+  for (const [kind, status] of [
+    ["conflict", 409],
+    ["denied", 403],
+    ["not-found", 404],
+  ] as const) {
+    f.service.claimReminder.mockResolvedValueOnce({ kind });
+    expect(
+      (await f.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+    ).toBe(status);
+  }
+  f.service.invoice.mockResolvedValueOnce({ kind: "denied" });
+  expect(
+    (await f.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+  ).toBe(403);
+  // No confirmation, an extra field, another site, or no CSRF token.
+  expect((await f.post(`${admin}/${id}/remind`)).status).toBe(422);
+  expect(
+    (
+      await f.post(`${admin}/${id}/remind`, {
+        confirm: "remind",
+        to: "x@example.invalid",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.post(
+        `${admin}/${id}/remind`,
+        { confirm: "remind" },
+        "https://elsewhere.invalid",
+      )
+    ).status,
+  ).toBe(403);
+  expect(f.sender.send).not.toHaveBeenCalled();
+  expect(f.service.finishReminder).not.toHaveBeenCalled();
+  // REMIND-06: no email sender, or no store.
+  const off = fixture(false, true);
+  expect(
+    (await off.post(`${admin}/${id}/remind`, { confirm: "remind" })).status,
+  ).toBe(503);
+  expect(off.service.claimReminder).not.toHaveBeenCalled();
+  expect(
+    (await fixture(true).post(`${admin}/${id}/remind`, { confirm: "remind" }))
+      .status,
+  ).toBe(503);
+});
+it("REMIND-01 a PDF too large to attach is refused before anything is recorded", async () => {
+  const f = fixture();
+  f.service.invoice.mockResolvedValue(ready(remindable));
+  (
+    f.options as { invoiceEmailAttachmentLimit?: number }
+  ).invoiceEmailAttachmentLimit = 10;
+  const response = await f.post(`${admin}/${id}/remind`, { confirm: "remind" });
+  expect(response.status).toBe(413);
+  expect(mainHtml(response.text)).toContain(
+    '<p role="alert">This invoice’s PDF is too large to attach to an email. Nothing was sent. Download the PDF from the invoice page and send it another way.</p>',
+  );
+  expect(f.service.claimReminder).not.toHaveBeenCalled();
 });

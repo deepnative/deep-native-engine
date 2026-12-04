@@ -52,6 +52,8 @@ async function fixture(browser: Browser, info: TestInfo) {
   // #923: the coaching periods these journeys save hours in are open.
   await openStartedPeriods(pool);
   const sent: string[] = [];
+  // #883: each reminder's subject and text, in order.
+  const reminders: { subject: string; text: string }[] = [];
   let origin = "http://127.0.0.1:0";
   const server = await listenLoopback(
     app(store(pool), {
@@ -69,8 +71,9 @@ async function fixture(browser: Browser, info: TestInfo) {
       }),
       billingProfiles: billingProfileStore(pool),
       invoiceSender: {
-        send: async (address) => {
+        send: async (address, _document, _link, _pdf, reminder) => {
           sent.push(address);
+          if (reminder) reminders.push(reminder);
           if (address.includes("wrong")) throw Error("Invented delivery fault");
         },
       },
@@ -98,6 +101,7 @@ async function fixture(browser: Browser, info: TestInfo) {
     page,
     pool,
     sent,
+    reminders,
     async admin() {
       const token = randomBytes(32).toString("hex");
       await authorizationStore(pool).provisionStaff(
@@ -249,6 +253,153 @@ test("[L365] RESEND-01/03 ADMINBILL-01/04 an invoice emailed to a wrong address 
     ).toBe(true);
     await a.screenshot({
       path: info.outputPath("invoice-sent-again.png"),
+      fullPage: true,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+// #883 (owner, 4 December 2026): a payment reminder sent by hand. The
+// student's invoice email was later mistyped, so the first reminder is
+// unconfirmed; the administrator corrects it and sends the reminder again.
+test("[L374] REMIND-01/02/04/05 an administrator sends a payment reminder for a sent, unpaid invoice; an unconfirmed one is tried again and a sent one holds the next back 7 days", async ({
+  browser,
+}, info) => {
+  const f = await fixture(browser, info);
+  try {
+    const { previous } = await defaultPeriods(f.pool);
+    // 1. A student requests a period; the administrator issues and emails it.
+    const s = await f.page();
+    await s.goto(f.origin);
+    await s.getByLabel("Display name").fill("Invented reminder student");
+    await s.getByLabel("Your starting point").selectOption("explorer");
+    await chooseLearningGoal(s, "everyday");
+    await s.getByRole("button", { name: "Start my learning path" }).click();
+    await s.goto(f.origin + "/account");
+    const id = await s.locator("code").first().innerText();
+    await saveBillingDetails(
+      s,
+      f.origin,
+      "Invented Reminder Studio",
+      "right.student@example.invalid",
+    );
+    const a = await f.admin();
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
+    await a.getByLabel("Hourly rate (CAD)").fill("120.00");
+    await a.getByRole("button", { name: "Save hourly rate" }).click();
+    await s.goto(`${f.origin}/account/coaching?month=${previous}`);
+    await s.getByLabel("Hours", { exact: true }).fill("2");
+    await s.getByLabel("Minutes", { exact: true }).fill("0");
+    await s.getByRole("checkbox", { name: /I confirm these hours/ }).check();
+    await s.getByRole("button", { name: "Save and request invoice" }).click();
+    await expect(s.getByText("Status: Awaiting review")).toBeVisible();
+    await a.goto(`${f.origin}/operator/coaching/${id}?month=${previous}`);
+    await a
+      .getByRole("checkbox", { name: /I reviewed these submitted hours/ })
+      .check();
+    await a.getByRole("button", { name: "Issue coaching invoice" }).click();
+    const invoiceUrl = a.url();
+    const number = (await a.locator(".invoice-header h1").innerText()).replace(
+      "Invoice ",
+      "",
+    );
+    await openInvoicePanel(a, "send");
+    await a
+      .getByRole("checkbox", { name: /Send this individual invoice/ })
+      .check();
+    await a.getByRole("button", { name: "Send invoice email" }).click();
+    await expect(a.locator(".invoice-delivery")).toHaveText("Sent");
+
+    // 2. The student mistypes their invoice email later.
+    await saveBillingDetails(
+      s,
+      f.origin,
+      "Invented Reminder Studio",
+      "wrong.student@example.invalid",
+    );
+
+    // 3. REMIND-01/02: Send reminder shows what the email says and where it
+    //    goes. The email isn't confirmed (REMIND-05).
+    await a.goto(invoiceUrl);
+    await openInvoicePanel(a, "remind");
+    const panel = a.locator("section#remind");
+    await expect(panel).toContainText(`Subject: Reminder: invoice ${number}`);
+    await expect(panel).toContainText(
+      new RegExp(
+        `Reminder: invoice ${number} for CAD 271\\.20 is due on \\d{1,2} \\w{3} \\d{4} and has a balance of CAD 271\\.20\\.`,
+      ),
+    );
+    await expect(panel).toContainText(
+      `Please put the invoice number ${number} in the e-Transfer message or on the cheque.`,
+    );
+    await panel
+      .getByRole("checkbox", {
+        name: "Send this reminder to wrong.student@example.invalid.",
+      })
+      .check();
+    await panel.getByRole("button", { name: "Send reminder" }).click();
+    const timeline = a.locator(".invoice-timeline");
+    await expect(timeline).toContainText(
+      "Reminder emailed to wrong.student@example.invalid · Delivery unconfirmed",
+    );
+    // The invoice's own delivery is unchanged and the reminder can be retried.
+    await expect(a.locator(".invoice-delivery")).toHaveText("Sent");
+    await expect(a.locator('.invoice-actions a[href="#remind"]')).toBeVisible();
+
+    // 4. The administrator corrects the invoice email and tries again.
+    await a.goto(`${f.origin}/operator/coaching/${id}`);
+    const card = a.getByRole("region", { name: "Billing details" });
+    await card.getByText("Edit billing details").click();
+    await card
+      .getByLabel("Invoice email", { exact: true })
+      .fill("right.student@example.invalid");
+    await card.getByRole("button", { name: "Save billing details" }).click();
+    await expect(card).toContainText("right.student@example.invalid");
+    await a.goto(invoiceUrl);
+    await openInvoicePanel(a, "remind");
+    await panel
+      .getByRole("checkbox", {
+        name: "Send this reminder to right.student@example.invalid.",
+      })
+      .check();
+    await panel.getByRole("button", { name: "Send reminder" }).click();
+    await expect(timeline).toContainText(
+      "Reminder emailed to right.student@example.invalid · Sent",
+    );
+    expect(f.sent).toEqual([
+      "right.student@example.invalid",
+      "wrong.student@example.invalid",
+      "right.student@example.invalid",
+    ]);
+    expect(f.reminders.map((r) => r.subject)).toEqual([
+      `Reminder: invoice ${number}`,
+      `Reminder: invoice ${number}`,
+    ]);
+
+    // 5. REMIND-04: the next reminder waits 7 days.
+    await expect(a.locator('a[href="#remind"]')).toHaveCount(0);
+    await expect(a.locator(".reminder-next")).toContainText(
+      "A reminder was sent in the last 7 days. The next one can be sent from",
+    );
+    await expect(a.locator(".invoice-delivery")).toHaveText("Sent");
+    expect(
+      (
+        await f.pool.query(
+          "SELECT action FROM billing_change_events WHERE action LIKE 'invoice_reminder%' ORDER BY id",
+        )
+      ).rows,
+    ).toEqual([
+      { action: "invoice_reminder_unconfirmed" },
+      { action: "invoice_reminder_sent" },
+    ]);
+    expect(
+      await a.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await a.screenshot({
+      path: info.outputPath("invoice-reminder-sent.png"),
       fullPage: true,
     });
   } finally {

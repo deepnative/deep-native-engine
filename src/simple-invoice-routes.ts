@@ -41,6 +41,12 @@ import {
   invoicePdfFilename,
   type InvoicePdfAttachment,
 } from "./simple-invoice-pdf.ts";
+import {
+  nextReminderOn,
+  reminderAllowed,
+  reminderEmail,
+  type InvoiceReminder,
+} from "./invoice-reminders.ts";
 export interface InvoiceSender {
   send(
     address: string,
@@ -48,6 +54,8 @@ export interface InvoiceSender {
     link: string,
     /** #880: the same PDF as the administrator's Download PDF. */
     pdf: InvoicePdfAttachment,
+    /** #883: a payment reminder's own subject and text, in place of the invoice email's. */
+    reminder?: { subject: string; text: string },
   ): Promise<void>;
 }
 const memberPath = "/account/purchases",
@@ -232,6 +240,24 @@ function deliveryEvents(i: StoredInvoice, simulated: boolean) {
                     ? "Delivery unconfirmed"
                     : "Sending"
               }`
+        }</li>`,
+    )
+    .join("");
+}
+// #883 REMIND-01/05/08: each payment reminder attempt as a timeline line.
+const REMINDER_OUTCOME = {
+  sent: "Sent",
+  failed: "Failed, not sent",
+  unconfirmed: "Delivery unconfirmed",
+} as const;
+function reminderEvents(reminders: InvoiceReminder[], sample: boolean) {
+  return reminders
+    .map(
+      (r) =>
+        `<li>${dayLabel(r.on)} · ${
+          sample && r.outcome === "sent"
+            ? "Reminder simulated; no email sent"
+            : `Reminder emailed to ${escape(r.email)} · ${r.outcome ? REMINDER_OUTCOME[r.outcome] : "Sending"}`
         }</li>`,
     )
     .join("");
@@ -593,7 +619,7 @@ export function mountSimpleInvoiceRoutes(
         // below the bar (CSS :target). The panel What's next suggests shows
         // until another is chosen. Every panel holds its unchanged form.
         panel = (
-          id: "send" | "payment" | "refund" | "void" | "reverse",
+          id: "send" | "remind" | "payment" | "refund" | "void" | "reverse",
           title: string,
           body: string,
         ) =>
@@ -624,6 +650,34 @@ export function mountSimpleInvoiceRoutes(
                   `<form method="post" action="${adminPath}/${i.id}/email">${fields}<label class="check"><input type="checkbox" name="confirm" value="send" required><span>${i.document.sample ? "Simulate delivery only; no email will be sent." : "Send this individual invoice to its accepted billing recipient."}</span></label><button>${i.document.sample ? "Simulate invoice email" : "Send invoice email"}</button></form>`,
                 )
               : "",
+        // #883 REMIND-01/03/04/05: a sent invoice with a balance due gets a
+        // reminder by hand, at most one sent every 7 days.
+        reminders = i.reminders ?? [],
+        remindable =
+          canEmail &&
+          reminderAllowed(i) &&
+          !reminders.some((r) => r.outcome === null),
+        nextReminder = remindable
+          ? nextReminderOn(reminders, i.today ?? "")
+          : null,
+        reminderTo = i.billingEmail ?? recipientEmail,
+        reminder = reminderEmail(i.document, i.totalCents, due, i.today ?? ""),
+        remind =
+          remindable && !nextReminder
+            ? panel(
+                "remind",
+                "Send a payment reminder",
+                `<p>Emails ${escape(reminderTo)}, the student’s current invoice email, a reminder of the balance due with the invoice PDF attached. The invoice’s delivery doesn’t change. At most one reminder is sent every 7 days.</p><div class="reminder-preview"><p><strong>Subject:</strong> ${escape(reminder.subject)}</p>${reminder.text
+                  .split("\n\n")
+                  .map((t) => `<p>${escape(t)}</p>`)
+                  .join(
+                    "",
+                  )}</div><form method="post" action="${adminPath}/${i.id}/remind">${fields}<label class="check"><input type="checkbox" name="confirm" value="remind" required><span>${i.document.sample ? "Simulate the reminder only; no email will be sent." : `Send this reminder to ${escape(reminderTo)}.`}</span></label><button>Send reminder</button></form>`,
+              )
+            : "",
+        reminderNote = nextReminder
+          ? `<p class="reminder-next" role="status">A reminder was sent in the last 7 days. The next one can be sent from ${dayLabel(nextReminder)}.</p>`
+          : "",
         payment =
           live && due > 0
             ? panel(
@@ -682,16 +736,16 @@ export function mountSimpleInvoiceRoutes(
         // warning in full.
         header = `<div class="invoice-header"><h1>Invoice ${escape(shortInvoiceNumber(i.document.number))}</h1><p class="invoice-state">${badge(state)}${live && !emailOff ? ` <span class="invoice-delivery${i.delivery === "unconfirmed" ? " warning" : ""}">${i.delivery === "unconfirmed" ? "Unconfirmed" : deliveryLabel({ delivery: i.delivery, sample: i.document.sample })}</span>` : ""}</p><p class="invoice-due">${i.document.dueOn ? `Due ${dayLabel(i.document.dueOn)}` : "No due date"}</p></div>`,
         actions =
-          send || payment || more
-            ? `<div class="invoice-actions" role="group" aria-label="Invoice actions">${send ? link("send", resolvable ? "Send again or mark sent" : "Send") : ""}${payment ? link("payment", "Record payment") : ""}${more}</div>`
-            : "",
+          send || remind || payment || more
+            ? `<div class="invoice-actions" role="group" aria-label="Invoice actions">${send ? link("send", resolvable ? "Send again or mark sent" : "Send") : ""}${remind ? link("remind", "Send reminder") : ""}${payment ? link("payment", "Record payment") : ""}${more}</div>${reminderNote}`
+            : reminderNote,
         panels =
-          send || payment || more
-            ? `<div class="action-panels">${send}${payment}${refund}${reversing}${voiding}</div>`
+          send || remind || payment || more
+            ? `<div class="action-panels">${send}${remind}${payment}${refund}${reversing}${voiding}</div>`
             : "",
         whats = `<section class="whats-next" aria-labelledby="whats-next"><h2 id="whats-next">What’s next</h2><p>${escape(next.text)}</p>${next.download ? `<a class="button secondary" href="${adminPath}/${i.id}/pdf" download>Download PDF</a> ` : ""}${next.open === "send" ? `<a class="button" href="#send">${resolvable ? "Send again or mark sent" : "Send"}</a>` : next.open === "payment" ? '<a class="button" href="#payment">Record payment</a>' : ""}</section>`,
         // PAGE854-04: only what the page already loads; delivery has no date.
-        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li>${emailOff ? "" : deliveryEvents(i, simulated)}${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
+        timeline = `<section class="invoice-timeline" aria-labelledby="invoice-timeline"><h2 id="invoice-timeline">Timeline</h2><ol><li>Issued ${escape(issuedDay(i.document.issuedOn))}</li>${emailOff ? "" : deliveryEvents(i, simulated) + reminderEvents(i.reminders ?? [], Boolean(i.document.sample))}${(i.payments ?? []).map((p) => `<li>${dayLabel(p.on)} · ${eventLabel(p)} · ${cad(p.amountCents)}</li>${p.reversedOn ? `<li>${dayLabel(p.reversedOn)} · Payment reversed · ${cad(p.amountCents)} · Reason: ${escape(p.reverseReason ?? "")}</li>` : ""}`).join("")}${live ? "" : `<li>Voided: ${escape(i.voidReason!)}</li>`}</ol></section>`;
       // #877 PDFDL-01: the same invoice as a server-built PDF.
       const download = downloadPdf(`${adminPath}/${i.id}/pdf`);
       const html = simpleInvoiceDocument(
@@ -976,6 +1030,74 @@ export function mountSimpleInvoiceRoutes(
       req.params.id,
       req.body.operationId,
       sent,
+    );
+    return done.kind === "ready"
+      ? res.redirect(303, `${adminPath}/${req.params.id}`)
+      : error(res, done.kind, req.body.operationId, true);
+  });
+  // #883 REMIND-01..08: an administrator sends a payment reminder by hand.
+  app.post(`${adminPath}/:id/remind`, async (req, res) => {
+    if (!valid(req, res, ["confirm"])) return;
+    if (!store || !options.invoiceSender)
+      return error(res, "unavailable", undefined, true);
+    if (req.body.confirm !== "remind")
+      return error(res, "invalid", undefined, true);
+    // #880: the same PDF as the invoice email; one too large is refused
+    // before anything is recorded.
+    const read = await store.invoice(token(res), req.params.id, true);
+    if (read.kind !== "ready") return error(res, read.kind, undefined, true);
+    const content = await invoicePdf(
+      read.value.document,
+      read.value.payments,
+      read.value.service,
+    );
+    if (
+      base64Length(content.length) >
+      (options.invoiceEmailAttachmentLimit ?? EMAIL_ATTACHMENT_LIMIT)
+    )
+      return res
+        .status(413)
+        .send(
+          page(
+            "Reminder not sent",
+            `<h1>Reminder not sent</h1><p role="alert">This invoice’s PDF is too large to attach to an email. Nothing was sent. Download the PDF from the invoice page and send it another way.</p><p><a href="${adminPath}/${escape(req.params.id)}">Back to the invoice</a></p>`,
+          ),
+        );
+    const r = await store.claimReminder(token(res), {
+      invoiceId: req.params.id,
+      expectedRevision: Number(req.body.revision),
+      operationId: req.body.operationId,
+    });
+    if (r.kind !== "ready")
+      return error(res, r.kind, req.body.operationId, true);
+    if (!r.value.send)
+      return res.redirect(303, `${adminPath}/${req.params.id}`);
+    const invoice = r.value.invoice;
+    let outcome: "sent" | "failed" | "unconfirmed" = "sent";
+    try {
+      await options.invoiceSender.send(
+        r.value.to,
+        invoice.document,
+        `${options.origin}${memberPath}/invoices/${invoice.id}`,
+        { name: invoicePdfFilename(invoice.document.number), content },
+        reminderEmail(
+          invoice.document,
+          invoice.totalCents,
+          invoice.totalCents - invoice.paidCents,
+          r.value.today,
+        ),
+      );
+    } catch (failure) {
+      // REMIND-05: refused by the email service, or not known either way.
+      outcome = (failure as { notSent?: boolean } | null)?.notSent
+        ? "failed"
+        : "unconfirmed";
+    }
+    const done = await store.finishReminder(
+      token(res),
+      req.params.id,
+      req.body.operationId,
+      outcome,
     );
     return done.kind === "ready"
       ? res.redirect(303, `${adminPath}/${req.params.id}`)
