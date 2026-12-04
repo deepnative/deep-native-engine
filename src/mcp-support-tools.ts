@@ -48,6 +48,7 @@ export interface SupportStores {
     | "reply"
     | "note"
     | "resolve"
+    | "reviewCoverage"
   >;
   /** Present only where the browser has the assignment pages. */
   assignment?: Pick<
@@ -101,7 +102,7 @@ const live = <T extends { kind: string }>(result: T): T | { kind: "denied" } =>
     ? { kind: "denied" }
     : result;
 /** The four forms a granted request's page has a tool for. */
-const ACTIONS = ["acknowledge", "note", "reply", "resolve"];
+const ACTIONS = ["acknowledge", "note", "reply", "resolve", "coverage-review"];
 const CANT_TAKE =
   "Nothing was changed: that request can't be taken. It may be withdrawn or resolved, or its member's account may be closing.";
 
@@ -504,7 +505,7 @@ export function adminSupportReads({
   ];
 }
 
-type Action = "acknowledge" | "reply" | "note" | "resolve";
+type Action = "acknowledge" | "reply" | "note" | "resolve" | "coverage-review";
 type Acting = { scope: SupportOperatorScope; key: string; body?: string };
 /** A desk change the store refused, in words that say why. */
 function deskOutcome(result: { kind: string }): Outcome {
@@ -589,7 +590,9 @@ function act(
       const result =
         action === "reply" || action === "note"
           ? await requests[action](token, bound.scope, bound.key, bound.body!)
-          : await requests[action](token, bound.scope, bound.key);
+          : await requests[
+              action === "coverage-review" ? "reviewCoverage" : action
+            ](token, bound.scope, bound.key);
       return "receipt" in result
         ? {
             kind: "ready",
@@ -696,6 +699,15 @@ export function adminSupportWrites(
       "Resolve a support request",
       "close a granted support request as resolved, as Resolve on its page does. It can't be reopened.",
       "The request is closed as resolved. It can't be reopened, replied to or noted afterwards.",
+      true,
+    ),
+    act(
+      kit,
+      "coverage-review",
+      "admin_mark_support_request_outside_support",
+      "Mark a support request outside current support",
+      "record that a granted support request is outside current support, as Mark outside current support on its page does. This grants no entitlement, booking, price or completion promise. It can be recorded once and can't be undone.",
+      "The member will see on their receipt that this request is outside current support. It can't be undone.",
       true,
     ),
     write<SupportOperatorScope>({

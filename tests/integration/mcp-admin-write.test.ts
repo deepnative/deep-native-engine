@@ -1701,6 +1701,30 @@ it("MCPSUP-03 MCPSUP-04 an administrator's agent reads the inbox, takes a reques
         .request as { messages: { kind: string }[] }
     ).messages.map((message) => message.kind),
   ).toEqual(expect.arrayContaining(["internal-note", "reply"]));
+  // #945 MCPSUP-07/08: marked outside current support once, in two calls.
+  const before = await support.memberDetail(m.token, requestId);
+  if (before.kind !== "ready") throw Error("Member detail unread");
+  expect(before.value.coverageState).not.toBe("outside-current-support");
+  const marking = await tool(
+    key,
+    "admin_mark_support_request_outside_support",
+    scope,
+  );
+  expect(marking.structuredContent).toMatchObject({ changed: false });
+  const unmarked = await support.memberDetail(m.token, requestId);
+  if (unmarked.kind !== "ready") throw Error("Member detail unread");
+  expect(unmarked.value.coverageReviewedAt).toBeNull();
+  await tool(key, "admin_mark_support_request_outside_support", {
+    ...scope,
+    confirmationCode: marking.structuredContent!.confirmationCode,
+  });
+  const marked = await support.memberDetail(m.token, requestId);
+  if (marked.kind !== "ready") throw Error("Member detail unread");
+  expect(marked.value.coverageState).toBe("outside-current-support");
+  expect(marked.value.coverageReviewedAt).not.toBeNull();
+  expect(
+    says(await tool(key, "admin_mark_support_request_outside_support", scope)),
+  ).toContain("isn't offered");
   await twice(key, "admin_resolve_support_request", scope);
   const resolved = await support.memberDetail(m.token, requestId);
   if (resolved.kind !== "ready") throw Error("Member detail unread");
@@ -1714,11 +1738,12 @@ it("MCPSUP-03 MCPSUP-04 an administrator's agent reads the inbox, takes a reques
       })
     ).isError,
   ).toBe(true);
-  expect((await listed(credential)).slice(-5)).toEqual([
+  expect((await listed(credential)).slice(-6)).toEqual([
     "admin_take_support_request:changed",
     "admin_add_support_note:changed",
     "admin_acknowledge_support_request:changed",
     "admin_reply_to_support_request:changed",
+    "admin_mark_support_request_outside_support:changed",
     "admin_resolve_support_request:changed",
   ]);
 });
