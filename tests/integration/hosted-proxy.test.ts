@@ -331,6 +331,88 @@ it("HOSTED-10 allows owned read navigation without Origin but rejects a foreign 
   ).toBe(403);
 });
 
+// #959 (owner, 7 December 2026): an agent is not a browser and names no
+// origin. /mcp reads no cookie and is opened only by a key, so exactly a POST
+// to exactly /mcp may reach the app without one.
+it.each([canonical, legacy])(
+  "MCPPROXY-01 forwards an agent's POST to /mcp at %s without an origin",
+  async (host) => {
+    const response = await proxyRequest(address, {
+      method: "POST",
+      path: "/mcp",
+      headers: {
+        Host: host,
+        Authorization: "Bearer invented-key",
+        "X-Forwarded-Host": "attacker.example",
+        "X-Forwarded-Proto": "http",
+      },
+      body: "invented-call",
+    });
+    expect(response.status).toBe(200);
+    // The canonical host, no origin made up for it, no forwarded host.
+    expect(await response.text()).toBe(`${canonical}||||`);
+  },
+);
+it("MCPPROXY-01 still forwards a POST to /mcp that names the site's own origin", async () => {
+  const response = await proxyRequest(address + "/mcp", {
+    method: "POST",
+    headers: { Host: legacy, Origin: `https://${legacy}` },
+    body: "invented-call",
+  });
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe(`${canonical}|https://${canonical}|||`);
+});
+it.each([
+  ["attacker.example", ""],
+  [canonical, "https://attacker.example"],
+  [canonical, `https://${legacy}`],
+  [legacy, "null"],
+  [`${canonical}:8080`, ""],
+])(
+  "MCPPROXY-02 refuses a POST to /mcp for an unowned host or a foreign origin %s %j",
+  async (host, origin) => {
+    const response = await proxyRequest(address + "/mcp", {
+      method: "POST",
+      headers: { Host: host, ...(origin ? { Origin: origin } : {}) },
+      body: "invented-call",
+    });
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain("invented-call");
+  },
+);
+// The request target is sent exactly as written here: a URL would have
+// "/account/../mcp" and a bare "?" resolved to /mcp before it left.
+it.each([
+  ["POST", "/mcp/"],
+  ["POST", "/MCP"],
+  ["POST", "/mcp?x=1"],
+  ["POST", "/mcp?"],
+  ["POST", "/account/../mcp"],
+  ["POST", "/./mcp"],
+  ["POST", "//mcp"],
+  ["POST", "/%6Dcp"],
+  ["POST", "/mcp%2F"],
+  ["POST", "/mcp/../account"],
+  ["POST", "/mcp/anything"],
+  ["POST", "/mcpx"],
+  ["POST", "/account"],
+  ["POST", "/"],
+  ["PUT", "/mcp"],
+  ["PATCH", "/mcp"],
+  ["DELETE", "/mcp"],
+])(
+  "MCPPROXY-03 still refuses %s %s without an origin",
+  async (method, path) => {
+    const response = await proxyRequest(address, {
+      method,
+      path,
+      headers: { Host: canonical },
+      body: "invented-form",
+    });
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain("invented-form");
+  },
+);
 it("HOSTED-13 enters and leaves verified maintenance in place without restarting or losing the original browser credential", async () => {
   const original = join(directory, "original.conf");
   const maintenance = join(directory, "maintenance.conf");

@@ -12,7 +12,7 @@ It is off unless the site is started with `DNE_MCP=enabled`. Every Azure release
 4. In your agent's MCP settings, add a remote (HTTP) server:
    - Address: the site's address followed by `/mcp`
    - Header: `Authorization: Bearer <your key>`
-   - On the hosted site, a second header: `Origin: https://engine.deepnative.io`. The site's public proxy refuses any request that changes or posts something without naming the site as its origin, and every MCP request is a POST. Without it the agent gets a 403 page before the site sees the key (checked on 4 Dec 2026, [#954](https://github.com/deepnative/deep-native-engine/issues/954)). A site run without that proxy needs only the first header.
+   - Nothing else. The hosted site's public proxy asks every other write to name the site as its origin, and lets exactly a POST to `/mcp` through without one ([#959](https://github.com/deepnative/deep-native-engine/issues/959)): the site reads no cookie there, only the key. Until the release with #959 is out, the hosted site also needs the header `Origin: https://engine.deepnative.io`.
 
 You can have five working keys. The page keeps your 15 most recently ended keys for reference; older ones are removed. The page lists each key with when it was created, when it ends and when it was last used, and a **Revoke** button.
 

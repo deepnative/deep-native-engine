@@ -92,6 +92,15 @@ it("MCP-02 MCP-03 the endpoint answers a key, and nothing else: no cookie, no ot
     expect(cookieOnly.status).toBe(401);
     expect(cookieOnly.headers["www-authenticate"]).toBe("Bearer");
     expect(keys.open).toHaveBeenLastCalledWith(undefined);
+    // #959 MCPPROXY-04: nor does a cookie open anything when no origin is
+    // named, as the hosted proxy now lets such a request through.
+    const noOrigin = await request(s)
+      .post("/mcp")
+      .set("Host", host)
+      .set("Cookie", `${COOKIE}=${"a".repeat(64)}`)
+      .send(call("tools/list"));
+    expect(noOrigin.status).toBe(401);
+    expect(keys.open).toHaveBeenLastCalledWith(undefined);
     expect(members.session).not.toHaveBeenCalled();
 
     const otherSite = await request(s)
