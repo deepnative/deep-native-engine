@@ -12,6 +12,8 @@ export interface OwnedProxyResponse {
 }
 export interface OwnedProxyOptions {
   method?: string;
+  /** The request target exactly as sent, in place of the URL's own path. */
+  path?: string;
   headers?: Record<string, string>;
   body?: string;
 }

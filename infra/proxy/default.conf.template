@@ -8,9 +8,14 @@ map "$http_host|$http_origin" $dne_owned_pair {
   "${PUBLIC_HOST}|https://${PUBLIC_HOST}" 1;
   "${LEGACY_HOST}|https://${LEGACY_HOST}" 1;
 }
-map "$request_method|$http_origin" $dne_missing_write_origin {
+# A write must name its origin, so another site can't use a visitor's cookie.
+# The one exception (#959): a POST to exactly /mcp, as the client wrote it.
+# The application reads no cookie there; only an agent key opens it. Patterns
+# are tried in order and, unlike plain values, match case exactly.
+map "$request_method|$http_origin|$request_uri" $dne_missing_write_origin {
   default 0;
-  ~^(POST|PUT|PATCH|DELETE)\|$ 1;
+  ~^POST\|\|/mcp$ 0;
+  ~^(POST|PUT|PATCH|DELETE)\|\| 1;
 }
 map $http_origin $dne_origin {
   "" "";
