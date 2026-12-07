@@ -110,7 +110,8 @@ it("MCP-02 MCP-03 the endpoint answers a key, and nothing else: no cookie, no ot
       .set("Origin", "https://elsewhere.example")
       .send(call("tools/list"));
     expect(otherSite.status).toBe(403);
-    expect(keys.open).toHaveBeenCalledTimes(2);
+    // The key, and the two cookie-only requests: never the other site's.
+    expect(keys.open).toHaveBeenCalledTimes(3);
 
     const whoami = await request(s)
       .post("/mcp")
