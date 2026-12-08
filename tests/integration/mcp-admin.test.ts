@@ -2,12 +2,15 @@ import { randomBytes, randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { accountRoleAdmin } from "../../src/account-role-admin.ts";
+import { administratorDiagnostics } from "../../src/administrator-diagnostics.ts";
 import { administratorEntry } from "../../src/administrator-entry.ts";
+import { agreementOutcomesStore } from "../../src/agreement-outcomes.ts";
 import { agentKeyStore } from "../../src/agent-keys.ts";
 import { app } from "../../src/app.ts";
 import { billingProfileStore } from "../../src/billing-profile.ts";
 import { coachingAgreedChangesStore } from "../../src/coaching-agreed-changes.ts";
 import { coachingTermsStore } from "../../src/coaching-terms.ts";
+import { invoiceReconciliationStore } from "../../src/invoice-reconciliation.ts";
 import { ADMIN_TOOL_NAMES } from "../../src/mcp-admin-tools.ts";
 import { MCP_TOOL_NAMES } from "../../src/mcp-tools.ts";
 import { cookieHash } from "../../src/member-sessions.ts";
@@ -16,12 +19,14 @@ import {
   signOutMember,
 } from "../../src/member-email-access.ts";
 import { memberExportStore } from "../../src/member-export.ts";
+import { metricsStore } from "../../src/metrics.ts";
 import { programEnrollmentStore } from "../../src/program-enrollments.ts";
 import { COOKIE, csrf } from "../../src/session.ts";
 import {
   simpleInvoiceStore,
   type InvoiceResult,
 } from "../../src/simple-invoice-store.ts";
+import { staffCapacityStore } from "../../src/staff-capacity.ts";
 import { STAFF_COOKIE } from "../../src/staff-entry-selection.ts";
 import { hash, migrate, store } from "../../src/store.ts";
 import { openStartedPeriods } from "../support/billing-periods.ts";
@@ -42,6 +47,11 @@ const pool = testPool(),
   }),
   entry = administratorEntry(pool),
   keys = agentKeyStore(pool, Buffer.alloc(32, 5)),
+  reconciliation = invoiceReconciliationStore(pool),
+  agreements = agreementOutcomesStore(pool),
+  capacity = staffCapacityStore(pool),
+  metrics = metricsStore(pool),
+  diagnostics = administratorDiagnostics(pool),
   secret = "mcp-admin-integration-test",
   origin = "http://127.0.0.1:3000",
   host = "127.0.0.1:3000",
@@ -59,6 +69,11 @@ const pool = testPool(),
     roleAdmin: accountRoleAdmin(pool),
     localStaffEntry: true,
     agentKeys: keys,
+    invoiceReconciliation: reconciliation,
+    agreementOutcomes: agreements,
+    staffCapacity: capacity,
+    metrics,
+    administratorDiagnostics: diagnostics,
   });
 let week: string;
 const ready = <T>(result: InvoiceResult<T>): T => {
@@ -683,4 +698,145 @@ it("MCPEND-01 MCPEND-02 an agent ends its own key's administrator tools: the oth
   ).toBe("ended");
   // Still the owner's student key.
   expect(await names(first.key)).toContain("whoami");
+});
+
+it("MCPREP-01 MCPREP-02 MCPREP-03 MCPREP-04 MCPREP-05 an allowed key reads the reports' own snapshots, its metrics read and email lookups are recorded for that administrator, and none of it outlives the allowance", async () => {
+  const owner = await administrator("Invented Owner Rae");
+  const credential = await enter(owner.token);
+  await invoicedStudent(credential, "Invented Reported Student");
+  const { key, id } = await createKey(owner.token);
+  const REPORTS = ADMIN_TOOL_NAMES.slice(-8, -1);
+  expect(REPORTS[0]).toBe("admin_get_invoice_reconciliation");
+  expect((await names(key)).filter((n) => REPORTS.includes(n))).toEqual([]);
+  expect(
+    (
+      await form(
+        `/account/agent-keys/${id}/administrator`,
+        owner.token,
+        credential,
+      )
+    ).status,
+  ).toBe(303);
+  expect((await names(key)).filter((n) => REPORTS.includes(n))).toEqual(
+    REPORTS,
+  );
+  const read = async (name: string, args: Record<string, unknown> = {}) => {
+    const { result } = await tool(key, name, args);
+    expect(result!.isError, `${name}: ${result!.content[0]!.text}`).toBe(
+      undefined,
+    );
+    return result!.structuredContent as ReturnType<typeof JSON.parse>;
+  };
+  const same = (value: unknown) => JSON.parse(JSON.stringify(value));
+  const value = <T>(result: { kind: string; value?: T }) => {
+    expect(result.kind).toBe("ready");
+    return result.value!;
+  };
+
+  // MCPREP-01: the same totals the store gives the page for this session.
+  const cash = await read("admin_get_invoice_reconciliation"),
+    cashPage = value(await reconciliation.snapshot(credential));
+  expect(cash.groups).toEqual(same(cashPage.groups));
+  expect(cash.manualRecords).toEqual(cashPage.manual);
+  expect(cash.flaggedTotal).toBe(cashPage.flaggedTotal);
+  const sample = cash.groups.find(
+    (g: { group: string }) => g.group === "sample",
+  );
+  expect(sample.invoices).toBeGreaterThanOrEqual(1);
+  // No one is named, and no email or student reference is in the answer.
+  expect(JSON.stringify(cash)).not.toMatch(/Invented|@|ownerId/);
+  const outcomes = await read("admin_get_course_agreements"),
+    outcomesPage = value(await agreements.snapshot(credential));
+  expect(outcomes.real).toEqual(same(outcomesPage.real));
+  expect(outcomes.test).toEqual(same(outcomesPage.test));
+
+  // MCPREP-02: one snapshot behind both capacity tools, as behind both pages.
+  const staffed = await read("admin_get_staff_capacity"),
+    cost = await read("admin_get_delivery_cost"),
+    capacityPage = value(await capacity.snapshot(credential));
+  expect(staffed.groups).toEqual(same(capacityPage.groups));
+  expect(staffed.reviewTime).toEqual(capacityPage.reviewTime);
+  expect(staffed.supportTime).toEqual(capacityPage.supportTime);
+  expect(staffed.aiUsage).toBeUndefined();
+  expect(cost.aiUse).toEqual(capacityPage.aiUsage);
+  expect(cost.staffTime.staffMinutes).toBe(
+    capacityPage.reviewTime.reviewMinutes +
+      capacityPage.reviewTime.preparationMinutes +
+      capacityPage.supportTime.supportMinutes +
+      capacityPage.supportTime.preparationMinutes,
+  );
+
+  // MCPREP-03: one export recorded for this administrator's session.
+  const staffId = (
+    await pool.query<{ id: string }>(
+      "SELECT id FROM principals WHERE token_hash=$1 AND kind='staff'",
+      [hash(credential)],
+    )
+  ).rows[0]!.id;
+  const exported = async () =>
+    (
+      await pool.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM staff_export_events WHERE actor_id=$1 AND action='metrics_json'",
+        [staffId],
+      )
+    ).rows[0]!.n;
+  expect(await exported()).toBe(0);
+  const figures = await read("admin_get_metrics");
+  expect(figures.scope).toBe("synthetic-local-preview");
+  expect(figures.definitions).toEqual(
+    (await metrics.snapshot(credential))!.definitions,
+  );
+  expect(await exported()).toBe(1);
+
+  // MCPREP-04: the site counts, and each lookup recorded without the address.
+  const lookups = async () =>
+    (
+      await pool.query<{ email_hash: string }>(
+        "SELECT email_hash FROM administrator_email_lookups WHERE staff_id=$1 ORDER BY 1",
+        [staffId],
+      )
+    ).rows.map((row) => row.email_hash);
+  const site = await read("admin_get_diagnostics");
+  expect(site).toMatchObject(same(value(await diagnostics.site(credential))));
+  expect(await lookups()).toEqual([]);
+  const nobody = `nobody-${randomBytes(6).toString("hex")}@example.invalid`;
+  expect(await read("admin_look_up_email", { email: nobody })).toMatchObject({
+    address: nobody,
+    verified: null,
+    unverified: null,
+    links: [],
+    noAccountNotices: [],
+  });
+  expect(await lookups()).toHaveLength(1);
+  expect((await lookups())[0]).not.toContain("nobody");
+  const invalid = await tool(key, "admin_look_up_email", {
+    email: "not an address",
+  });
+  expect(invalid.result!.isError).toBe(true);
+  expect(invalid.result!.content[0]!.text).toContain("isn't valid");
+  expect(
+    (await read("admin_get_diagnostics")).day.lookups,
+  ).toBeGreaterThanOrEqual(1);
+
+  // MCPREP-05: the agent ends its own allowance; nothing more is read or
+  // recorded, and the browser's own administration is untouched.
+  const before = await lookups();
+  expect(
+    (await tool(key, "admin_end_administrator_tools")).result!
+      .structuredContent,
+  ).toEqual({ ended: true });
+  for (const name of REPORTS)
+    expect(
+      (
+        await tool(
+          key,
+          name,
+          name === "admin_look_up_email" ? { email: nobody } : {},
+        )
+      ).error?.code,
+      name,
+    ).toBe(-32602);
+  expect(await lookups()).toEqual(before);
+  expect(await exported()).toBe(1);
+  expect((await reconciliation.snapshot(credential)).kind).toBe("ready");
 });
