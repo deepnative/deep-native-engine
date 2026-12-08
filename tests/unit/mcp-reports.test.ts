@@ -373,6 +373,22 @@ it("MCPREP-05 the report tools need an allowance, say so once it has ended, aren
   expect(body(await live.call("admin_get_metrics")).scope).toBe(
     "synthetic-local-preview",
   );
+  // The pages take no query; none of these tools takes an argument.
+  const strict = setup();
+  for (const name of REPORTS.filter((n) => n !== "admin_look_up_email"))
+    expect(text(await strict.call(name, { month: "2026-12" })), name).toContain(
+      "isn't valid",
+    );
+  expect(strict.fakes.metrics.snapshot).not.toHaveBeenCalled();
+  // An address someone signed up with and never verified.
+  strict.fakes.diagnostics.email.mockResolvedValueOnce({
+    kind: "ready",
+    value: { ...found, verified: null, unverified: found.verified },
+  } as never);
+  expect(body(await strict.call("admin_look_up_email", lookup))).toMatchObject({
+    verified: null,
+    unverified: { studentReference: accountId, name: "Invented Student" },
+  });
   // A site without these stores.
   const bare = setup({});
   for (const name of REPORTS)
