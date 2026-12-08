@@ -168,7 +168,7 @@ it("MCPWRITE-01 a key that can't make changes has the read tools only, and a wri
   expect(fakes.invoices.saveCoaching).not.toHaveBeenCalled();
 });
 
-it("MCPWRITE-02 a key that can make changes lists seventy-one write tools after the read tools, none marked read-only", () => {
+it("MCPWRITE-02 a key that can make changes lists eighty-three write tools after the read tools, none marked read-only", () => {
   const { server } = setup();
   expect(WRITE_TOOL_NAMES).toEqual([
     "save_billing_details",
@@ -242,6 +242,18 @@ it("MCPWRITE-02 a key that can make changes lists seventy-one write tools after 
     "delete_career_draft",
     "save_starter_exercise",
     "withdraw_starter_exercise",
+    "save_evidence_text",
+    "revise_evidence",
+    "send_evidence_for_review",
+    "stop_evidence_review_access",
+    "delete_evidence",
+    "permit_ai_simulation",
+    "withdraw_ai_simulation_permission",
+    "queue_ai_simulation",
+    "queue_metered_ai_simulation",
+    "run_ai_simulation",
+    "copy_provided_example",
+    "copy_assignment_submission",
   ]);
   expect(server.tools.map((tool) => tool.name)).toEqual([
     ...MCP_TOOL_NAMES,
@@ -304,6 +316,16 @@ it("MCPWRITE-02 a key that can make changes lists seventy-one write tools after 
     "delete_career_record",
     "delete_career_draft",
     "withdraw_starter_exercise",
+    "save_evidence_text",
+    "revise_evidence",
+    "send_evidence_for_review",
+    "stop_evidence_review_access",
+    "delete_evidence",
+    "permit_ai_simulation",
+    "withdraw_ai_simulation_permission",
+    "queue_metered_ai_simulation",
+    "copy_provided_example",
+    "copy_assignment_submission",
   ]);
   for (const tool of twoStep) expect(tool.description).toContain("two calls");
 });
@@ -1298,7 +1320,7 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
     },
   );
   const listed = server.tools.map((tool) => tool.name);
-  expect(listed.slice(0, 123)).toEqual([
+  expect(listed.slice(0, 135)).toEqual([
     ...MCP_TOOL_NAMES,
     ...WRITE_TOOL_NAMES,
   ]);
@@ -1309,7 +1331,7 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
       .filter((tool) => !tool.annotations.readOnlyHint)
       .map((tool) => tool.name),
   ).toEqual([...WRITE_TOOL_NAMES, "admin_end_administrator_tools"]);
-  expect(listed.slice(123).every((name) => name.startsWith("admin_"))).toBe(
+  expect(listed.slice(135).every((name) => name.startsWith("admin_"))).toBe(
     true,
   );
   // A write goes to the stores as the member, never as the administrator.

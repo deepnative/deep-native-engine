@@ -392,7 +392,8 @@ const invalid = async (name: string, ...each: Args[]) => {
 
 it("AC2 AC3 lists the thirty-four learning changes last, and marks which take two calls", () => {
   expect(tools.map((item) => item.name)).toEqual(NAMES);
-  expect(WRITE_TOOL_NAMES.slice(-NAMES.length)).toEqual(NAMES);
+  const first = WRITE_TOOL_NAMES.indexOf(NAMES[0]!);
+  expect(WRITE_TOOL_NAMES.slice(first, first + NAMES.length)).toEqual(NAMES);
   expect(tools.filter((item) => item.twoStep).map((item) => item.name)).toEqual(
     TWO_STEP,
   );

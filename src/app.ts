@@ -614,6 +614,17 @@ export function app(
   const adapters = options.adapters ?? adapterReadiness({}, mode);
   const authorization = options.authorization ?? disabledAuthorizationStore();
   const evidence = options.evidence ?? disabledEvidenceStore();
+  // #971: an agent copies a provided example only where the page offers it.
+  const agentPreparedSamples =
+    options.preparedSamples &&
+    preparedSamplesEnabled({
+      enabled: options.preparedReviewSamples,
+      mode: options.mode,
+      origin: options.origin,
+      hostedOrigin: options.hostedOrigin,
+    })
+      ? options.preparedSamples
+      : undefined;
   const localAiConsent =
     options.localAiConsent ?? disabledLocalAiConsentStore();
   const localAiControl: LocalAiControlStore = options.localAiControl ?? {
@@ -776,6 +787,17 @@ export function app(
             proposals: options.proposals,
             publications: options.publications,
             workflowFeedback: options.workflowFeedback,
+          },
+          // #971: Private evidence, with the copies only where switched on.
+          privateEvidence: {
+            evidence,
+            uploadAdmission: options.uploadAdmission,
+            simulations: localAiConsent,
+            preparedSamples: agentPreparedSamples,
+            assignmentEvidence:
+              options.assignmentHandoff === true
+                ? options.assignmentEvidence
+                : undefined,
           },
           // #969: the older learning pages' stores, for a changing key.
           learning: {
