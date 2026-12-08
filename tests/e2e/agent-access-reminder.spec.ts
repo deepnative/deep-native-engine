@@ -157,7 +157,7 @@ test("[L376] MCPREM-01 MCPREM-02 MCPREM-03 an administrator's agent sends a paym
       page.getByText("This key can also make administrator changes."),
     ).toBeVisible();
     const names = await toolNames(key);
-    expect(names).toHaveLength(51);
+    expect(names).toHaveLength(58);
     expect(names.at(-1)).toBe("admin_send_invoice_reminder");
 
     // The student requests an invoice for two hours; the administrator

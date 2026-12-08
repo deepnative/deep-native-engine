@@ -234,7 +234,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         name: /^Allow administrator tools for Invented laptop until/,
       })
       .click();
-    expect(await toolNames(key)).toHaveLength(16);
+    expect(await toolNames(key)).toHaveLength(23);
 
     // #949 MCPEND-01: the agent ends its own administrator tools. The
     // browser's administration stays open and offers to allow the key again.
@@ -261,7 +261,7 @@ test("[L364] MCPADM-01..04 MCPADM-06 an administrator allows their agent key fro
         name: /^Allow administrator tools for Invented laptop until/,
       })
       .click();
-    expect(await toolNames(key)).toHaveLength(16);
+    expect(await toolNames(key)).toHaveLength(23);
     await page.goto(`${origin}/admin`);
     await page.getByRole("button", { name: "End administration" }).click();
     await expect(page).toHaveURL(`${origin}/admin`);

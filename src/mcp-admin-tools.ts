@@ -24,6 +24,7 @@ import {
   memberRecordReads,
   type MemberRecordStores,
 } from "./mcp-records-tools.ts";
+import { adminReportReads, type ReportStores } from "./mcp-report-tools.ts";
 import { adminSupportReads, type SupportStores } from "./mcp-support-tools.ts";
 import { nextReminderOn, reminderAllowed } from "./invoice-reminders.ts";
 import { invoicePdf, invoicePdfFilename } from "./simple-invoice-pdf.ts";
@@ -41,7 +42,7 @@ import type {
  * allow or extend the allowance. #949 (owner, 4 December 2026): a key can
  * end its own allowance, which only narrows what it can do.
  */
-export interface AdminMcpStores extends MemberRecordStores {
+export interface AdminMcpStores extends MemberRecordStores, ReportStores {
   administration?: Pick<AdministratorEntry, "console">;
   invoices?: Pick<
     SimpleInvoiceStore,
@@ -520,6 +521,10 @@ const TOOLS: AdminTool[] = [
   ...adminSupportReads({ data, exactly, refused, READ_ONLY }),
   // #950: a member's records, where that member allowed the download.
   ...memberRecordReads({ data, exactly, refused, READ_ONLY }),
+  // #961: the reports and diagnostics under Staff tools.
+  ...adminReportReads({ data, exactly, refused, READ_ONLY }, () =>
+    refusal("denied"),
+  ),
   // #949: the one administrator tool that is not a read. It is here, not
   // among the write tools, because a read-only allowance has it too.
   {

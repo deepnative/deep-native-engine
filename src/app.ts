@@ -771,6 +771,17 @@ export function app(
           roles: options.roleAdmin,
           // #950: the operator's download of records a member allowed.
           memberRecords: options.memberRecordAccess,
+          // #961: the reports and diagnostics under Staff tools.
+          reports: {
+            live: mode === "live",
+            reconciliation: options.invoiceReconciliation,
+            agreements: options.agreementOutcomes,
+            capacity: options.staffCapacity,
+            metrics: options.metrics,
+            diagnostics: options.localStaffEntry
+              ? options.administratorDiagnostics
+              : undefined,
+          },
         },
       },
     });

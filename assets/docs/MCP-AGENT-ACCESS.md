@@ -117,8 +117,17 @@ An agent using an allowed key can read every student's records, and what it read
 | `admin_get_support_request`            | One granted request with the member's text, replies and internal notes. Recorded as a read, as opening its page is                                        |
 | `admin_get_support_assignment_history` | Every grant made for one request                                                                                                                          |
 | `admin_download_member_records`        | Download a student's records: one page of one kind of record, only while that student allows operators to download it. The student sees each download     |
+| `admin_get_invoice_reconciliation`     | Invoice reconciliation: invoices against recorded payments and refunds, sample invoices apart, and the flagged invoices                                   |
+| `admin_get_course_agreements`          | Course agreement outcomes: offered, accepted, withdrawn and cancelled, real and test apart                                                                |
+| `admin_get_staff_capacity`             | Staff capacity: declared capacity against open slots and review time, with support time beside them, in minutes                                           |
+| `admin_get_delivery_cost`              | Delivery cost: staff minutes on completed work and estimated AI use in simulated points. No money                                                         |
+| `admin_get_metrics`                    | Metrics → View aggregate JSON: the aggregate learning figures with their definitions. Recorded as an export each time                                     |
+| `admin_get_diagnostics`                | Diagnostics → Site: counts of accounts, emails, passwords and the last 24 hours of email links                                                            |
+| `admin_look_up_email`                  | Diagnostics → Look up an email: whether one address has an account and what was emailed to it. Each lookup is recorded                                    |
 
 These are listed only while the key is allowed. Otherwise their names are unknown tools. They never change a record.
+
+**Reports.** The seven report and diagnostics tools return the figures their pages show, each with that page's own caution: they are test and sample figures, not live ones, and nobody is named except by `admin_look_up_email`, which names the account one address belongs to as the page does. In live mode they say they aren't set up, as the pages show nothing there; metrics has no such rule, as its page has none. Reading metrics adds a line to the export log and each lookup adds one to the lookup log, under the administrator who allowed the key.
 
 One more tool is listed with them: `admin_end_administrator_tools`. It does what **End administrator tools** for the key on Agent access does, in one call: only an administrator can allow the key again, from the browser, and the administrator's own browser session stays open.
 
