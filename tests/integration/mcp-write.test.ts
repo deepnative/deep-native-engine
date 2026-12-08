@@ -190,6 +190,7 @@ beforeAll(async () => {
   await migrate(pool);
   // The foundation import must start fresh whichever lane file ran before.
   await pool.query("TRUNCATE principals,cohorts,content_versions CASCADE");
+  await unopenedTerm();
   await seedDraftPack(pool);
   await openStartedPeriods(pool);
   admin = await staff("platform_admin");
@@ -213,9 +214,11 @@ beforeAll(async () => {
     )
   ).rows[0]!);
 }, 60_000);
-afterAll(async () => {
-  // The term only moves forward, and this file opens it. Put it back for the
-  // next file in the lane, which expects a term that isn't open yet.
+/**
+ * The term only moves forward, and this file opens it. Another file in the
+ * same lane does too, in either order, so put it back before and after.
+ */
+async function unopenedTerm() {
   await pool.query(
     "ALTER TABLE local_program_terms DISABLE TRIGGER local_program_term_guard",
   );
@@ -225,6 +228,9 @@ afterAll(async () => {
   await pool.query(
     "ALTER TABLE local_program_terms ENABLE TRIGGER local_program_term_guard",
   );
+}
+afterAll(async () => {
+  await unopenedTerm();
   await pool.end();
 });
 
