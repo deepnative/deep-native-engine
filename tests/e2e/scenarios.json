@@ -3306,6 +3306,15 @@
       "expected": "Before sharing is enabled the agent gets no discussion and the page is refused; afterwards it gets the question, the reply and the peer's pseudonym as the thread page shows them and never the peer's name; the event, the registration, the draft, the workflow and the note match their pages; the peer's key gets none of the student's notes, drafts or registration; no sideways scroll",
       "issues": [915, 962],
       "critical": false
+    },
+    {
+      "id": "L379",
+      "actor": "Student whose AI agent makes community changes, and that agent",
+      "preconditions": "A dedicated synthetic PostgreSQL database created and dropped by the journey, one invented member created through the ordinary start form, port0 server with DNE_MCP, circle discussion, event registration and member contributions enabled, 375px wide; the agent is a separate client with no cookie; desktop/mobile Chromium",
+      "steps": "#964 MCPCOMW-01/02/04/05/06/07: the student creates one key without changes and one with; the read-only key lists and calls no change tool; the agent joins a circle, is refused a post before the sharing choice, enables sharing in two calls and posts a question in two calls; it registers for the practice event in two calls and withdraws; it saves a contribution draft, corrects it, is refused a stale correction and an unaccepted share, and submits in two calls; it saves a private workflow note and withdraws it in two calls; the student opens each page and Agent access",
+      "expected": "The Circles page shows the student joined; the discussion page is refused before the choice and afterwards shows the question only after the second call and never the student's name; the registration, the corrected and submitted contribution with rights confirmed, and the note appear on their pages and the note then disappears; Agent access lists each change with the key's name and the stale correction as refused; no sideways scroll",
+      "issues": [915, 964],
+      "critical": false
     }
   ],
   "fullMvp": [

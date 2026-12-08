@@ -102,9 +102,7 @@ test("[L373] MCPACCT-01 MCPACCT-02 MCPACCT-03 MCPACCT-04 a student's agent reads
     // that only reads sees sharing and has no tool that changes it.
     await page.goto(`${origin}/account/agent-keys`);
     await expect(
-      page.getByText(
-        /update your profile, and allow or stop operator downloads/,
-      ),
+      page.getByText(/update your profile, allow or stop operator downloads/),
     ).toBeVisible();
     const reader = await createKey("Invented reader", false);
     const reading = await toolNames(reader);

@@ -76,25 +76,45 @@ Every tool above is marked read-only, takes no student reference and refuses arg
 
 A key made with **This key can also make changes** ticked also has these tools. Each one does what the named form does, for you only, and is refused where the form would be refused. For any other key these names are unknown tools.
 
-| Tool                       | The form it stands in for                                       | Calls |
-| -------------------------- | --------------------------------------------------------------- | ----- |
-| `save_billing_details`     | My account → Billing details                                    | 1     |
-| `save_coaching_hours`      | Coaching hours → Save draft                                     | 1     |
-| `request_invoice`          | Coaching hours → Request invoice                                | 2     |
-| `recall_invoice_request`   | Coaching hours → Recall request                                 | 1     |
-| `accept_course_proposal`   | Invoices → accept a course proposal                             | 2     |
-| `cancel_future_billing`    | Invoices → Cancel future billing                                | 2     |
-| `enrol_in_course`          | Courses → enrol                                                 | 2     |
-| `withdraw_from_course`     | My courses → Withdraw                                           | 2     |
-| `send_support_request`     | Support → new request                                           | 2     |
-| `withdraw_support_request` | Support → Withdraw, which removes the request's text            | 2     |
-| `create_notebook`          | Learning → start the notebook for a course route                | 1     |
-| `save_notebook`            | Learning → the notebook's own save                              | 1     |
-| `record_feedback_decision` | Learning → Add decision to my notebook                          | 1     |
-| `delete_notebook`          | Saved notebook → Remove this notebook, which erases its writing | 2     |
-| `update_profile`           | My account → profile form                                       | 1     |
-| `allow_record_downloads`   | Allow or stop operator downloads → Allow for 7 days             | 2     |
-| `stop_record_downloads`    | Allow or stop operator downloads → Stop                         | 1     |
+| Tool                          | The form it stands in for                                       | Calls |
+| ----------------------------- | --------------------------------------------------------------- | ----- |
+| `save_billing_details`        | My account → Billing details                                    | 1     |
+| `save_coaching_hours`         | Coaching hours → Save draft                                     | 1     |
+| `request_invoice`             | Coaching hours → Request invoice                                | 2     |
+| `recall_invoice_request`      | Coaching hours → Recall request                                 | 1     |
+| `accept_course_proposal`      | Invoices → accept a course proposal                             | 2     |
+| `cancel_future_billing`       | Invoices → Cancel future billing                                | 2     |
+| `enrol_in_course`             | Courses → enrol                                                 | 2     |
+| `withdraw_from_course`        | My courses → Withdraw                                           | 2     |
+| `send_support_request`        | Support → new request                                           | 2     |
+| `withdraw_support_request`    | Support → Withdraw, which removes the request's text            | 2     |
+| `create_notebook`             | Learning → start the notebook for a course route                | 1     |
+| `save_notebook`               | Learning → the notebook's own save                              | 1     |
+| `record_feedback_decision`    | Learning → Add decision to my notebook                          | 1     |
+| `delete_notebook`             | Saved notebook → Remove this notebook, which erases its writing | 2     |
+| `update_profile`              | My account → profile form                                       | 1     |
+| `allow_record_downloads`      | Allow or stop operator downloads → Allow for 7 days             | 2     |
+| `stop_record_downloads`       | Allow or stop operator downloads → Stop                         | 1     |
+| `join_circle`                 | Circles → Join                                                  | 1     |
+| `leave_circle`                | Circles → Leave, which takes your posts out of peers' views     | 2     |
+| `enable_circle_sharing`       | Choose circle sharing → Enable                                  | 2     |
+| `withdraw_circle_sharing`     | Choose circle sharing → Withdraw sharing permission             | 2     |
+| `post_circle_question`        | Circle discussion → Share question                              | 2     |
+| `post_circle_reply`           | Circle discussion → Share reply                                 | 2     |
+| `withdraw_circle_post`        | Your circle contributions → Withdraw, which erases the text     | 2     |
+| `report_circle_post`          | Circle discussion → Report this contribution                    | 1     |
+| `request_circle_post_review`  | Request reconsideration of a hidden post                        | 2     |
+| `withdraw_circle_post_review` | Reconsideration request → Withdraw                              | 2     |
+| `register_for_event`          | Event → practice registration                                   | 2     |
+| `withdraw_event_registration` | Registration → Withdraw                                         | 2     |
+| `save_contribution_draft`     | Contribute → Save private draft                                 | 1     |
+| `edit_contribution_draft`     | Contribute → Save corrections                                   | 1     |
+| `submit_contribution`         | Contribute → Submit to private moderation                       | 2     |
+| `withdraw_contribution`       | Contribute → Withdraw and redact, which erases the text         | 2     |
+| `share_contribution`          | Contribution sharing → Share this accepted revision             | 2     |
+| `unshare_contribution`        | Contribution sharing → Withdraw display permission              | 2     |
+| `save_workflow_note`          | Workflow → Save private feedback                                | 1     |
+| `withdraw_workflow_note`      | Workflow → Withdraw feedback, which erases the note             | 2     |
 
 **Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course; or the support request's subject and text; or the notebook that would be erased; or the kind of record operators could download and what it contains) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
 
@@ -222,6 +242,8 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 `POST /mcp` speaks JSON-RPC without sessions or streaming. It accepts the stateless revision `2026-07-28` (`server/discover`, version in each request's `_meta`) and the earlier `2025-11-25`, `2025-06-18` and `2025-03-26` revisions, which start with `initialize`. It offers tools only.
 
+**Community pages (#964).** Where a page asks you to tick a box, or the change shows your words to other members or erases them, the tool takes two calls and the first states the page's own wording: the circle sharing policy, that a post is shown to the circle under your pseudonym and may reach the AI service another member uses, the rights you confirm when submitting a contribution, the display permission you give when sharing one. Joining a circle, reporting a post, saving or correcting a private draft and saving a private workflow note take one call, as their forms ask for no tick or keep the result private. A correction carries the revision the agent read, so a draft you changed in between is not overwritten. A contribution can be shared only after a reviewer has accepted that exact revision, and reconsideration only after a moderator has hidden your post; those staff steps have no student tool. One confirmation makes at most one post, registration or share. The Contribute form also counts new drafts against a limit per visitor address; an agent key is held to its 30 changes a minute instead.
+
 ## No tool on purpose
 
 - **Agent keys.** No tool creates a key, allows it administrator tools or widens what it may do. A key can only end its own administrator tools.
@@ -234,4 +256,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 **Other members' words.** The community tools return other members' circle posts under a circle pseudonym and shared contributions under the attribution their author chose, as the pages do, and never a name or an account reference. That text goes to the AI service the reading student uses; **Terms and privacy** says so.
 
-Changing anything on the community pages (joining a circle, posting, reporting, registering for an event, contributing, workflow notes) is the next slice of #915; the community tools only read (#962). Adding, revising, sending for review and deleting private evidence, and the remaining older learning pages, follow after it. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Adding, revising, sending for review and deleting private evidence, and the remaining older learning pages, are the next slices of #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
