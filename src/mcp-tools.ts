@@ -6,6 +6,7 @@ import type { AdminMcpStores } from "./mcp-admin-tools.ts";
 import type { AdminChangeStores } from "./mcp-admin-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
 import { accountReads, type AccountStores } from "./mcp-account-tools.ts";
+import { communityReads, type CommunityStores } from "./mcp-community-tools.ts";
 import { evidenceReads, type EvidenceStores } from "./mcp-records-tools.ts";
 import { notebookReads, type NotebookStores } from "./mcp-notebook-tools.ts";
 import {
@@ -28,7 +29,7 @@ import type { Store } from "./store.ts";
  * is no tool here that changes anything, and none for administrators.
  */
 export interface McpStores
-  extends NotebookStores, AccountStores, EvidenceStores {
+  extends NotebookStores, AccountStores, EvidenceStores, CommunityStores {
   members: Pick<Store, "session">;
   billingProfiles?: Pick<BillingProfileStore, "suggest">;
   invoices?: Pick<
@@ -420,6 +421,8 @@ export const STUDENT_TOOLS: Tool[] = [
   ...accountReads({ data, exactly, refused, READ_ONLY }),
   // #950: the student's own private evidence files.
   ...evidenceReads({ data, exactly, refused, READ_ONLY }),
+  // #962: circles, events, contributions and workflows.
+  ...communityReads({ data, exactly, refused, READ_ONLY }),
 ];
 
 export const MCP_TOOL_NAMES = STUDENT_TOOLS.map((tool) => tool.name);
@@ -433,7 +436,7 @@ export function studentServer(stores: McpStores, token: string): McpServer {
       version: "1",
     },
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks, who can see their work, saved records and private evidence files. They cannot change anything. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks, who can see their work, saved records, private evidence files, practice circles, sample events, contributions and workflows. They cannot change anything. Amounts are Canadian dollars in cents.",
     tools: STUDENT_TOOLS.map(
       ({ name, title, description, inputSchema, annotations }) => ({
         name,

@@ -740,6 +740,19 @@ export function app(
         recordAccess: options.memberRecordAccess,
         // #950: the Private evidence page's store, for reading only.
         evidence,
+        // #962: the community pages' stores, for reading only.
+        community: {
+          circles: options.circles,
+          discussion: options.circleDiscussion,
+          discussionEnabled: options.circleDiscussionEnabled,
+          events: options.memberEvents,
+          enrollments: options.eventEnrollments,
+          eventRegistration: options.eventRegistration,
+          proposals: options.proposals,
+          publications: options.publications,
+          workflowRoot: options.workflowRoot,
+          workflowFeedback: options.workflowFeedback,
+        },
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
