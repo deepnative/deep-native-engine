@@ -190,6 +190,7 @@ beforeAll(async () => {
   await migrate(pool);
   // The foundation import must start fresh whichever lane file ran before.
   await pool.query("TRUNCATE principals,cohorts,content_versions CASCADE");
+  await unopenedTerm();
   await seedDraftPack(pool);
   await openStartedPeriods(pool);
   admin = await staff("platform_admin");
@@ -213,7 +214,25 @@ beforeAll(async () => {
     )
   ).rows[0]!);
 }, 60_000);
-afterAll(() => pool.end());
+/**
+ * The term only moves forward, and this file opens it. Another file in the
+ * same lane does too, in either order, so put it back before and after.
+ */
+async function unopenedTerm() {
+  await pool.query(
+    "ALTER TABLE local_program_terms DISABLE TRIGGER local_program_term_guard",
+  );
+  await pool.query(
+    "UPDATE local_program_terms SET state='not_open',revision=1 WHERE id='local-foundation-1'",
+  );
+  await pool.query(
+    "ALTER TABLE local_program_terms ENABLE TRIGGER local_program_term_guard",
+  );
+}
+afterAll(async () => {
+  await unopenedTerm();
+  await pool.end();
+});
 
 it("MCPWRITE-01 a key made without the box, like every key made before, has no write tool and changes nothing", async () => {
   const m = await member();

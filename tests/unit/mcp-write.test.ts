@@ -1213,7 +1213,7 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
     },
   );
   const listed = server.tools.map((tool) => tool.name);
-  expect(listed.slice(0, 37)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
+  expect(listed.slice(0, 57)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
   // Every tool that isn't read-only is one of the student's own, or the
   // one that ends the key's administrator tools (#949).
   expect(
@@ -1221,7 +1221,7 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
       .filter((tool) => !tool.annotations.readOnlyHint)
       .map((tool) => tool.name),
   ).toEqual([...WRITE_TOOL_NAMES, "admin_end_administrator_tools"]);
-  expect(listed.slice(37).every((name) => name.startsWith("admin_"))).toBe(
+  expect(listed.slice(57).every((name) => name.startsWith("admin_"))).toBe(
     true,
   );
   // A write goes to the stores as the member, never as the administrator.

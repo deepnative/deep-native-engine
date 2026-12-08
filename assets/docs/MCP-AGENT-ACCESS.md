@@ -49,6 +49,26 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 | `get_sharing`                      | Who can see my work: circles and posts others can read, work sent for review, your coaches, and how many staff have access now |
 | `list_staff_access`                | When staff opened my work: each time staff were given access or opened something, with no staff names                          |
 | `list_record_download_permissions` | Allow or stop operator downloads: each permission, when it ends or was stopped, and its downloads                              |
+| `list_circles`                     | Circles: each circle, whether you joined it, seats remaining, and your questions and replies to them in a joined circle        |
+| `get_circle_sharing_choice`        | Choose circle sharing: whether you enabled sharing in one circle. Reading a discussion needs it                                |
+| `list_circle_questions`            | A circle's questions, 20 a page. Other members appear under a circle pseudonym, never a name                                   |
+| `get_circle_thread`                | One question and its replies, 20 a page                                                                                        |
+| `list_my_circle_posts`             | Your retained circle contributions, hidden and withdrawn ones included                                                         |
+| `list_my_circle_reports`           | Your private sample reports in a circle: category, date and whether the post is still shown                                    |
+| `get_my_circle_report`             | One of your reports with what happened to it and the decision notice. Nobody is identified                                     |
+| `get_my_circle_post_decision`      | The moderation decision on one of your own posts and your reconsideration requests about it                                    |
+| `list_my_circle_appeals`           | Every reconsideration request you made in a circle and how each ended                                                          |
+| `list_events`                      | Events: the current sample events matching your profile (or all of them), with any cancellation                                |
+| `get_event`                        | One exact event version: current, past, retired or replaced; where offered, seats and your registration                        |
+| `list_event_registrations`         | Registration history: your own practice registrations, 20 a page                                                               |
+| `get_event_registration`           | One of your registrations, as its receipt shows                                                                                |
+| `list_my_contributions`            | Contribute: your drafts and submissions with state and revision                                                                |
+| `get_my_contribution`              | One of your contributions in full, with any feedback asking for changes and whether it is accepted or shared                   |
+| `list_shared_contributions`        | Contributions: what members shared, 20 a page, with the attribution each author chose and no author reference                  |
+| `get_shared_contribution`          | One shared contribution                                                                                                        |
+| `list_workflows`                   | Workflows: the library, searchable, and the retired ones                                                                       |
+| `get_workflow`                     | One workflow in full with its downloadable Markdown                                                                            |
+| `list_my_workflow_notes`           | Your private feedback notes on workflows                                                                                       |
 
 Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. A tool for a feature the site hasn't set up says so.
 
@@ -212,4 +232,6 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 ## Not yet
 
-Adding, revising, sending for review and deleting private evidence, circles, and the remaining older learning pages are deferred on #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+**Other members' words.** The community tools return other members' circle posts under a circle pseudonym and shared contributions under the attribution their author chose, as the pages do, and never a name or an account reference. That text goes to the AI service the reading student uses; **Terms and privacy** says so.
+
+Changing anything on the community pages (joining a circle, posting, reporting, registering for an event, contributing, workflow notes) is the next slice of #915; the community tools only read (#962). Adding, revising, sending for review and deleting private evidence, and the remaining older learning pages, follow after it. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
