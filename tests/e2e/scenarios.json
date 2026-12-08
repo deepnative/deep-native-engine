@@ -3324,6 +3324,15 @@
       "expected": "The agent's search lists the lesson the Library page lists, not yet opened; the lesson's text is refused until the student opens it, and the agent asking records no opening; afterwards the agent reads the text the page shows, private activity lists the opened lesson and the library marks it opened; the milestone the page shows is the one the agent reads; Agent access lists no change; no sideways scroll",
       "issues": [915, 967],
       "critical": false
+    },
+    {
+      "id": "L381",
+      "actor": "Student whose AI agent changes the older learning pages, and that agent",
+      "preconditions": "A dedicated synthetic PostgreSQL database created and dropped by the journey, one invented lesson and one invented assignment published through the catalog by an invented editor and reviewer, one invented member created through the ordinary start form, port0 server with DNE_MCP enabled, 375px wide; the agent is a separate client with no cookie; desktop/mobile Chromium",
+      "steps": "#969 MCPLEARNW-01/02/04/05/06/08: the student creates one key without changes and one with; the read-only key lists and calls no change tool; the agent is refused starting an unopened lesson, opens and starts it, completes it in two calls and answers that it was helpful; it saves the one practice note in two calls; it chooses the assignment, starts an attempt, saves a draft, is refused a stale draft and submits in two calls; it saves a milestone and deletes it in two calls; it turns career planning on and saves a record; the student opens each page and Agent access",
+      "expected": "The first completing call alone leaves the lesson not self-assessed; Private activity lists the lesson, Private practice shows the note, the attempt page shows the submitted answer and not the stale one, Milestones shows the milestone and then none, Career planning shows the record; Agent access lists each change with the key's name and the stale draft as refused; no sideways scroll",
+      "issues": [915, 969],
+      "critical": false
     }
   ],
   "fullMvp": [

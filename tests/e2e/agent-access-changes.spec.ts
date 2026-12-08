@@ -167,7 +167,7 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       keys.getByRole("listitem").filter({ hasText: "Invented helper" }),
     ).toContainText("Can make changes.");
     const tools = await names(helper);
-    expect(tools).toHaveLength(89);
+    expect(tools).toHaveLength(123);
     expect(tools.slice(52)).toEqual([
       "save_billing_details",
       "save_coaching_hours",
@@ -206,6 +206,40 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       "unshare_contribution",
       "save_workflow_note",
       "withdraw_workflow_note",
+      "open_lesson",
+      "start_lesson",
+      "complete_lesson",
+      "save_lesson_usefulness",
+      "withdraw_lesson_usefulness",
+      "save_practice_note",
+      "withdraw_practice_note",
+      "start_practice_session",
+      "respond_in_practice_session",
+      "request_practice_suggestion",
+      "withdraw_practice_session",
+      "choose_assignment",
+      "start_assignment_attempt",
+      "save_assignment_draft",
+      "submit_assignment_attempt",
+      "revise_assignment_attempt",
+      "delete_assignment_attempt",
+      "save_assignment_reflection",
+      "delete_assignment_reflection",
+      "create_milestone",
+      "update_milestone",
+      "delete_milestone",
+      "turn_on_career_planning",
+      "turn_off_career_planning",
+      "add_career_record",
+      "update_career_record",
+      "delete_career_record",
+      "add_career_draft",
+      "update_career_draft",
+      "approve_career_draft",
+      "revoke_career_draft_approval",
+      "delete_career_draft",
+      "save_starter_exercise",
+      "withdraw_starter_exercise",
     ]);
 
     // MCPWRITE-02: the agent saves billing details and draft hours; the
