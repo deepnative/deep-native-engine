@@ -27,50 +27,62 @@ What the agent reads goes to the AI service you use the agent with. Don't paste 
 
 ## Tools
 
-| Tool                               | What it reads                                                                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `whoami`                           | Your display name, student reference, starting point and goal                                                                  |
-| `get_billing_details`              | The name, company and invoice email printed on your invoices, and whether you have saved them                                  |
-| `get_coaching_hours`               | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change                                |
-| `list_invoices`                    | Your invoices with totals, balance and state, and your course proposals                                                        |
-| `get_invoice`                      | One invoice: its lines, totals, and recorded payments and refunds                                                              |
-| `get_invoice_pdf`                  | The same PDF the invoice page downloads                                                                                        |
-| `list_courses`                     | Your course enrolment and its lessons                                                                                          |
-| `get_course_offer`                 | The course on offer, as Courses shows it: whether enrolment is open or full, and its lessons                                   |
-| `export_my_records`                | Download my records, one page at a time                                                                                        |
-| `list_evidence`                    | Private evidence: your files, whether each is ready to download, and whether private review is allowed                         |
-| `export_evidence`                  | The evidence export: your files with their contents, one page at a time                                                        |
-| `get_evidence_file`                | Download on one of your own files: the file itself. Never a file someone else shared with you                                  |
-| `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                 |
-| `get_support_request`              | One of your support requests with its text and the replies from support                                                        |
-| `list_notebooks`                   | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed                     |
-| `get_notebook`                     | One notebook with its saved writing, its revision and the current feedback text, by id or by course route                      |
-| `get_notebook_history`             | The feedback decisions saved in one notebook, 20 a page                                                                        |
-| `get_sharing`                      | Who can see my work: circles and posts others can read, work sent for review, your coaches, and how many staff have access now |
-| `list_staff_access`                | When staff opened my work: each time staff were given access or opened something, with no staff names                          |
-| `list_record_download_permissions` | Allow or stop operator downloads: each permission, when it ends or was stopped, and its downloads                              |
-| `list_circles`                     | Circles: each circle, whether you joined it, seats remaining, and your questions and replies to them in a joined circle        |
-| `get_circle_sharing_choice`        | Choose circle sharing: whether you enabled sharing in one circle. Reading a discussion needs it                                |
-| `list_circle_questions`            | A circle's questions, 20 a page. Other members appear under a circle pseudonym, never a name                                   |
-| `get_circle_thread`                | One question and its replies, 20 a page                                                                                        |
-| `list_my_circle_posts`             | Your retained circle contributions, hidden and withdrawn ones included                                                         |
-| `list_my_circle_reports`           | Your private sample reports in a circle: category, date and whether the post is still shown                                    |
-| `get_my_circle_report`             | One of your reports with what happened to it and the decision notice. Nobody is identified                                     |
-| `get_my_circle_post_decision`      | The moderation decision on one of your own posts and your reconsideration requests about it                                    |
-| `list_my_circle_appeals`           | Every reconsideration request you made in a circle and how each ended                                                          |
-| `list_events`                      | Events: the current sample events matching your profile (or all of them), with any cancellation                                |
-| `get_event`                        | One exact event version: current, past, retired or replaced; where offered, seats and your registration                        |
-| `list_event_registrations`         | Registration history: your own practice registrations, 20 a page                                                               |
-| `get_event_registration`           | One of your registrations, as its receipt shows                                                                                |
-| `list_my_contributions`            | Contribute: your drafts and submissions with state and revision                                                                |
-| `get_my_contribution`              | One of your contributions in full, with any feedback asking for changes and whether it is accepted or shared                   |
-| `list_shared_contributions`        | Contributions: what members shared, 20 a page, with the attribution each author chose and no author reference                  |
-| `get_shared_contribution`          | One shared contribution                                                                                                        |
-| `list_workflows`                   | Workflows: the library, searchable, and the retired ones                                                                       |
-| `get_workflow`                     | One workflow in full with its downloadable Markdown                                                                            |
-| `list_my_workflow_notes`           | Your private feedback notes on workflows                                                                                       |
+| Tool                               | What it reads                                                                                                                              |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `whoami`                           | Your display name, student reference, starting point and goal                                                                              |
+| `get_billing_details`              | The name, company and invoice email printed on your invoices, and whether you have saved them                                              |
+| `get_coaching_hours`               | Your hours for a period, your rate, coaching terms, agreed changes and any administrator change                                            |
+| `list_invoices`                    | Your invoices with totals, balance and state, and your course proposals                                                                    |
+| `get_invoice`                      | One invoice: its lines, totals, and recorded payments and refunds                                                                          |
+| `get_invoice_pdf`                  | The same PDF the invoice page downloads                                                                                                    |
+| `list_courses`                     | Your course enrolment and its lessons                                                                                                      |
+| `get_course_offer`                 | The course on offer, as Courses shows it: whether enrolment is open or full, and its lessons                                               |
+| `export_my_records`                | Download my records, one page at a time                                                                                                    |
+| `list_evidence`                    | Private evidence: your files, whether each is ready to download, and whether private review is allowed                                     |
+| `export_evidence`                  | The evidence export: your files with their contents, one page at a time                                                                    |
+| `get_evidence_file`                | Download on one of your own files: the file itself. Never a file someone else shared with you                                              |
+| `list_support_requests`            | Your support requests: subject and when each was received, acknowledged, resolved or withdrawn                                             |
+| `get_support_request`              | One of your support requests with its text and the replies from support                                                                    |
+| `list_notebooks`                   | Your learning notebooks: course, route, revision and when each was saved. A deleted notebook is not listed                                 |
+| `get_notebook`                     | One notebook with its saved writing, its revision and the current feedback text, by id or by course route                                  |
+| `get_notebook_history`             | The feedback decisions saved in one notebook, 20 a page                                                                                    |
+| `get_sharing`                      | Who can see my work: circles and posts others can read, work sent for review, your coaches, and how many staff have access now             |
+| `list_staff_access`                | When staff opened my work: each time staff were given access or opened something, with no staff names                                      |
+| `list_record_download_permissions` | Allow or stop operator downloads: each permission, when it ends or was stopped, and its downloads                                          |
+| `list_circles`                     | Circles: each circle, whether you joined it, seats remaining, and your questions and replies to them in a joined circle                    |
+| `get_circle_sharing_choice`        | Choose circle sharing: whether you enabled sharing in one circle. Reading a discussion needs it                                            |
+| `list_circle_questions`            | A circle's questions, 20 a page. Other members appear under a circle pseudonym, never a name                                               |
+| `get_circle_thread`                | One question and its replies, 20 a page                                                                                                    |
+| `list_my_circle_posts`             | Your retained circle contributions, hidden and withdrawn ones included                                                                     |
+| `list_my_circle_reports`           | Your private sample reports in a circle: category, date and whether the post is still shown                                                |
+| `get_my_circle_report`             | One of your reports with what happened to it and the decision notice. Nobody is identified                                                 |
+| `get_my_circle_post_decision`      | The moderation decision on one of your own posts and your reconsideration requests about it                                                |
+| `list_my_circle_appeals`           | Every reconsideration request you made in a circle and how each ended                                                                      |
+| `list_events`                      | Events: the current sample events matching your profile (or all of them), with any cancellation                                            |
+| `get_event`                        | One exact event version: current, past, retired or replaced; where offered, seats and your registration                                    |
+| `list_event_registrations`         | Registration history: your own practice registrations, 20 a page                                                                           |
+| `get_event_registration`           | One of your registrations, as its receipt shows                                                                                            |
+| `list_my_contributions`            | Contribute: your drafts and submissions with state and revision                                                                            |
+| `get_my_contribution`              | One of your contributions in full, with any feedback asking for changes and whether it is accepted or shared                               |
+| `list_shared_contributions`        | Contributions: what members shared, 20 a page, with the attribution each author chose and no author reference                              |
+| `get_shared_contribution`          | One shared contribution                                                                                                                    |
+| `list_workflows`                   | Workflows: the library, searchable, and the retired ones                                                                                   |
+| `get_workflow`                     | One workflow in full with its downloadable Markdown                                                                                        |
+| `list_my_workflow_notes`           | Your private feedback notes on workflows                                                                                                   |
+| `get_learning_progress`            | Private activity: library lessons you opened, started and self-assessed, your starter exercise, assignment attempts and usefulness answers |
+| `search_library`                   | Library: published lessons and assignments, searchable, with which lessons you have opened                                                 |
+| `get_library_item`                 | One library item with its text, sources and rights notes. A lesson's text only for a version you have already opened                       |
+| `list_practice_notes`              | Private practice: your notes, one per lesson version                                                                                       |
+| `list_practice_sessions`           | Practice sessions, newest first, a page at a time                                                                                          |
+| `get_practice_session`             | One practice session with its prompt, your responses, the comparison text and any simulated suggestion                                     |
+| `list_assignment_attempts`         | Assignment attempts, without their text                                                                                                    |
+| `get_assignment_attempt`           | One attempt: the brief and rubric, the current draft, each submitted version and your own reflections                                      |
+| `list_assignment_readiness`        | Which assignments you are ready for, what each requirement still needs, and the assignment you chose                                       |
+| `list_milestones`                  | Goals and milestones. Completion is your own mark, and no reminder is sent                                                                 |
+| `get_career_plan`                  | Career planning, where you turned it on: your planning records and unsent drafts                                                           |
+| `list_ai_simulations`              | The permissions you gave for a simulated AI run on an evidence version, and each run's state                                               |
 
-Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. A tool for a feature the site hasn't set up says so.
+Every tool above is marked read-only, takes no student reference and refuses arguments it doesn't know. Reading never counts as opening a lesson: the Library page records that you opened a lesson when you open it there, and `get_library_item` returns a lesson's text only for a version with that record ([#967](https://github.com/deepnative/deep-native-engine/issues/967)). A tool for a feature the site hasn't set up says so.
 
 ## A key that can make changes
 
@@ -256,4 +268,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 **Other members' words.** The community tools return other members' circle posts under a circle pseudonym and shared contributions under the attribution their author chose, as the pages do, and never a name or an account reference. That text goes to the AI service the reading student uses; **Terms and privacy** says so.
 
-Adding, revising, sending for review and deleting private evidence, and the remaining older learning pages, are the next slices of #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+An agent reads the older learning pages (#967) but cannot change them yet: starting and completing lessons, practice notes and sessions, assignment attempts, milestones and career planning, and adding, revising, sending for review and deleting private evidence, are the next slice of #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

@@ -459,6 +459,18 @@ it("MCP-04 MCP-08 every tool is read-only, takes only its own arguments, and non
     "list_workflows",
     "get_workflow",
     "list_my_workflow_notes",
+    "get_learning_progress",
+    "search_library",
+    "get_library_item",
+    "list_practice_notes",
+    "list_practice_sessions",
+    "get_practice_session",
+    "list_assignment_attempts",
+    "get_assignment_attempt",
+    "list_assignment_readiness",
+    "list_milestones",
+    "get_career_plan",
+    "list_ai_simulations",
   ]);
   for (const t of tools) {
     expect(t.annotations).toEqual({
