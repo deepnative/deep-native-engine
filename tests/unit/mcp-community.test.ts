@@ -350,7 +350,8 @@ const circle = { circleId };
 it("MCPCOM-01 a student's key lists circles and reads a discussion as the pages show it, peers under a pseudonym", async () => {
   const { fakes, server, call } = setup();
   // After the other student reads; every one of them read-only.
-  expect(MCP_TOOL_NAMES.slice(-NAMES.length)).toEqual(NAMES);
+  const first = MCP_TOOL_NAMES.indexOf(NAMES[0]!);
+  expect(MCP_TOOL_NAMES.slice(first, first + NAMES.length)).toEqual(NAMES);
   for (const name of NAMES)
     expect(
       server.tools.find((tool) => tool.name === name)!.annotations,

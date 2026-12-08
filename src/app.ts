@@ -753,6 +753,18 @@ export function app(
           workflowRoot: options.workflowRoot,
           workflowFeedback: options.workflowFeedback,
         },
+        // #967: the older learning pages' stores, for reading only.
+        learning: {
+          activity: memberStore,
+          catalog,
+          usefulness,
+          practice,
+          practiceSessions,
+          attempts,
+          readiness: assignmentReadiness,
+          career,
+          simulations: localAiConsent,
+        },
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
