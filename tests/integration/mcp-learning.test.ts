@@ -11,7 +11,7 @@ import { assignmentReadinessStore } from "../../src/assignment-readiness.ts";
 import { attemptStore } from "../../src/attempts.ts";
 import { careerStore } from "../../src/career.ts";
 import { catalogStore, type DraftContent } from "../../src/catalog.ts";
-import { fileObjectStorage } from "../../src/evidence.ts";
+import { evidenceStore, fileObjectStorage } from "../../src/evidence.ts";
 import { localAiConsentStore } from "../../src/local-ai-consent.ts";
 import { MCP_TOOL_NAMES } from "../../src/mcp-tools.ts";
 import { signOutMember } from "../../src/member-email-access.ts";
@@ -219,6 +219,16 @@ it("MCPLEARN-01 MCPLEARN-02 a student's key reads its owner's private activity a
     true,
   );
 
+  expect(
+    await members.save(owner.token, {
+      instruction: "Invented instruction for the starter exercise.",
+      verification: "Invented check against the sample.",
+      complete: false,
+      revision: 0,
+      goal: "everyday",
+    }),
+  ).toBe("saved");
+
   const progress = await read(owner.key, "get_learning_progress");
   expect(progress.lessons).toEqual(
     plain(await members.lessonActivities(owner.token)),
@@ -232,6 +242,9 @@ it("MCPLEARN-01 MCPLEARN-02 a student's key reads its owner's private activity a
     plain(await usefulness.list(owner.token)),
   );
   expect(progress.usefulness[0]).toMatchObject({ choice: "helpful" });
+  expect(progress.starterExercise).toMatchObject([
+    { instruction: "Invented instruction for the starter exercise." },
+  ]);
   expect(progress.attempts).toEqual([]);
   // The other member's activity is their own: nothing of the owner's.
   expect((await read(other.key, "get_learning_progress")).lessons).toEqual([]);
@@ -350,6 +363,13 @@ it("MCPLEARN-03 MCPLEARN-04 a student's key reads its owner's practice notes and
     await attempts.save(owner.token, attemptId, 1, "Invented private answer"),
   ).toBe(true);
   expect(await attempts.submit(owner.token, attemptId, 2)).toBe(true);
+  expect(
+    await attempts.saveReflection(owner.token, attemptId, 1, 0, {
+      evidence: "Invented private reflection",
+      gaps: "",
+      intention: "",
+    }),
+  ).toBe(true);
 
   const list = await read(owner.key, "list_assignment_attempts");
   expect(list.attempts).toEqual(plain(await attempts.list(owner.token)));
@@ -360,6 +380,9 @@ it("MCPLEARN-03 MCPLEARN-04 a student's key reads its owner's practice notes and
   });
   expect(attempt).toEqual(plain(await attempts.detail(owner.token, attemptId)));
   expect(JSON.stringify(attempt)).toContain("Invented private answer");
+  expect(attempt.submissions[0].reflection).toMatchObject({
+    evidence: "Invented private reflection",
+  });
   expect((await read(other.key, "list_assignment_attempts")).attempts).toEqual(
     [],
   );
@@ -400,6 +423,28 @@ it("MCPLEARN-05 MCPLEARN-06 a student's key reads its owner's milestones, career
     nextAction: "Compare invented paths",
     selfReportedOutcome: "Private invented outcome",
   });
+  await career.createDraft(owner.token, {
+    kind: "proposal",
+    title: "Invented private proposal",
+    body: "Private invented proposal details for an unsent practice draft.",
+  });
+  // A simulation permission on one clean invented evidence version.
+  const evidence = evidenceStore(pool, fileObjectStorage(storage), secret);
+  const uploaded = await evidence.upload(owner.token, {
+    name: "Invented source.txt",
+    mediaType: "text/plain",
+    data: Buffer.from("Invented source text for a simulation"),
+    consent: {
+      rightsConfirmed: true,
+      privateReview: true,
+      communityPublication: false,
+    },
+  });
+  if (uploaded.kind !== "created") throw Error("Invented upload failed");
+  await evidence.transitionQuarantine(uploaded.id, "clean");
+  expect((await simulations.grant(owner.token, uploaded.id)).kind).toBe(
+    "granted",
+  );
 
   const milestones = await read(owner.key, "list_milestones");
   expect(milestones.milestones).toEqual(
@@ -413,13 +458,23 @@ it("MCPLEARN-05 MCPLEARN-06 a student's key reads its owner's milestones, career
   const plan = await read(owner.key, "get_career_plan");
   expect(plan).toEqual(plain(await career.snapshot(owner.token)));
   expect(JSON.stringify(plan)).toContain("Invented career plan");
+  expect(plan.drafts).toMatchObject([
+    { title: "Invented private proposal", approved: false },
+  ]);
   expect(
     JSON.stringify(await read(other.key, "get_career_plan")),
   ).not.toContain("Invented career plan");
 
-  expect(await read(owner.key, "list_ai_simulations")).toEqual({
+  const permitted = await read(owner.key, "list_ai_simulations");
+  expect(permitted).toEqual({
     permissions: plain(await simulations.list(owner.token)),
   });
+  expect(permitted.permissions).toMatchObject([
+    { evidenceId: uploaded.id, name: "Invented source.txt", withdrawnAt: null },
+  ]);
+  expect((await read(other.key, "list_ai_simulations")).permissions).toEqual(
+    [],
+  );
 
   // Reading changed nothing of the owner's.
   expect(plain(await members.milestones(owner.token))).toEqual(
