@@ -168,7 +168,7 @@ it("MCPWRITE-01 a key that can't make changes has the read tools only, and a wri
   expect(fakes.invoices.saveCoaching).not.toHaveBeenCalled();
 });
 
-it("MCPWRITE-02 a key that can make changes lists thirty-seven write tools after the read tools, none marked read-only", () => {
+it("MCPWRITE-02 a key that can make changes lists seventy-one write tools after the read tools, none marked read-only", () => {
   const { server } = setup();
   expect(WRITE_TOOL_NAMES).toEqual([
     "save_billing_details",
@@ -208,6 +208,40 @@ it("MCPWRITE-02 a key that can make changes lists thirty-seven write tools after
     "unshare_contribution",
     "save_workflow_note",
     "withdraw_workflow_note",
+    "open_lesson",
+    "start_lesson",
+    "complete_lesson",
+    "save_lesson_usefulness",
+    "withdraw_lesson_usefulness",
+    "save_practice_note",
+    "withdraw_practice_note",
+    "start_practice_session",
+    "respond_in_practice_session",
+    "request_practice_suggestion",
+    "withdraw_practice_session",
+    "choose_assignment",
+    "start_assignment_attempt",
+    "save_assignment_draft",
+    "submit_assignment_attempt",
+    "revise_assignment_attempt",
+    "delete_assignment_attempt",
+    "save_assignment_reflection",
+    "delete_assignment_reflection",
+    "create_milestone",
+    "update_milestone",
+    "delete_milestone",
+    "turn_on_career_planning",
+    "turn_off_career_planning",
+    "add_career_record",
+    "update_career_record",
+    "delete_career_record",
+    "add_career_draft",
+    "update_career_draft",
+    "approve_career_draft",
+    "revoke_career_draft_approval",
+    "delete_career_draft",
+    "save_starter_exercise",
+    "withdraw_starter_exercise",
   ]);
   expect(server.tools.map((tool) => tool.name)).toEqual([
     ...MCP_TOOL_NAMES,
@@ -254,6 +288,22 @@ it("MCPWRITE-02 a key that can make changes lists thirty-seven write tools after
     "share_contribution",
     "unshare_contribution",
     "withdraw_workflow_note",
+    "complete_lesson",
+    "withdraw_lesson_usefulness",
+    "save_practice_note",
+    "withdraw_practice_note",
+    "start_practice_session",
+    "request_practice_suggestion",
+    "withdraw_practice_session",
+    "submit_assignment_attempt",
+    "revise_assignment_attempt",
+    "delete_assignment_attempt",
+    "delete_assignment_reflection",
+    "delete_milestone",
+    "turn_off_career_planning",
+    "delete_career_record",
+    "delete_career_draft",
+    "withdraw_starter_exercise",
   ]);
   for (const tool of twoStep) expect(tool.description).toContain("two calls");
 });
@@ -1248,7 +1298,10 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
     },
   );
   const listed = server.tools.map((tool) => tool.name);
-  expect(listed.slice(0, 89)).toEqual([...MCP_TOOL_NAMES, ...WRITE_TOOL_NAMES]);
+  expect(listed.slice(0, 123)).toEqual([
+    ...MCP_TOOL_NAMES,
+    ...WRITE_TOOL_NAMES,
+  ]);
   // Every tool that isn't read-only is one of the student's own, or the
   // one that ends the key's administrator tools (#949).
   expect(
@@ -1256,7 +1309,7 @@ it("MCPWRITE-01 a key that can make changes and is allowed administrator tools c
       .filter((tool) => !tool.annotations.readOnlyHint)
       .map((tool) => tool.name),
   ).toEqual([...WRITE_TOOL_NAMES, "admin_end_administrator_tools"]);
-  expect(listed.slice(89).every((name) => name.startsWith("admin_"))).toBe(
+  expect(listed.slice(123).every((name) => name.startsWith("admin_"))).toBe(
     true,
   );
   // A write goes to the stores as the member, never as the administrator.

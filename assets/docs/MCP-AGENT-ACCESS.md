@@ -88,47 +88,83 @@ Every tool above is marked read-only, takes no student reference and refuses arg
 
 A key made with **This key can also make changes** ticked also has these tools. Each one does what the named form does, for you only, and is refused where the form would be refused. For any other key these names are unknown tools.
 
-| Tool                          | The form it stands in for                                       | Calls |
-| ----------------------------- | --------------------------------------------------------------- | ----- |
-| `save_billing_details`        | My account → Billing details                                    | 1     |
-| `save_coaching_hours`         | Coaching hours → Save draft                                     | 1     |
-| `request_invoice`             | Coaching hours → Request invoice                                | 2     |
-| `recall_invoice_request`      | Coaching hours → Recall request                                 | 1     |
-| `accept_course_proposal`      | Invoices → accept a course proposal                             | 2     |
-| `cancel_future_billing`       | Invoices → Cancel future billing                                | 2     |
-| `enrol_in_course`             | Courses → enrol                                                 | 2     |
-| `withdraw_from_course`        | My courses → Withdraw                                           | 2     |
-| `send_support_request`        | Support → new request                                           | 2     |
-| `withdraw_support_request`    | Support → Withdraw, which removes the request's text            | 2     |
-| `create_notebook`             | Learning → start the notebook for a course route                | 1     |
-| `save_notebook`               | Learning → the notebook's own save                              | 1     |
-| `record_feedback_decision`    | Learning → Add decision to my notebook                          | 1     |
-| `delete_notebook`             | Saved notebook → Remove this notebook, which erases its writing | 2     |
-| `update_profile`              | My account → profile form                                       | 1     |
-| `allow_record_downloads`      | Allow or stop operator downloads → Allow for 7 days             | 2     |
-| `stop_record_downloads`       | Allow or stop operator downloads → Stop                         | 1     |
-| `join_circle`                 | Circles → Join                                                  | 1     |
-| `leave_circle`                | Circles → Leave, which takes your posts out of peers' views     | 2     |
-| `enable_circle_sharing`       | Choose circle sharing → Enable                                  | 2     |
-| `withdraw_circle_sharing`     | Choose circle sharing → Withdraw sharing permission             | 2     |
-| `post_circle_question`        | Circle discussion → Share question                              | 2     |
-| `post_circle_reply`           | Circle discussion → Share reply                                 | 2     |
-| `withdraw_circle_post`        | Your circle contributions → Withdraw, which erases the text     | 2     |
-| `report_circle_post`          | Circle discussion → Report this contribution                    | 1     |
-| `request_circle_post_review`  | Request reconsideration of a hidden post                        | 2     |
-| `withdraw_circle_post_review` | Reconsideration request → Withdraw                              | 2     |
-| `register_for_event`          | Event → practice registration                                   | 2     |
-| `withdraw_event_registration` | Registration → Withdraw                                         | 2     |
-| `save_contribution_draft`     | Contribute → Save private draft                                 | 1     |
-| `edit_contribution_draft`     | Contribute → Save corrections                                   | 1     |
-| `submit_contribution`         | Contribute → Submit to private moderation                       | 2     |
-| `withdraw_contribution`       | Contribute → Withdraw and redact, which erases the text         | 2     |
-| `share_contribution`          | Contribution sharing → Share this accepted revision             | 2     |
-| `unshare_contribution`        | Contribution sharing → Withdraw display permission              | 2     |
-| `save_workflow_note`          | Workflow → Save private feedback                                | 1     |
-| `withdraw_workflow_note`      | Workflow → Withdraw feedback, which erases the note             | 2     |
+| Tool                           | The form it stands in for                                                     | Calls |
+| ------------------------------ | ----------------------------------------------------------------------------- | ----- |
+| `save_billing_details`         | My account → Billing details                                                  | 1     |
+| `save_coaching_hours`          | Coaching hours → Save draft                                                   | 1     |
+| `request_invoice`              | Coaching hours → Request invoice                                              | 2     |
+| `recall_invoice_request`       | Coaching hours → Recall request                                               | 1     |
+| `accept_course_proposal`       | Invoices → accept a course proposal                                           | 2     |
+| `cancel_future_billing`        | Invoices → Cancel future billing                                              | 2     |
+| `enrol_in_course`              | Courses → enrol                                                               | 2     |
+| `withdraw_from_course`         | My courses → Withdraw                                                         | 2     |
+| `send_support_request`         | Support → new request                                                         | 2     |
+| `withdraw_support_request`     | Support → Withdraw, which removes the request's text                          | 2     |
+| `create_notebook`              | Learning → start the notebook for a course route                              | 1     |
+| `save_notebook`                | Learning → the notebook's own save                                            | 1     |
+| `record_feedback_decision`     | Learning → Add decision to my notebook                                        | 1     |
+| `delete_notebook`              | Saved notebook → Remove this notebook, which erases its writing               | 2     |
+| `update_profile`               | My account → profile form                                                     | 1     |
+| `allow_record_downloads`       | Allow or stop operator downloads → Allow for 7 days                           | 2     |
+| `stop_record_downloads`        | Allow or stop operator downloads → Stop                                       | 1     |
+| `join_circle`                  | Circles → Join                                                                | 1     |
+| `leave_circle`                 | Circles → Leave, which takes your posts out of peers' views                   | 2     |
+| `enable_circle_sharing`        | Choose circle sharing → Enable                                                | 2     |
+| `withdraw_circle_sharing`      | Choose circle sharing → Withdraw sharing permission                           | 2     |
+| `post_circle_question`         | Circle discussion → Share question                                            | 2     |
+| `post_circle_reply`            | Circle discussion → Share reply                                               | 2     |
+| `withdraw_circle_post`         | Your circle contributions → Withdraw, which erases the text                   | 2     |
+| `report_circle_post`           | Circle discussion → Report this contribution                                  | 1     |
+| `request_circle_post_review`   | Request reconsideration of a hidden post                                      | 2     |
+| `withdraw_circle_post_review`  | Reconsideration request → Withdraw                                            | 2     |
+| `register_for_event`           | Event → practice registration                                                 | 2     |
+| `withdraw_event_registration`  | Registration → Withdraw                                                       | 2     |
+| `save_contribution_draft`      | Contribute → Save private draft                                               | 1     |
+| `edit_contribution_draft`      | Contribute → Save corrections                                                 | 1     |
+| `submit_contribution`          | Contribute → Submit to private moderation                                     | 2     |
+| `withdraw_contribution`        | Contribute → Withdraw and redact, which erases the text                       | 2     |
+| `share_contribution`           | Contribution sharing → Share this accepted revision                           | 2     |
+| `unshare_contribution`         | Contribution sharing → Withdraw display permission                            | 2     |
+| `save_workflow_note`           | Workflow → Save private feedback                                              | 1     |
+| `withdraw_workflow_note`       | Workflow → Withdraw feedback, which erases the note                           | 2     |
+| `open_lesson`                  | Library → opening a lesson's page, which records that you opened it           | 1     |
+| `start_lesson`                 | Library lesson → Start                                                        | 1     |
+| `complete_lesson`              | Library lesson → Complete from your own self-assessment; it can't be unmarked | 2     |
+| `save_lesson_usefulness`       | Private activity → whether a lesson was helpful                               | 1     |
+| `withdraw_lesson_usefulness`   | Private activity → Withdraw the answer                                        | 2     |
+| `save_practice_note`           | Lesson practice → Save the one private note a lesson version takes            | 2     |
+| `withdraw_practice_note`       | Private practice → Withdraw, which erases the note                            | 2     |
+| `start_practice_session`       | Lesson → Start or return to private session; may use a study allowance unit   | 2     |
+| `respond_in_practice_session`  | Practice session → Save response and compare                                  | 1     |
+| `request_practice_suggestion`  | Practice session → the one simulated AI suggestion a response can have        | 2     |
+| `withdraw_practice_session`    | Practice session → Withdraw, which erases its responses                       | 2     |
+| `choose_assignment`            | Learning path → Choose an assignment you are ready for                        | 1     |
+| `start_assignment_attempt`     | Learning path → Start or return to this private attempt                       | 1     |
+| `save_assignment_draft`        | Attempt → Save private draft                                                  | 1     |
+| `submit_assignment_attempt`    | Attempt → Submit saved version; a private copy, sent to no reviewer           | 2     |
+| `revise_assignment_attempt`    | Attempt → open a new draft after submitting                                   | 2     |
+| `delete_assignment_attempt`    | Attempt → Delete attempt, with its submissions and reflections                | 2     |
+| `save_assignment_reflection`   | Attempt → Save your reflection on a submitted version                         | 1     |
+| `delete_assignment_reflection` | Attempt → Delete a reflection                                                 | 2     |
+| `create_milestone`             | Milestones → Save private milestone                                           | 1     |
+| `update_milestone`             | Milestones → Save changes                                                     | 1     |
+| `delete_milestone`             | Milestones → Delete milestone                                                 | 2     |
+| `turn_on_career_planning`      | Career planning → Turn on                                                     | 1     |
+| `turn_off_career_planning`     | Career planning → Turn off, which deletes every record and draft              | 2     |
+| `add_career_record`            | Career planning → Save planning record                                        | 1     |
+| `update_career_record`         | Career planning → change a planning record                                    | 1     |
+| `delete_career_record`         | Career planning → delete a planning record                                    | 2     |
+| `add_career_draft`             | Career planning → Save unsent draft                                           | 1     |
+| `update_career_draft`          | Career planning → Save draft changes; the draft is no longer approved         | 1     |
+| `approve_career_draft`         | Career planning → Approve private draft; your own mark, nothing is sent       | 1     |
+| `revoke_career_draft_approval` | Career planning → take back the approval                                      | 1     |
+| `delete_career_draft`          | Career planning → delete an unsent draft                                      | 2     |
+| `save_starter_exercise`        | Starter lesson → Save draft or Complete exercise                              | 1     |
+| `withdraw_starter_exercise`    | Starter lesson → Withdraw exercise text, which can't be restored              | 2     |
 
 **Two calls.** The first call changes nothing. It answers with what would change (the period, hours, rate and subtotal; or the proposal's terms; or the course; or the support request's subject and text; or the notebook that would be erased; or the kind of record operators could download and what it contains) and a `confirmationCode`. The agent is told to show you that, then call again with the same arguments and the code. A code works once, for five minutes, only for the key, tool and arguments it was given for. It carries what the first call read, so if the record changed in between, the second call is refused and nothing happens. Be clear about the limit: the site can't tell whether you read the preview, because an agent can send the code back by itself. That is why deleting your account, changing how you sign in and creating keys are not tools at all.
+
+**The older learning pages** ([#969](https://github.com/deepnative/deep-native-engine/issues/969)). The same lengths and required fields as the forms apply, and the tools answer with the forms' own messages. Where the site takes invented or sample information only, a tool that saves your words needs `inventedOnly` set to `"yes"`, which is the form's tick box. A submission goes to no reviewer, approving a career draft sends nothing, a reminder date is only stored, and a suggestion is a simulation: no live AI provider is contacted. The pages also limit how many new milestones and career records one network address can save in an hour; an agent call has no such address, so a key's own limit of 30 changes a minute applies instead.
 
 **The record.** Agent access lists the latest 20 changes your agents made: when, which action, with which key and how it ended (done, refused, or outcome uncertain). The site writes the line before it tries the change, and writes it only while the key still works and can make changes, so a key you revoked a moment ago changes nothing. The record keeps no values the agent sent. Lines older than 90 days are removed, only your newest 5,000 are kept, and the record is deleted with your account.
 
@@ -268,4 +304,4 @@ A key allowed with **Also let this key make administrator changes** ticked also 
 
 **Other members' words.** The community tools return other members' circle posts under a circle pseudonym and shared contributions under the attribution their author chose, as the pages do, and never a name or an account reference. That text goes to the AI service the reading student uses; **Terms and privacy** says so.
 
-An agent reads the older learning pages (#967) but cannot change them yet: starting and completing lessons, practice notes and sessions, assignment attempts, milestones and career planning, and adding, revising, sending for review and deleting private evidence, are the next slice of #915. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.
+Adding, revising, sending for review and deleting private evidence, its simulations and copies, are the next slice of #915. Studying a lesson and asking it a question store nothing and have no tool. Password, email and sign-out are browser only by owner decision. (A student cancelling future billing through an agent adds its usual Change history entry naming the student; that entry does not say an agent was used. The student's own Agent access record does.) Account deletion, the Admin role and entering administration stay browser-only by owner decision. Confirmation codes and the per-minute limits are kept in the running process, which is right while the site runs as one process.

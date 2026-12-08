@@ -777,6 +777,16 @@ export function app(
             publications: options.publications,
             workflowFeedback: options.workflowFeedback,
           },
+          // #969: the older learning pages' stores, for a changing key.
+          learning: {
+            activity: memberStore,
+            catalog,
+            usefulness,
+            practice,
+            practiceSessions,
+            attempts,
+            career,
+          },
           notebooks: options.learningWorkspace,
           recordAccess: options.memberRecordAccess,
           profiles: memberStore,

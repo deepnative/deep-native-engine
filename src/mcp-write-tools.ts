@@ -7,6 +7,10 @@ import {
   type CommunityChangeStores,
 } from "./mcp-community-write-tools.ts";
 import type { Confirmations } from "./mcp-confirmations.ts";
+import {
+  learningWrites,
+  type LearningChangeStores,
+} from "./mcp-learning-write-tools.ts";
 import type { McpServer, ToolDescription, ToolResult } from "./mcp-protocol.ts";
 import { accountWrites, type AccountStores } from "./mcp-account-tools.ts";
 import { notebookWrites, type NotebookStores } from "./mcp-notebook-tools.ts";
@@ -30,7 +34,11 @@ import type { SimpleInvoiceStore } from "./simple-invoice-store.ts";
  * the store is called (MCPWRITE-05).
  */
 export interface ChangeStores
-  extends NotebookStores, AccountStores, CommunityChangeStores {
+  extends
+    NotebookStores,
+    AccountStores,
+    CommunityChangeStores,
+    LearningChangeStores {
   billingProfiles?: Pick<BillingProfileStore, "read" | "suggest" | "save">;
   invoices?: Pick<
     SimpleInvoiceStore,
@@ -670,6 +678,14 @@ const TOOLS: WriteTool<unknown>[] = [
     TWO_CALLS,
     changing,
   }) as unknown as WriteTool<unknown>[]),
+  // #969: the older learning pages.
+  ...(learningWrites({
+    data,
+    refused,
+    CODE,
+    TWO_CALLS,
+    changing,
+  }) as unknown as WriteTool<unknown>[]),
 ];
 
 export const WRITE_TOOL_NAMES = TOOLS.map((item) => item.name);
@@ -771,7 +787,7 @@ export function withChanges(
   return {
     info: student.info,
     instructions:
-      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks, who can see their work, saved records and private evidence files. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, send or withdraw a support request, start, save or delete a learning notebook, update their profile, allow or stop operator downloads of their records, and do what their community pages do: join or leave a circle, choose circle sharing, post, withdraw or report in a circle discussion, register for a practice event, save, submit, share or withdraw a contribution, and save or withdraw a private workflow note. Requesting an invoice, accepting, cancelling, enrolling, withdrawing, sending or withdrawing a support request, deleting a notebook, allowing operator downloads and most community changes take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
+      "These tools read the signed-in student's own Deep Native Engine account: billing details, coaching hours, invoices, courses, support requests, learning notebooks, who can see their work, saved records and private evidence files. This key can also make changes for that student: save billing details and draft hours, request or recall an invoice, accept a course proposal, cancel future billing, enrol in or withdraw from the course, send or withdraw a support request, start, save or delete a learning notebook, update their profile, allow or stop operator downloads of their records, and do what their community pages do: join or leave a circle, choose circle sharing, post, withdraw or report in a circle discussion, register for a practice event, save, submit, share or withdraw a contribution, and save or withdraw a private workflow note; and do what their older learning pages do: open, start and complete a lesson, answer whether it was useful, save or withdraw a practice note, run a practice session, choose an assignment and work an attempt with its reflections, and keep milestones, career planning and the starter exercise. Requesting an invoice, accepting, cancelling, enrolling, withdrawing, sending or withdrawing a support request, deleting a notebook, allowing operator downloads, most community changes, and any learning change that can't be taken back or erases something take two calls: show the person what the first call says would change before making the second. Every change is listed for the student on their Agent access page. Amounts are Canadian dollars in cents.",
     tools: [
       ...student.tools,
       ...TOOLS.map(
