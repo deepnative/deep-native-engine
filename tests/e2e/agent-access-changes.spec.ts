@@ -167,7 +167,7 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       keys.getByRole("listitem").filter({ hasText: "Invented helper" }),
     ).toContainText("Can make changes.");
     const tools = await names(helper);
-    expect(tools).toHaveLength(123);
+    expect(tools).toHaveLength(135);
     expect(tools.slice(52)).toEqual([
       "save_billing_details",
       "save_coaching_hours",
@@ -240,6 +240,18 @@ test("[L368] MCPWRITE-01..05 a student makes an agent key that can make changes;
       "delete_career_draft",
       "save_starter_exercise",
       "withdraw_starter_exercise",
+      "save_evidence_text",
+      "revise_evidence",
+      "send_evidence_for_review",
+      "stop_evidence_review_access",
+      "delete_evidence",
+      "permit_ai_simulation",
+      "withdraw_ai_simulation_permission",
+      "queue_ai_simulation",
+      "queue_metered_ai_simulation",
+      "run_ai_simulation",
+      "copy_provided_example",
+      "copy_assignment_submission",
     ]);
 
     // MCPWRITE-02: the agent saves billing details and draft hours; the
