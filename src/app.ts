@@ -756,6 +756,15 @@ export function app(
         // #929: called only for a key its owner made able to make changes.
         changes: {
           support: agentSupport,
+          // #964: the same community stores, for a key that can make changes.
+          community: {
+            circles: options.circles,
+            discussion: options.circleDiscussion,
+            enrollments: options.eventEnrollments,
+            proposals: options.proposals,
+            publications: options.publications,
+            workflowFeedback: options.workflowFeedback,
+          },
           notebooks: options.learningWorkspace,
           recordAccess: options.memberRecordAccess,
           profiles: memberStore,
