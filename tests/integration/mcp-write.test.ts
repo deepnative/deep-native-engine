@@ -213,7 +213,20 @@ beforeAll(async () => {
     )
   ).rows[0]!);
 }, 60_000);
-afterAll(() => pool.end());
+afterAll(async () => {
+  // The term only moves forward, and this file opens it. Put it back for the
+  // next file in the lane, which expects a term that isn't open yet.
+  await pool.query(
+    "ALTER TABLE local_program_terms DISABLE TRIGGER local_program_term_guard",
+  );
+  await pool.query(
+    "UPDATE local_program_terms SET state='not_open',revision=1 WHERE id='local-foundation-1'",
+  );
+  await pool.query(
+    "ALTER TABLE local_program_terms ENABLE TRIGGER local_program_term_guard",
+  );
+  await pool.end();
+});
 
 it("MCPWRITE-01 a key made without the box, like every key made before, has no write tool and changes nothing", async () => {
   const m = await member();
